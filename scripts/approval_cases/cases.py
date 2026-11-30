@@ -1225,6 +1225,21 @@ def x16(ctx):
     return f'doc={doc_id} O 대기중'
 
 
+# claude 수정 (2026-11-30): O 생략 회차에도 O-ayer 화면 내용이 바뀌면 O 가 보게 한다(발견 보고 2, 사용자 결정)
+@case('X-17', 'X', 'O 생략 회차 → 진행 중 Partial Shot 변경 버튼 → O 단계 새로 생성(대기중)')
+def x17(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_O=1)
+    doc_id, author, pls = _reject_after_o_approved(ctx, 'P')
+    doc = _resubmit_to_parallel(ctx, doc_id, author, pls)
+    F.expect_no_step(doc, 'O', '(O 생략 회차를 만들지 못했다)')
+    res = author.post(f'/api/documents/{doc_id}/partial-shot/', {'value': _other_partial_shot(doc)})
+    if not res.ok or not (res.body or {}).get('o_reset'):
+        raise CaseFailure(f'O 생략 회차에서 O 단계가 생기지 않았다: {res.status} {res.body}')
+    F.expect_steps(F.fetch(author, doc_id), 'O', count=1, action='pending',
+                   note='(Partial Shot 이 바뀌었으니 O 가 다시 봐야 한다)')
+    return f'doc={doc_id} O 생성'
+
+
 # ============================================================ M. 중단(PAUSE)
 
 @case('M-01', 'M', '중단 요청 생성 — 상태는 under_review 유지')
@@ -1407,6 +1422,33 @@ def m15(ctx):
     if not j or j[0]['action'] != 'pending' or j[0].get('assignee_loginid') or not j[0].get('was_involved'):
         raise CaseFailure(f'Jayer 가 바뀌었으니 J 는 대기중(담당자 없음, 관여 이력 있음)이어야 한다: {j}')
     F.expect_steps(doc, 'O', count=1, action='approved', note='(O 화면 내용은 그대로라 O 합의 유지)')
+    return f'doc={doc_id}'
+
+
+# claude 수정 (2026-11-30): R 합의 전 중단 중 MAP 정보가 바뀌면 재개 시 System R 재판정(발견 보고 1, 사용자 결정)
+def _mark_map_info_changed(notes):
+    """System R 판정 입력(MAP 정보)에 변경을 만든다 — 화면에서 고칠 수 있는 X 값만 바꾼다."""
+    detail = notes.setdefault('detail', {})
+    detail['map_value_x'] = f"{detail.get('map_value_x') or ''}1"
+
+
+@case('M-16', 'M', '2구역 R 지정·System R 합의 → 중단 → MAP 정보 변경 후 재개 → System R 대기(재판정)')
+def m16(ctx):
+    ctx.need(PL=2, TE_R=1, MASTER=1)
+    doc_id, author, pls = F.submitted_doc(ctx)
+    F.pass_pl_stage(ctx, doc_id, pls)
+    if not F.steps(F.fetch(author, doc_id), agent=F.SYSTEM_R_AGENT):
+        raise CaseSkip('이 문서 경로에 System R 단계가 없다.')
+    F.pass_system_r(ctx, doc_id)
+    F.assign_step(ctx.actor('TE_R', 0), doc_id, 'R', ctx.user('TE_R', 0))
+    F.request_pause(author, doc_id)
+    _confirm_all_targets(ctx, doc_id, author, 'pause')
+    F.expect_doc_status(author, doc_id, 'pause')
+    _patch_notes(author, doc_id, _mark_map_info_changed)
+    F.resume(author, doc_id)
+    doc = F.expect_doc_status(author, doc_id, 'under_review')
+    F.expect_steps(doc, F.SYSTEM_R_AGENT, count=1, action='pending',
+                   note='(MAP 정보가 바뀌었으니 System R 이 다시 판정해야 한다)')
     return f'doc={doc_id}'
 
 
