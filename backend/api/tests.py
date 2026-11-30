@@ -11347,6 +11347,124 @@ class MapInfoLockNumCheckReloadTest(TestCase):
         self.assertEqual(res.status_code, 400, res.content)
 
 
+# claude 수정 (2026-11-30): 숫자 확인 잠금 예외의 기준 = R 이 마지막으로 합의한 회차의 값 — 저장 후에도 계속 수정 가능한지 검증
+class MapInfoLockNumCheckBaselineTest(TestCase):
+    """기준값(`num_check_baseline`)이 있는 잠긴 문서: R 합의 회차의 숫자 확인 값과 비교한다.
+
+    재현 근거(2026-11-30): 저장본 기준이면 '9 이하'로 한 번 임시저장한 뒤 '13 이상'으로 바꾸는 저장이 400 이었다.
+    """
+
+    BASE = {'request_purpose': '신규', 'map_type': 'NEW', 'line': 'line1', 'process_id': 'P1'}
+    NONE = {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []}
+    UNDER = {'num_check': '해당 있음', 'num_check_value': '9 이하', 'num_check_images': []}
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.author = UserProfile.objects.create(loginid='mlnb_a', mail='mlnb_a@company.com', role='NONE')
+        self.client.force_authenticate(user=self.author)
+
+    @staticmethod
+    def _notes(num, pp):
+        return {'detail': {**MapInfoLockNumCheckBaselineTest.BASE, **num},
+                'jayerRows': [{'id': 'j1', 'sp': 'S1', 'pp': pp}], 'oayerRows': []}
+
+    def _doc(self, num, pp, status='rejected'):
+        doc = RequestDocument.objects.create(
+            title='기준값 테스트', requester=self.author, requester_name='작성자', requester_email='mlnb_a@company.com',
+            requester_department='개발팀', product_name='PROD-1', status=status,
+            additional_notes=json.dumps(self._notes(num, pp), ensure_ascii=False),
+        )
+        return doc
+
+    def _r_round(self, doc, rnd, num, pp, kind='reject'):
+        """rnd 회차에 R 합의 + 그 회차가 반려(또는 중단)로 끝난 스냅샷을 남긴다."""
+        ApprovalStep.objects.create(document=doc, agent='R', action='approved', round=rnd)
+        content = json.dumps(self._notes(num, pp), ensure_ascii=False)
+        if kind == 'reject':
+            RejectionSnapshot.objects.create(
+                document=doc, source_document_id=doc.id, title=doc.title, product_name=doc.product_name,
+                requester_name=doc.requester_name, requester_department=doc.requester_department, round=rnd,
+                rejected_at=timezone.now(), rejected_agent='P', rejected_by_loginid='system', additional_notes=content,
+            )
+        else:
+            PauseRequest.objects.create(document=doc, reason='중단', round=rnd, state='confirmed',
+                                        target_step_ids=[], confirmed_step_ids=[], content_snapshot=content)
+
+    def _patch(self, doc, num, pp):
+        return self.client.patch(f'/api/documents/{doc.id}/',
+                                 {'additional_notes': json.dumps(self._notes(num, pp), ensure_ascii=False)}, format='json')
+
+    def test_baseline_none_value_can_be_changed_after_saving_complete_value(self):
+        """R 이 '해당 없음'으로 합의 → PPPP 생김 → '9 이하' 저장 → '13 이상'+사진 2장으로 다시 저장 → 다시 '9 이하'."""
+        doc = self._doc(self.NONE, 'R_OLD')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        self.assertEqual(self._patch(doc, self.UNDER, 'X_PPPP').status_code, 200)
+        over = {'num_check': '해당 있음', 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']}
+        res = self._patch(doc, over, 'X_PPPP')
+        self.assertEqual(res.status_code, 200, res.content)
+        res = self._patch(doc, {**over, 'num_check_images': ['a.png', 'b.png', 'c.png']}, 'X_PPPP')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._patch(doc, self.UNDER, 'X_PPPP').status_code, 200)
+
+    def test_baseline_from_pause_snapshot(self):
+        doc = self._doc(self.NONE, 'R_OLD', status='pause')
+        self._r_round(doc, 1, self.NONE, 'R_OLD', kind='pause')
+        self.assertEqual(doc.num_check_baseline()['num_check'], '해당 없음')
+        self.assertEqual(self._patch(doc, self.UNDER, 'X_PPPP').status_code, 200)
+        self.assertEqual(self._patch(doc, {**self.UNDER, 'num_check_value': '13 이상',
+                                           'num_check_images': ['a.png', 'b.png']}, 'X_PPPP').status_code, 200)
+
+    def test_baseline_applies_other_value_is_rejected(self):
+        """R 이 PPPP 상태로 '9 이하'에 합의했으면 다른 값으로 바꿀 수 없다."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.UNDER, 'X_PPPP')
+        res = self._patch(doc, {**self.UNDER, 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']},
+                          'Y_PPPP')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_baseline_applies_restore_after_removed_is_allowed(self):
+        """PPPP 빠짐(해당 없음·값 삭제로 저장) → PPPP 다시 생김 → R 합의 값 그대로 되살리면 허용, 다른 값은 거부."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.UNDER, 'X_PPPP')
+        self.assertEqual(self._patch(doc, self.NONE, 'R_NEW').status_code, 200)
+        other = {**self.UNDER, 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']}
+        self.assertEqual(self._patch(doc, other, 'Z_PPPP').status_code, 400)
+        self.assertEqual(self._patch(doc, self.UNDER, 'Z_PPPP').status_code, 200)
+
+    def test_baseline_uses_latest_r_approved_round(self):
+        """1회차 R 합의('해당 없음') 뒤 2회차 R 합의('해당 있음 9 이하')면 2회차가 기준이다."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        self._r_round(doc, 2, self.UNDER, 'X_PPPP')
+        self.assertEqual(doc.num_check_baseline()['num_check_value'], '9 이하')
+        res = self._patch(doc, {**self.UNDER, 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']},
+                          'X_PPPP')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_round_without_r_approval_is_not_baseline(self):
+        """R 이 반려한 회차의 스냅샷은 기준이 아니다(그 앞의 R 합의 회차가 기준)."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        ApprovalStep.objects.create(document=doc, agent='R', action='rejected', round=2)
+        RejectionSnapshot.objects.create(
+            document=doc, source_document_id=doc.id, title=doc.title, product_name=doc.product_name,
+            requester_name=doc.requester_name, requester_department=doc.requester_department, round=2,
+            rejected_at=timezone.now(), rejected_agent='R', rejected_by_loginid='r',
+            additional_notes=json.dumps(self._notes(self.UNDER, 'X_PPPP'), ensure_ascii=False),
+        )
+        self.assertEqual(doc.num_check_baseline()['num_check'], '해당 없음')
+
+    def test_detail_api_exposes_baseline_only_for_locked_doc(self):
+        doc = self._doc(self.NONE, 'R_OLD')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        res = self.client.get(f'/api/documents/{doc.id}/')
+        self.assertEqual(res.data['num_check_baseline'],
+                         {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []})
+        unlocked = self._doc(self.NONE, 'R_OLD', status='draft')
+        self.assertIsNone(self.client.get(f'/api/documents/{unlocked.id}/').data['num_check_baseline'])
+
+
 class FormOptionsLineProcessProductProcessIdTest(TestCase):
     """의뢰서 작성 Step1 의 라인/조합법/제품이름/조리법 옵션 API.
 
