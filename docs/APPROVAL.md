@@ -789,11 +789,14 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 > | 재개 | **초기화하지 않는다** — 검토중·지정 담당자, 검토자(RV/PV/EV) 행, 합의 상태 모두 그대로 이어진다 | 구역 전체를 대기중으로 초기화(2026-09) |
 > | 재개 예외 | **합의한 J·O 의 자기 화면 내용이 중단 중에 바뀌었으면 그 팀만 대기중**(담당자·처리자 비움, `was_involved=True`). J = 'Step 3 · J-ayer 정보'의 Jayer 표(Validation System 은 E팀 값이라 제외) / O = 'Step 4 · O-ayer 정보' 전체(Oayer 표·Partial Shot·TBV/TLV). 비교 기준은 중단 확정 시점 스냅샷(`PauseRequest.content_snapshot`), 스냅샷이 없는 옛 중단 건은 바뀐 것으로 본다 — `_reset_jo_if_content_changed`, `RequestDocument.j_page_content_same`/`o_page_content_same`. 검토중(합의 전) J·O 는 바뀐 내용을 보고 판단하므로 그대로 | 재개 시 O 만 Case U 비교로 유지 |
 > | R | MAP 정보는 R 합의 뒤 잠겨(`map_info_locked`) 바뀌지 않으므로 해당 없음. 바꾸려면 MAP 삭제 후 새 요청서 | — |
-> | 'MAP 삭제' | J/O 표를 쓰지 않으므로(작성 화면에서 J-ayer·O-ayer 단계 진입 불가, 저장 시 빈 표) 재합의 판정이 일어나지 않는다 | — |
+> | System R | 이번 회차 **합의한 RS** 의 판정 입력(MAP 정보 Step 2 전체·요청 목적·라인~조리법)이 스냅샷과 다르면 RS 를 **대기로 되돌려** 스케줄러가 다시 판정한다(`_reset_system_r_if_map_changed`, 발견 보고 1 — 사용자 결정 2026-11-30). R 합의 뒤엔 MAP 정보가 잠겨 실제로는 R 합의 전 중단에서만 일어난다 | 구역 초기화로 늘 재판정 |
+> | O 생략 회차 | 이번 회차가 O 생략 회차(Case U, P 는 있는데 O 없음)이고 O-ayer 화면 내용이 스냅샷과 다르면 **O 단계를 대기중으로 새로 만든다**(`_create_o_if_skipped_and_changed`, 기한 6영업일, 재개 알림에 포함). 바뀐 뒤에도 O 표가 Case V(전부 미진행·0행)면 만들지 않는다 | 생성하지 않음(O 가 바뀐 내용을 못 봤다) |
+> | 'MAP 삭제' | J/O 표를 쓰지 않으므로(작성 화면에서 J-ayer·O-ayer 단계 진입 불가, 저장 시 빈 표) 재합의 판정·O 생성이 일어나지 않는다 | — |
 > | 재개 메일 | 구역 전체(합의 팀 포함, 중단 요청 메일과 같은 범위). 문구 "결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. (합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)" | "재개되었습니다. 확인 후 재합의 부탁드립니다." |
 >
 > 테스트: `backend/api/tests.py::OSkipPauseResumeTest`(재개 상태 유지·J/O 재합의 8건), `WithdrawInvolvementJudgmentTest`(재개 후 철회·재중단),
-> `frontend/src/utils/approvalTable.test.ts`(중단 대상 같은 구역 합의 단계). 러너 M-14·M-15.
+> `ResumeSystemRAndOSkipRoundTest`(System R 재판정·O 생략 회차 O 생성), `frontend/src/utils/approvalTable.test.ts`(중단 대상 같은 구역 합의 단계).
+> 러너 M-14·M-15·M-16·X-17.
 
 - **중단 요청 (`request_pause`)**: 작성자 본인(또는 MASTER) + `status == 'under_review'` + **활성 중단요청 없음** + **철회 요청 확인 대기 아님**(2026-11-22, Case J '철회·중단 요청은 동시에 걸리지 않는다')일 때. **사유(reason) 필수**. 요청 시점의 현재(pending) 결재 단계 중 **관여한 팀의 단계** id 를 `target_step_ids` 로 기록한다(2026-11-22, 아래 "관여한 팀만 확인"). 상태 뱃지는 **확인 완료 전까지 그대로 유지**(검토중), 목록 현재단계 칸에 '중단 요청중' 칩만 표시.
   - ✅ **메일 수신 범위는 구역 전체(2026-09)**: `target_step_ids`(확인 대상, pending)는 그대로지만, **메일 수신자는 그 단계가 속한 구역(CLAUDE.md "용어 정리" 표의 1/2/3구역) 전체**로 넓힌다(`RequestDocument.pause_zones`/`pause_zone_for_agent`, `mailer._pause_zone_step_ids`). 같은 구역에서 이미 합의를 마친 사람도 중단 사실을 알아야 하기 때문이다(합의를 마쳤다고 확인 의무가 생기지는 않는다 — 확인 대상은 그대로 pending만). 단계별로 담당자가 지정돼 있으면 그 사람에게만(개인 메일), 미배정이면 담당 팀 전체에게(팀 메일) 가는 기존 규칙(`resolve_withdraw_target_recipients`)은 그대로다.
@@ -1268,14 +1271,14 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
 
 ### Case U — O 재합의 생략 (반려 후 재상신 · 중단 후 재개, 2026-11-04)
 
-O(OVL)가 이미 합의를 마친 요청서는 **Jayer(`jayerRows`)·Oayer(`oayerRows`)·MAP 정보(`MAP_INFO_REVIEWED_FIELDS` —
-CC 적용 여부 제외, 2026-11-27)**가 그대로면 O 를 다시 거치지 않는다(O팀 반복 합의 부담 감소). **Case T(R 생략)와 별개 규칙**이다 — 비교 구간·
+O(OVL)가 이미 합의를 마친 요청서는 **Oayer(`oayerRows`)·MAP 정보(`MAP_INFO_REVIEWED_FIELDS` —
+CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그대로면 O 를 다시 거치지 않는다(O팀 반복 합의 부담 감소). **Case T(R 생략)와 별개 규칙**이다 — 비교 구간·
 예외·적용 경로가 다르다.
 
 | 항목 | Case T (R 생략) | Case U (O 생략) |
 |---|---|---|
 | 적용 경로 | 일반만 | **O 가 있는 모든 경로** — 일반 · 'Overlay만 변경' 단독 · 'MAP 삭제' |
-| 비교 구간 | Jayer + MAP 정보 + 의뢰 상세 line~process_id | **Jayer + Oayer + MAP 정보** (line~process_id·Backbone 등은 보지 않음) |
+| 비교 구간 | Jayer + MAP 정보 + 의뢰 상세 line~process_id | **Oayer + MAP 정보 + Partial Shot·TBV/TLV** (2026-11-30: Jayer 제외·Partial Shot·TBV/TLV 추가. line~process_id·Backbone 등은 보지 않음) |
 | 항상 다시 거치는 반려 | R 본인 · 고정 후결자 · PL/SA | **O 본인만** (고정 후결자 반려도 생략 가능) |
 | 판정 시점 | 재상신(`resubmit`·`requester_resubmit`) 시점 | **O 가 생성될 시점**(일반: 3구역, MAP 삭제: 2구역) — PL 이 고친 내용도 반영 |
 | 중단 → 재개 | 해당 없음 | 적용(아래) |
@@ -1284,7 +1287,15 @@ CC 적용 여부 제외, 2026-11-27)**가 그대로면 O 를 다시 거치지 �
   거슬러 올라가며 **O step 이 있었던 마지막 회차**를 찾는다. O step 이 없는 회차(그 구역까지 못 간 회차 — R·PL 반려 등,
   또는 이미 O 가 생략된 회차)는 건너뛴다(사용자 결정 2026-11-04 — "O 가 마지막으로 합의한 회차까지 거슬러 비교").
   - 그 회차의 O 가 `approved` 가 아니면(O 본인 반려, 다른 단계가 먼저 반려해 O 는 대기 중) → 생략하지 않는다.
-  - `approved` 였으면 그 회차의 `RejectionSnapshot` 과 지금 내용을 비교해 세 구간이 모두 같을 때만 생략한다.
+  - `approved` 였으면 그 회차의 `RejectionSnapshot` 과 지금 내용을 비교해 비교 구간이 모두 같을 때만 생략한다.
+  - ✅ **(2026-11-30) Jayer 제외(사용자 결정)**: O 관련 내용은 'Step 4 · O-ayer 정보' 화면(Oayer 표·Partial Shot·TBV/TLV)만 본다 —
+    재개 시 J/O 재합의 기준(Case M)과 같다. Jayer 만 바뀌면 O 를 다시 거치지 않는다(J 는 새 회차에 원래 다시 생성된다).
+    테스트 `ShouldSkipOStageTest.test_jayer_only_change_still_skips`.
+  - ✅ **(2026-11-30) O 생략 회차에도 O-ayer 내용이 바뀌면 O 단계 생성(발견 보고 2, 사용자 결정)**: 생략 회차는 O 단계가 없어
+    중단 중 편집·진행 중 Partial Shot 변경 버튼으로 O-ayer 화면 내용이 바뀌어도 O 가 볼 기회가 없었다(재현 확인). 이제 그 회차에
+    O 단계를 대기중(담당자 없음, 6영업일)으로 만든다 — 진행 중 버튼은 즉시 + O팀 도착 메일(응답 `o_reset: true`), 중단은 재개 때
+    스냅샷 비교(재개 알림에 포함). 'MAP 삭제'와 Case V(O 표 전부 미진행·0행)는 만들지 않는다. O 단계가 생기면 최종 승인도
+    O 합의를 기다린다(`is_o_skipped` 가 거짓). 테스트 `ResumeSystemRAndOSkipRoundTest`, 러너 X-17.
     스냅샷이 없으면 생략하지 않는다. 'Only MAP'·'ADI CD 변경'은 O 가 원래 없어 항상 거짓이다.
   - 🐛→✅ **(2026-11-20)** Jayer·Oayer 는 `RequestDocument.layer_rows_content_same` 으로 **내용만** 비교한다
     (`sortOrder`·`loaded`·행 순서 무시) — 상신 시 SP 자동 정렬의 sortOrder 재부여만으로 O 가 다시 생성되던 문제. Case T 참조.
@@ -2865,7 +2876,7 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 | 판정 동결 | `under_review` 가 아니거나(`pause` 포함) 철회·중단 요청 확인 대기 중이면 건너뛴다(결재 액션 `_blocked_progress_response` 와 같은 규칙). 재개·취소 뒤 다음 주기에 판정 |
 | 사람의 처리 | **MASTER 만** 결재 화면에서 RS 를 수동 합의·반려할 수 있다(일반 `approve-step`/`reject-step`, agent=`RS`). 담당자가 없어 그 외 사용자는 403. 지정·검토중(assign/claim) 대상이 아니다 |
 | 중단·철회 확인 대상 | RS 는 **제외**(사람이 확인할 수 없음). 그래서 R 이 끝나고 RS 만 남은 문서는 확인할 단계가 없어 **중단 요청·진행 중 철회가 400**(`진행 중인 결재 단계가 없습니다`) — 아래 "알려진 한계" |
-| 재개 | ⚠️ (2026-11-30) 재개가 구역을 초기화하지 않게 바뀌어 **RS 판정 결과도 그대로 이어진다**. R 합의 전(MAP 정보 잠금 전)에 RS 가 이미 합의했고 중단 중 MAP 정보가 바뀌면 RS 가 다시 판정하지 않는다 — 처리 방법 사용자 확인 대기(발견 보고). 이전(2026-09~11-29): RS 도 2구역 초기화 대상이라 `pending` 으로 돌아가 다시 판정했다 |
+| 재개 | (2026-11-30) 재개는 구역을 초기화하지 않는다. 대신 합의한 RS 의 판정 입력(MAP 정보·요청 목적·라인~조리법)이 중단 확정 시점 스냅샷과 다르면 RS 를 `pending` 으로 되돌려 다음 주기에 다시 판정한다(`_reset_system_r_if_map_changed`, Case M). 이전(2026-09~11-29): 2구역 초기화로 RS 도 늘 `pending` 으로 돌아갔다. 테스트 `ResumeSystemRAndOSkipRoundTest`, 러너 M-16 |
 
 ### 판정 순서 (`backend/api/system_r.py`)
 
