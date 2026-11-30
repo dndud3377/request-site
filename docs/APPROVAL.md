@@ -46,7 +46,7 @@
 | `is_parallel` | 병렬 단계 여부(O/E/RA/SA에 사용) |
 | `due_date` | 완료 예정일(영업일 계산) |
 | `acted_at` / `comment` | 처리 시각 / 의견 |
-| `review_started_at` | 대기중→검토중 전환 시각(2026-10-05). 검토중 클릭·R 지정·결재 경로 변경으로 새로 추가된 PL·재개(PL/SA/RA) 때 기록, 검토중 취소·재개(R/P/J/O/E) 때 비움. 상세는 문서 끝 "요청서 상세 모달 — 검토중 시각 표시 + CC 적용 여부 이동" 절 |
+| `review_started_at` | 대기중→검토중 전환 시각(2026-10-05). 검토중 클릭·R 지정·결재 경로 변경으로 새로 추가된 PL 때 기록, 검토중 취소·합의한 J/O 의 내용 변경 되돌림(2026-11-30) 때 비움(재개는 더 이상 건드리지 않는다). 상세는 문서 끝 "요청서 상세 모달 — 검토중 시각 표시 + CC 적용 여부 이동" 절 |
 
 > 별도 "이력 테이블"은 없다. ApprovalStep 자체가 결재선이자 이력이며, `round`로 회차를
 > 구분하고 `acted_at`/`comment`로 처리 내역을 남긴다.
@@ -354,7 +354,7 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
     반려 메일의 '반려한 본인 제외'는 처리자 기준이다(대신 반려한 MASTER 는 빠지고, 선점만 한 A 는 팀 메일로 받는다).
   - 이력 조회 MY 탭은 담당자 **또는 처리자**인 문서를 보여 준다. 결재 현황 목록 '현재 단계'·목록 엑셀 다운로드의 **반려 표시**(`반려됨 영업/기술지원 합의자(이름)`)도 처리자 이름을 쓴다(`approvalTable.ts` `buildStageText`). 진행 중 단계 이름은 처리자가 없어 그대로다.
   - 외부 조회 API 응답(`approval_steps`)에도 `acted_by_*` 필드가 추가된다(`docs/EXTERNAL_API.md`).
-  - 재개(resume)로 단계를 대기로 되돌리면 처리자도 비운다.
+  - 합의한 J/O 를 내용 변경으로 대기중으로 되돌리면(재개·진행 중 Partial Shot 변경, 2026-11-30) 처리자도 비운다. 재개 자체는 더 이상 단계를 되돌리지 않는다.
   - **기존 데이터**: 아래 2026-09 방식으로 담당자가 이미 처리자로 덮어쓰인 J·O·E·P 단계는 처리자가 비어 있어 담당자(=당시
     처리자)를 그대로 보여 준다 — 화면·판정 모두 변화 없음. 원래 선점자는 그때 덮어써져 복구할 수 없다.
   - 2026-11-11 의 코멘트 앞 `[MASTER 이름 대신 처리]` 표시는 처리자 이름이 직접 보이게 되어 제거했다(머지 전 브랜치에만 있던 동작).
@@ -412,6 +412,15 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 (2026-11-22 — 대기중 팀 제외, 관여한 팀이 없으면 즉시 삭제). 삭제된 의뢰서는 **철회 이력**
 (`WithdrawSnapshot`, 이력 조회 '철회' 탭, MASTER 전용)에 남는다(2026-11-22).
 모델 `WithdrawRequest`(`models.py`), 마이그레이션 `0020`.
+
+> ✅ **(2026-11-30 사용자 결정) '관여' 판정 = 사람이 판정·관여한 흔적이 있는 단계만** (`views.py` `_step_was_involved`, 화면 `utils/approvalTable.ts` `wasStepInvolved` 동일)
+>
+> - 관여: **담당자(assignee)** 가 있다(검토중 선점·지정·상신 시 지정) / **처리자(acted_by)** 가 있다(MASTER·팀원이 담당자 없이 대신 합의·반려) / **`was_involved`** 가 켜져 있다(합의한 J·O 가 내용 변경으로 대기중이 되며 담당자가 비워짐 — Case M, 마이그레이션 `0069`).
+> - 관여 아님: 아무도 잡지 않은 대기중 단계, **변경 감지 자동 반려**(`layer_drift.auto_reject_document` — 담당자 없는 대기 단계를 반려로 찍는다)·System R 판정처럼 사람이 처리하지 않은 단계. 예전엔 "대기중이 아니면 관여"로 봐서, 자동 반려된 미선점 팀(P 등)이 반려 문서 철회의 확인 대상이 되고 팀 전원이 철회 요청 메일을 받았다(재현 확인).
+> - 적용 위치: 진행 중 문서 철회(`_involved_pending_steps`, 1구역, `_extra_zone_target_steps`), 반려 문서 철회(1구역, `_extra_zone_target_steps`), 중단 확인 대상(`_pause_target_steps`).
+> - 재개가 더 이상 담당자를 비우지 않으므로(Case M 2026-11-30), **중단→재개 뒤 철회해도 중단 전 검토중이던 팀이 빠지지 않는다**(예전엔 재개 초기화로 J·O 가 '관여 안 한 대기 팀'이 돼 철회 확인·메일에서 빠졌다 — 재현 확인).
+> - 예외(사용자 확인): 2026-11-12 이전에 MASTER 가 지정 없이 대신 합의한 R 등은 담당자·처리자가 모두 비어 자동 처리와 구분되지 않아 관여로 보지 않는다.
+> - 테스트: `backend/api/tests.py::WithdrawInvolvementJudgmentTest`(4건), `OSkipPauseResumeTest.test_reset_o_is_still_a_withdraw_target`, `frontend/src/utils/approvalTable.test.ts`.
 
 - ✅ 권한(요청 자격): MASTER / 의뢰자 PL 본인 / 지정 PL 본인 / **문서에 지정된 공유 그룹
   (`shared_group`)의 멤버**(`can_withdraw`). 그 외 호출은 403.
@@ -770,6 +779,21 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 ### Case M — 결재 중단(PAUSE) 요청·확인·거부·재개 (2026-07, 거부·동결 강화 2026-08)
 
 진행 중(under_review) 결재를 작성자가 **중단 요청** → 현재 단계 팀이 **확인 또는 거부** → (확인 전원 완료 시) 문서 `pause` 전이 → 작성자가 **수정 후 재개** 하는 흐름. 모델 `PauseRequest`(`models.py`), 마이그레이션 `0006`(모델 생성)·`0025`(2026-08, `state` choices 에 `rejected` 추가).
+
+> ✅ **(2026-11-30 사용자 결정) 중단 = 현재 상태를 그대로 둔 채 잠시 멈춤.** 아래 이전 규칙 중 이 블록과 다른 것은 이 블록이 우선한다.
+>
+> | 항목 | 2026-11-30 규칙 | 이전 규칙 |
+> |---|---|---|
+> | 중단 확인 대상 | **이번 회차·이번 구역에서 관여한 단계** — 진행 중인 검토중·지정 단계 + **같은 구역에서 이미 합의한 단계**(예: 3구역 O 합의, J 검토중 → J·O 모두 확인). System R 제외, 이전 회차 관여는 보지 않음(철회와 다름) — `views.py` `_pause_target_steps` | 진행 중 단계 중 담당자 있는 단계만(2026-11-23) |
+> | 중단 확인·거부 | 대상 목록(`target_step_ids`)이 기준 — 이미 합의한 단계도 확인·거부할 수 있다(`confirm_pause`·`reject_pause` 의 `action='pending'` 조건 삭제). 화면 [중단 확인] 버튼·MASTER 대신 확인 후보도 같다 | 대기 단계만 |
+> | 재개 | **초기화하지 않는다** — 검토중·지정 담당자, 검토자(RV/PV/EV) 행, 합의 상태 모두 그대로 이어진다 | 구역 전체를 대기중으로 초기화(2026-09) |
+> | 재개 예외 | **합의한 J·O 의 자기 화면 내용이 중단 중에 바뀌었으면 그 팀만 대기중**(담당자·처리자 비움, `was_involved=True`). J = 'Step 3 · J-ayer 정보'의 Jayer 표(Validation System 은 E팀 값이라 제외) / O = 'Step 4 · O-ayer 정보' 전체(Oayer 표·Partial Shot·TBV/TLV). 비교 기준은 중단 확정 시점 스냅샷(`PauseRequest.content_snapshot`), 스냅샷이 없는 옛 중단 건은 바뀐 것으로 본다 — `_reset_jo_if_content_changed`, `RequestDocument.j_page_content_same`/`o_page_content_same`. 검토중(합의 전) J·O 는 바뀐 내용을 보고 판단하므로 그대로 | 재개 시 O 만 Case U 비교로 유지 |
+> | R | MAP 정보는 R 합의 뒤 잠겨(`map_info_locked`) 바뀌지 않으므로 해당 없음. 바꾸려면 MAP 삭제 후 새 요청서 | — |
+> | 'MAP 삭제' | J/O 표를 쓰지 않으므로(작성 화면에서 J-ayer·O-ayer 단계 진입 불가, 저장 시 빈 표) 재합의 판정이 일어나지 않는다 | — |
+> | 재개 메일 | 구역 전체(합의 팀 포함, 중단 요청 메일과 같은 범위). 문구 "결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. (합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)" | "재개되었습니다. 확인 후 재합의 부탁드립니다." |
+>
+> 테스트: `backend/api/tests.py::OSkipPauseResumeTest`(재개 상태 유지·J/O 재합의 8건), `WithdrawInvolvementJudgmentTest`(재개 후 철회·재중단),
+> `frontend/src/utils/approvalTable.test.ts`(중단 대상 같은 구역 합의 단계). 러너 M-14·M-15.
 
 - **중단 요청 (`request_pause`)**: 작성자 본인(또는 MASTER) + `status == 'under_review'` + **활성 중단요청 없음** + **철회 요청 확인 대기 아님**(2026-11-22, Case J '철회·중단 요청은 동시에 걸리지 않는다')일 때. **사유(reason) 필수**. 요청 시점의 현재(pending) 결재 단계 중 **관여한 팀의 단계** id 를 `target_step_ids` 로 기록한다(2026-11-22, 아래 "관여한 팀만 확인"). 상태 뱃지는 **확인 완료 전까지 그대로 유지**(검토중), 목록 현재단계 칸에 '중단 요청중' 칩만 표시.
   - ✅ **메일 수신 범위는 구역 전체(2026-09)**: `target_step_ids`(확인 대상, pending)는 그대로지만, **메일 수신자는 그 단계가 속한 구역(CLAUDE.md "용어 정리" 표의 1/2/3구역) 전체**로 넓힌다(`RequestDocument.pause_zones`/`pause_zone_for_agent`, `mailer._pause_zone_step_ids`). 같은 구역에서 이미 합의를 마친 사람도 중단 사실을 알아야 하기 때문이다(합의를 마쳤다고 확인 의무가 생기지는 않는다 — 확인 대상은 그대로 pending만). 단계별로 담당자가 지정돼 있으면 그 사람에게만(개인 메일), 미배정이면 담당 팀 전체에게(팀 메일) 가는 기존 규칙(`resolve_withdraw_target_recipients`)은 그대로다.
@@ -1275,11 +1299,15 @@ CC 적용 여부 제외, 2026-11-27)**가 그대로면 O 를 다시 거치지 �
 - **표시·메일**: 결재 상세 '결재 경로' 탭(`PagedDetailView.getStepDisplays`)·메일 결재 경로 카드(`mailer._route_rows`)에서
   O 를 '해당없음'으로 표시한다. 목록 그리드(`approvalTable.buildParallelGrid`)는 step 이 없으면 원래 '해당없음'이라 변경이 없다.
   `mailer.route_agents_for` 가 생략 회차의 O 를 결재선에서 빼므로 그 회차 반려 메일은 TE_O 에 가지 않는다.
-- **중단 → 재개**: Case M "재개" 항목의 예외 참조 — 중단 확정 시점 스냅샷(`PauseRequest.content_snapshot`)과 비교해
-  세 구간이 같으면 이미 합의한 O 를 초기화하지 않는다(같은 회차의 실제 합의라 '해당없음'이 아니라 '합의'로 보인다).
-- ✅ **(2026-11-05) Partial Shot 잠금**: O 가 한 번이라도 합의한 문서는 Partial Shot 을 MASTER 외에는 바꿀 수 없다
-  (진행 중 변경 버튼·편집 화면 모두, `doc_permissions.partial_shot_locked`). 그래서 Partial Shot 은 O 생략 비교 대상에
-  넣지 않는다 — O 합의 뒤에 바뀔 길이 MASTER 수정뿐이다. 상세는 `docs/REQUEST.md` 2026-11-05 항목.
+- **중단 → 재개**: (2026-11-30) 재개가 상태를 그대로 이어 가므로 이 규칙은 더 이상 쓰지 않는다 — 합의한 O 는 O-ayer 화면
+  내용(Oayer 표·Partial Shot·TBV/TLV)이 바뀌었을 때만 대기중으로 돌아간다(Case M 2026-11-30 블록). 반려 후 재상신의 O 생략은 그대로다.
+- ~~(2026-11-05) Partial Shot 잠금~~ → ✅ **(2026-11-30) 잠금 폐지**(사용자 결정 — J/O 내용은 합의 뒤에도 고칠 수 있다).
+  잠금은 Partial Shot 이 O 생략 비교에 없어 생긴 구멍을 막는 우회책이었다(`docs/REQUEST.md` 2026-11-05 배경). 대신
+  ① O 생략 비교(`o_review_content_same`)에 **Partial Shot·TBV/TLV**(`O_PAGE_DETAIL_FIELDS`)를 넣었고(빈 값 ''·[]·None 은 같은 값),
+  ② 진행 중 변경 버튼(`partial-shot`)으로 이번 회차 **합의한 O** 의 값을 바꾸면 O 를 **대기중**(담당자 없음, `was_involved`)으로 되돌리고
+  O팀에 도착 메일을 보낸다(MASTER 가 바꿔도 같다, 응답 `o_reset: true`). 중단 중 변경은 재개 때 내용 비교로 처리한다.
+  `doc_permissions.partial_shot_locked`·`RequestDocument.has_o_approval`·상세 응답 `partial_shot_locked` 는 삭제했다.
+  테스트 `PartialShotLockTest`(6건, 이름 유지), `PEStageReviewerFlowTest.test_partial_shot_change_after_o_approves_resets_o`, 러너 X-15·X-16.
 - 🔎 **기록만 한 관련 사항(2026-11-04, 사용자 확인 대기)**: 생략 회차에도 P 완료 참고 통보(`notify_p_completed`)는 TE_O 에
   그대로 발송된다. O-layer 공유 필터 사용은 "O 단계 완료 전"을 O step 존재로 판정해 생략 회차에는 계속 열려 있고,
   J·O 필터로 바뀐 표 내용이 다음 회차 O 생략 판정에서 변경으로 잡힌다. (2026-11-27: 공유 필터가 자동 일괄 적용으로 바뀌어
@@ -1798,7 +1826,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 | MASK 검토자(EV) 추가 (2026-09) | `add-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, E 담당자 합의 후 |
 | MASK 검토자(EV) 제거 (2026-09) | `remove-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, pending인 EV만, 최소 1명 유지 |
 | Validation System 변경 (2026-08) | `validation-system/` | `value`(`'YES'`/`'NO'`) — 상신자 본인 또는 MASTER, `under_review`/`pause` 에서만, E 단계 완료 전까지. 메일 없음(2026-09) |
-| Partial Shot 변경 (2026-09, 2026-11-05 잠금 변경) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. **지난 회차 포함 O 합의 이력이 있으면 400**(`partial_shot_locked`, 예전엔 "이번 회차 O 합의 전까지"라 O 생략 회차에 열려 있었다). **MASTER 는 잠금 예외**. 메일 없음 |
+| Partial Shot 변경 (2026-09, 2026-11-30 잠금 폐지) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. O 합의 이력 잠금(2026-11-05)은 폐지. `under_review` 에서 이번 회차 **합의한 O** 가 있으면 O 를 대기중으로 되돌리고 O팀 도착 메일(`stage_arrival`), 응답 `{message, o_reset: true}`. 그 외 메일 없음 |
 | 이력 바로 등록 (MASTER 전용) | `direct-approve/` | `submitted_at`, `approved_at` — 결재선을 만들지 않고 `draft → approved` |
 | 검토 항목 추가 (2026-08) | `review-item-add/` | `title` |
 | 검토 항목 제목 수정 (2026-08) | `review-item-rename/` | `item_id`, `title` |
@@ -2837,7 +2865,7 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 | 판정 동결 | `under_review` 가 아니거나(`pause` 포함) 철회·중단 요청 확인 대기 중이면 건너뛴다(결재 액션 `_blocked_progress_response` 와 같은 규칙). 재개·취소 뒤 다음 주기에 판정 |
 | 사람의 처리 | **MASTER 만** 결재 화면에서 RS 를 수동 합의·반려할 수 있다(일반 `approve-step`/`reject-step`, agent=`RS`). 담당자가 없어 그 외 사용자는 403. 지정·검토중(assign/claim) 대상이 아니다 |
 | 중단·철회 확인 대상 | RS 는 **제외**(사람이 확인할 수 없음). 그래서 R 이 끝나고 RS 만 남은 문서는 확인할 단계가 없어 **중단 요청·진행 중 철회가 400**(`진행 중인 결재 단계가 없습니다`) — 아래 "알려진 한계" |
-| 재개 | 2구역에서 중단 → 재개하면 RS 도 2구역 초기화 대상이라 `pending` 으로 돌아가 다음 주기에 다시 판정한다(중단 중 MAP 정보가 바뀌었을 수 있으므로) |
+| 재개 | ⚠️ (2026-11-30) 재개가 구역을 초기화하지 않게 바뀌어 **RS 판정 결과도 그대로 이어진다**. R 합의 전(MAP 정보 잠금 전)에 RS 가 이미 합의했고 중단 중 MAP 정보가 바뀌면 RS 가 다시 판정하지 않는다 — 처리 방법 사용자 확인 대기(발견 보고). 이전(2026-09~11-29): RS 도 2구역 초기화 대상이라 `pending` 으로 돌아가 다시 판정했다 |
 
 ### 판정 순서 (`backend/api/system_r.py`)
 
@@ -2972,8 +3000,8 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 | `claim_step`(검토중 클릭) / `assign_step`(R 지정) | 현재 시각 기록 |
 | `change_route`(결재 경로 변경으로 새로 추가된 PL) | 현재 시각으로 기록 |
 | `unclaim_step`(검토중 취소) | 비움 |
-| `resume`(재개) — R/P/J/O/E(담당자 초기화) | 비움(다시 검토중을 눌러야 함) |
-| `resume`(재개) — PL/SA/RA(담당자 유지) | 재개 시각 기록 |
+| 합의한 J/O 의 내용 변경 되돌림(재개·진행 중 Partial Shot 변경, 2026-11-30) | 비움(다시 검토중을 눌러야 함) |
+| `resume`(재개) | 건드리지 않는다(2026-11-30 — 중단 전 값 그대로). 이전: R/P/J/O/E 비움, PL/SA/RA 재개 시각 기록 |
 
 - 화면(`PagedDetailView.tsx` `stepToInfo`): 검토중 행에 `review_started_at` 을 표시한다. 값이 없으면
   - 동작으로 검토중이 되는 단계(R/P/J/O/E, 상수 `REVIEW_START_BY_ACTION_AGENTS`)는 **시간을 비운다** —
