@@ -11329,6 +11329,18 @@ class MapInfoLockNumCheckReloadTest(TestCase):
         res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
         self.assertEqual(res.status_code, 400, res.content)
 
+    def test_saved_applies_without_value_can_choose_value(self):
+        """PPPP 가 생겨 '해당 있음'이 된 뒤 값을 고르기 전에 임시저장(자동저장)된 문서도 값을 고를 수 있다."""
+        doc = self._locked_doc({**self.BASE, 'num_check': '해당 있음', 'num_check_value': '', 'num_check_images': []},
+                               'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_saved_over_without_enough_images_can_add_images(self):
+        doc = self._locked_doc({**self.BASE, **self.APPLIES, 'num_check_images': ['a.png']}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 200, res.content)
+
     def test_other_map_field_change_still_rejected_with_num_check_transition(self):
         doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
         res = self._patch(doc, {**self.BASE, **self.APPLIES, 'map_change': '변경 있음'}, 'XPPPPX')
