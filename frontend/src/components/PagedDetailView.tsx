@@ -2476,6 +2476,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
         textItem('request.partid_selection', fmtDiffVal(d?.partid_selection)),
         textItem('request.process_id', fmtDiffVal(d?.process_id)),
         textItem('request.customer_name', fmtDiffVal(d?.customer_name)),
+        // claude 수정 (2026-11-30): '모든 이력 확인' 비교에 '모델명' 추가
+        textItem('request.model_name', fmtDiffVal(d?.model_name)),
         textItem('request.customer_requirement', fmtDiffVal(d?.customer_requirement)),
         textItem('request.bb_status', buildBbValue(d ?? {})),
         textItem('request.change_purpose_note', fmtDiffVal(d?.change_purpose_note)),
@@ -2549,17 +2551,21 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 <Chip key={item.label} label={item.label} value={item.value} changed={item.changed} fieldKey={item.fieldKey} buildValue={item.buildValue} />
               ))}
             </div>
-            {(detail.customer_name || detail.customer_requirement) && (
+            {/* claude 수정 (2026-11-30): '모델명' 칩 추가 — 고객/업체명 1 : 모델명 1 : 요구 사항 2 (입력 화면과 같은 비율) */}
+            {(detail.customer_name || detail.model_name || detail.customer_requirement) && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                 {detail.customer_name && (
                   <Chip
                     label={t('request.customer_name')}
                     value={detail.customer_name}
-                    // 요구사항이 없으면 고객/업체명을 전체 폭 + 텍스트 가운데로 표시
-                    style={detail.customer_requirement ? undefined : { ...chipFull, textAlign: 'center' }}
+                    // 고객/업체명 하나만 있으면 전체 폭 + 텍스트 가운데로 표시
+                    style={detail.model_name || detail.customer_requirement ? undefined : { ...chipFull, textAlign: 'center' }}
                     changed={changedFields.has('customer_name')}
                     fieldKey="customer_name"
                   />
+                )}
+                {detail.model_name && (
+                  <Chip label={t('request.model_name')} value={detail.model_name} changed={changedFields.has('model_name')} fieldKey="model_name" />
                 )}
                 {detail.customer_requirement && (
                   <Chip label={t('request.customer_requirement')} value={detail.customer_requirement} style={chipWide} changed={changedFields.has('customer_requirement')} fieldKey="customer_requirement" />
