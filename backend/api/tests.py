@@ -10272,15 +10272,24 @@ class ShouldSkipOStageTest(TestCase):
         self._snapshot(doc, 1, 'P')
         self.assertFalse(self.viewset._should_skip_o_stage(doc, 2))
 
+    # claude 수정 (2026-11-30): 비교 구간에서 Jayer 를 빼고 Partial Shot·TBV/TLV 를 넣었다(사용자 결정)
     def test_compared_section_change_blocks_skip(self):
         cases = {
-            'jayer': ({'jayer': [{'id': 'j1', 'pp': 'A'}]}, {'jayer': [{'id': 'j1', 'pp': 'B'}]}),
             'oayer': ({'oayer': [{'id': 'o1', 'st': 'O'}]}, {'oayer': [{'id': 'o1', 'st': 'X'}]}),
             'map_info': ({'detail': {'map_type': 'NEW'}}, {'detail': {'map_type': 'CLONE'}}),
+            'partial_shot': ({'detail': {'partial_shot': 'O'}}, {'detail': {'partial_shot': 'X'}}),
+            'tbvtlv': ({'detail': {'tbvtlv_thickness': 'TBV'}}, {'detail': {'tbvtlv_thickness': 'TLV'}}),
         }
         for name, (snap_kw, doc_kw) in cases.items():
             doc = self._round1_o_approved_rejected_by('P', snap_kw=snap_kw, doc_kw=doc_kw)
             self.assertFalse(self.viewset._should_skip_o_stage(doc, 2), name)
+
+    def test_jayer_only_change_still_skips(self):
+        """(2026-11-30) Jayer 는 J팀 내용이라 O 생략 비교 대상이 아니다 — Jayer 만 바뀌면 O 를 다시 거치지 않는다."""
+        doc = self._round1_o_approved_rejected_by(
+            'P', snap_kw={'jayer': [{'id': 'j1', 'pp': 'A'}]}, doc_kw={'jayer': [{'id': 'j1', 'pp': 'B'}]},
+        )
+        self.assertTrue(self.viewset._should_skip_o_stage(doc, 2))
 
     def test_uncompared_section_change_still_skips(self):
         """의뢰 상세 line~process_id·Backbone 은 O 의 비교 대상이 아니다."""
@@ -15534,3 +15543,111 @@ class WithdrawInvolvementJudgmentTest(TestCase):
         self.assertEqual(res.status_code, 200, res.content)
         self.assertFalse(res.data.get('paused', False), '검토중 팀이 남아 있으니 바로 중단되면 안 된다')
         self.assertEqual(self._targets(PauseRequest, doc), ['J', 'O'])
+
+
+# claude 수정 (2026-11-30): 재개 시 System R 재판정·O 생략 회차의 O 생성(발견 보고 1·2, 사용자 결정) 회귀 테스트
+@override_settings(POST_APPROVER_LOGINID='')
+class ResumeSystemRAndOSkipRoundTest(TestCase):
+    """중단 중·진행 중에 내용이 바뀌면 그 내용을 검토하는 곳이 다시 본다.
+
+    - System R: R 합의 전(MAP 정보 잠금 전) 중단에서 MAP 정보가 바뀌면 재개 시 RS 를 대기로 되돌려 다시 판정한다.
+    - O 생략 회차(O 단계 없음): O-ayer 화면 내용이 바뀌면 O 단계를 대기중으로 새로 만든다.
+    """
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        mk = lambda lid, role: UserProfile.objects.create(loginid=lid, mail=f'{lid}@c.com', role=role, username=lid)
+        self.author, self.pl, self.r, self.p, self.o = (
+            mk('rso_a', 'PL'), mk('rso_pl', 'PL'), mk('rso_r', 'TE_R'), mk('rso_p', 'TE_P'), mk('rso_o', 'TE_O'))
+
+    def _doc(self, steps, detail=None, oayer=None):
+        notes = {'detail': dict({'map_type': 'NEW', 'map_value_x': '10', 'partial_shot': 'O'}, **(detail or {})),
+                 'jayerRows': [{'id': 'j1', 'st': 'O'}], 'oayerRows': oayer or [{'id': 'o1', 'st': 'O'}]}
+        doc = RequestDocument.objects.create(
+            title='rso', requester=self.author, requester_name='rso_a', requester_email='rso_a@c.com',
+            requester_department='d', product_name='p', status='under_review', designated_pl=self.pl,
+            additional_notes=json.dumps(notes, ensure_ascii=False),
+        )
+        made = {}
+        for agent, action, user, rnd in steps:
+            made[(agent, rnd)] = ApprovalStep.objects.create(
+                document=doc, agent=agent, action=action, round=rnd,
+                assignee=user, assignee_name=(user.username if user else ''),
+            )
+        return doc, made
+
+    def _post(self, user, doc, path, data=None):
+        self.client.force_authenticate(user=user)
+        r = self.client.post(f'/api/documents/{doc.id}/{path}/', data or {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r
+
+    def _edit(self, doc, fn):
+        doc.refresh_from_db()
+        notes = json.loads(doc.additional_notes)
+        fn(notes)
+        doc.additional_notes = json.dumps(notes, ensure_ascii=False)
+        doc.save()
+
+    def _pause_r_zone(self):
+        doc, steps = self._doc([('PL', 'approved', self.pl, 1), ('R', 'pending', self.r, 1), ('RS', 'approved', None, 1)])
+        self._post(self.author, doc, 'request-pause', {'reason': '수정'})
+        self._post(self.r, doc, 'confirm-pause', {'agent': 'R'})
+        return doc, steps
+
+    def test_resume_rejudges_system_r_when_map_info_changed(self):
+        doc, steps = self._pause_r_zone()
+        self._edit(doc, lambda n: n['detail'].update(map_value_x='20'))
+        self._post(self.author, doc, 'resume')
+        rs = steps[('RS', 1)]
+        rs.refresh_from_db()
+        self.assertEqual((rs.action, rs.acted_by_name, rs.comment), ('pending', '', ''))
+
+    def test_resume_keeps_system_r_when_map_info_unchanged(self):
+        doc, steps = self._pause_r_zone()
+        self._edit(doc, lambda n: n['oayerRows'][0].update(st='X'))
+        self._post(self.author, doc, 'resume')
+        steps[('RS', 1)].refresh_from_db()
+        self.assertEqual(steps[('RS', 1)].action, 'approved')
+
+    def _o_skipped_round(self):
+        """1회차 O 합의·P 반려 → 2회차 3구역(P 대기, O 생략)인 진행 중 문서."""
+        return self._doc([
+            ('PL', 'approved', self.pl, 1), ('R', 'approved', self.r, 1), ('O', 'approved', self.o, 1),
+            ('P', 'rejected', self.p, 1),
+            ('PL', 'approved', self.pl, 2), ('R', 'approved', self.r, 2), ('P', 'pending', self.p, 2),
+        ])
+
+    def test_partial_shot_change_in_o_skipped_round_creates_o(self):
+        doc, _ = self._o_skipped_round()
+        self.assertTrue(doc.is_o_skipped(2))
+        MailNotification.objects.all().delete()
+        r = self._post(self.author, doc, 'partial-shot', {'value': 'X'})
+        self.assertTrue(r.data['o_reset'])
+        o = ApprovalStep.objects.get(document=doc, agent='O', round=2)
+        self.assertEqual((o.action, o.assignee_id, o.is_parallel), ('pending', None, True))
+        self.assertIsNotNone(o.due_date)
+        self.assertFalse(doc.is_o_skipped(2))
+        arrivals = [m for n in MailNotification.objects.filter(event_type='stage_arrival') for m in n.recipients]
+        self.assertIn('rso_o@c.com', arrivals)
+
+    def _pause_o_skipped_round(self):
+        doc, _ = self._o_skipped_round()
+        self._post(self.author, doc, 'request-pause', {'reason': '수정'})
+        self._post(self.p, doc, 'confirm-pause', {'agent': 'P'})
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'pause')
+        return doc
+
+    def test_resume_creates_o_when_oayer_changed_in_o_skipped_round(self):
+        doc = self._pause_o_skipped_round()
+        self._edit(doc, lambda n: n['oayerRows'][0].update(st='X'))
+        self._post(self.author, doc, 'resume')
+        self.assertEqual(ApprovalStep.objects.get(document=doc, agent='O', round=2).action, 'pending')
+
+    def test_resume_does_not_create_o_when_only_jayer_changed(self):
+        doc = self._pause_o_skipped_round()
+        self._edit(doc, lambda n: n['jayerRows'][0].update(st='X'))
+        self._post(self.author, doc, 'resume')
+        self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='O', round=2).exists())
