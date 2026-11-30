@@ -884,7 +884,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
           line~process_id 구간(`DETAIL_LINE_TO_PROCESS_ID_FIELDS`)이 반려 시점과 지금
           재상신하려는 내용 사이에 **하나도 바뀌지 않았을 때만** R을 생략한다.
         - (2026-11-20) `jayerRows` 는 내용만 비교한다(`RequestDocument.layer_rows_content_same` —
-          sortOrder·loaded·행 순서 무시). `resubmit` 과 `requester_resubmit` 이 함께 쓴다.
+          sortOrder·loaded·행 순서 무시, 2026-11-30 부터 id·updated 도 무시). `resubmit` 과 `requester_resubmit` 이 함께 쓴다.
         """
         if document.is_only_map() or document.is_map_delete_edit() or document.is_adi_cd_change():
             return False

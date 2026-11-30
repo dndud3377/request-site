@@ -1238,6 +1238,14 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
   빼고, **행 순서는 무시**한다(사용자 결정 — 순서는 SP 자동 정렬이 정하므로 내용 변경이 아니다). `loaded` 는 편집 화면이
   옛 행을 불러올 때 채워 넣는 잠금 표시라 같은 종류의 오판을 내므로 함께 뺐다. 행 추가·삭제·값 변경은 그대로 "변경"이다.
   Case U(O 생략)도 같은 함수로 비교한다.
+- 🐛→✅ **(2026-11-30) 행 `id`·`updated` 도 비교에서 뺀다** (사용자 결정 — "실제 내용이 바뀌었을 때만 R·O 를 다시 거친다"):
+  J/O '최신값 다시 불러오기'(`docs/REQUEST.md` 2026-11-30 절)는 행을 통째로 새로 만들어 **id 가 모두 바뀌고**, `updated` 는 마스터 행의
+  수정일이라 값이 그대로여도 바뀔 수 있다. 둘 다 R·O 가 검토하는 내용이 아니므로 `LAYER_ROW_NON_CONTENT_KEYS` 를
+  `sortOrder`·`loaded`·`id`·`updated` 로 넓혔다. 실제 값(sp·sd·pp·layerid·st·요청 기준 등)이 바뀌면 그대로 "변경"이다.
+  테스트: `LayerRowsContentSameTest.test_id_only_is_same`·`test_updated_only_is_same`,
+  `RSkipNonContentChangeIntegrationTest.test_resubmit_skips_r_when_rows_reloaded_with_new_ids_same_content`.
+  `ShouldSkipOStageTest.test_walks_back_but_compares_with_round_o_approved` 는 "내용이 다른 표"를 id 만 다른 행으로 표현하던 픽스처를
+  sp 가 다른 행으로 바꿨다(테스트 의도는 그대로).
 - 🐛→✅ **(2026-11-20) 작성자 재상신(`requester_resubmit`, Case R)도 같은 규칙으로 판정**: 예전엔 `requester_resubmit` 이
   `r_skip_round` 를 갱신하지 않아, "반려 → 재상신(R 생략 표시) → 그 회차 PL 단계에서 작성자 재상신" 이면 이전 회차 값이
   남은 채 새 회차와 어긋나 **R 이 항상 다시 생성**됐다(실제 사례: 3회차 R 재생성). 이제 `requester_resubmit` 도
@@ -1298,7 +1306,7 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
     O 합의를 기다린다(`is_o_skipped` 가 거짓). 테스트 `ResumeSystemRAndOSkipRoundTest`, 러너 X-17.
     스냅샷이 없으면 생략하지 않는다. 'Only MAP'·'ADI CD 변경'은 O 가 원래 없어 항상 거짓이다.
   - 🐛→✅ **(2026-11-20)** Jayer·Oayer 는 `RequestDocument.layer_rows_content_same` 으로 **내용만** 비교한다
-    (`sortOrder`·`loaded`·행 순서 무시) — 상신 시 SP 자동 정렬의 sortOrder 재부여만으로 O 가 다시 생성되던 문제. Case T 참조.
+    (`sortOrder`·`loaded`·행 순서 무시, 2026-11-30 부터 `id`·`updated` 도 무시) — 상신 시 SP 자동 정렬의 sortOrder 재부여만으로 O 가 다시 생성되던 문제. Case T 참조.
     테스트: `ShouldSkipOStageTest.test_sort_order_loaded_and_row_order_only_still_skips`·`test_oayer_content_change_does_not_skip`.
 - **동작**: 생략 회차는 O step 과 O팀 도착 메일을 만들지 않는다(`_advance_to_parallel`, `_create_map_delete_edit_parallel`).
   P 와 O 는 항상 같은 시점에 함께 만들어지므로 "P step 은 있는데 O step 이 없다"로 생략 회차를 판정한다
@@ -2837,6 +2845,9 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 - 이후는 `reject-step` 과 같다 — `status='rejected'`, 이력 조회 '반려' 탭 스냅샷(반려자 `system`),
   반려 메일(`docs/MAIL.md`). 재상신은 기존 `resubmit` 그대로이며, 값을 최신으로 다시 채우지 않으면 같은
   사유로 다시 반려된다.
+  - **(2026-11-30) 최신값으로 다시 채우는 방법**: 편집 화면 STEP3(J-ayer)·STEP4(O-ayer) 표 위 **'최신값 다시 불러오기'** 버튼.
+    3구역 반려 문서는 R 합의 이력으로 조리법이 잠겨 있어 예전에는 표를 다시 불러올 방법이 없었다(재상신 → 3구역 → 같은 사유 재반려 반복).
+    동작·연관 기능(bb 매핑 해제, 참조 요청서 확정 해제, 숫자 확인 잠금 예외)은 `docs/REQUEST.md` 2026-11-30 절.
 - 반려 이력(`RejectionSnapshot`)에는 `layer_drift_detected=True` 와 반려 시점 diff 가 남아, 이력 조회 반려 탭 목록의 제목 옆에
   '변경 감지' 배지가 뜨고 클릭하면 변경 내용 모달이 열린다(`docs/HISTORY.md` §4).
 - 결재 현황에서도 자동 반려된 문서는 **반려 후에도 '변경 감지' 배지가 유지**된다(2026-10-04, 응답 필드
