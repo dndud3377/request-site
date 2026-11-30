@@ -7890,6 +7890,225 @@ class WriteStepIfChangedTest(TestCase):
         self.assertEqual(stepseqs, ['20'])
 
 
+# claude 수정 (2026-11-30): _write_table_if_changed()(line 없는 DCQ 단독 테이블 6종 변경 감지) 테스트 추가
+class WriteTableIfChangedTest(TestCase):
+    """_write_table_if_changed() — 같은 데이터면 쓰기를 건너뛰어 id(AUTO_INCREMENT)를 소비하지 않는지 검증한다.
+
+    임시 sqlite 엔진에 AUTOINCREMENT id 컬럼을 가진 테이블을 직접 만들어, 재적재 여부를 id 최대값으로도 확인한다.
+    """
+
+    COLS = ['a', 'b']
+
+    def _make_engine(self, with_last_synced=True):
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import StaticPool
+        engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
+        extra = ', last_synced TEXT' if with_last_synced else ''
+        with engine.begin() as conn:
+            conn.execute(text(f"CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT{extra})"))
+        return engine
+
+    def _state(self, engine, cols='a, b, last_synced'):
+        from sqlalchemy import text
+        with engine.connect() as conn:
+            rows = sorted(tuple(r) for r in conn.execute(text(f"SELECT {cols} FROM t")).fetchall())
+            max_id = conn.execute(text("SELECT MAX(id) FROM t")).scalar()
+        return rows, max_id
+
+    def _write(self, engine, rows, **kwargs):
+        import pandas as pd
+        from . import scheduler
+        return scheduler._write_table_if_changed(engine, 't', pd.DataFrame(rows, columns=self.COLS), self.COLS, **kwargs)
+
+    def test_first_write_inserts_all_rows(self):
+        engine = self._make_engine()
+        self.assertEqual(self._write(engine, [('1', 'x'), ('2', 'y')]), 2)
+        rows, max_id = self._state(engine, 'a, b')
+        self.assertEqual(rows, [('1', 'x'), ('2', 'y')])
+        self.assertEqual(max_id, 2)
+
+    def test_identical_data_skips_and_keeps_id_and_last_synced(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x'), ('2', 'y')])
+        before = self._state(engine)
+        self.assertIsNone(self._write(engine, [('1', 'x'), ('2', 'y')]))
+        self.assertEqual(self._state(engine), before)
+
+    def test_row_order_difference_is_skipped(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x'), ('2', 'y')])
+        self.assertIsNone(self._write(engine, [('2', 'y'), ('1', 'x')]))
+
+    def test_nan_from_dcq_equals_null_in_db(self):
+        import numpy as np
+        engine = self._make_engine()
+        self._write(engine, [('1', None)])
+        self.assertIsNone(self._write(engine, [('1', np.nan)]))
+
+    def test_non_string_value_equals_stored_string(self):
+        import datetime
+        engine = self._make_engine()
+        self._write(engine, [('1', '2026-01-01')])
+        self.assertIsNone(self._write(engine, [('1', datetime.date(2026, 1, 1))]))
+
+    def test_changed_data_rewrites_and_removes_missing_rows(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x'), ('2', 'y')])
+        self.assertEqual(self._write(engine, [('1', 'x'), ('3', 'z')]), 2)
+        rows, _ = self._state(engine, 'a, b')
+        self.assertEqual(rows, [('1', 'x'), ('3', 'z')])
+
+    def test_duplicate_count_change_is_detected(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x')])
+        self.assertEqual(self._write(engine, [('1', 'x'), ('1', 'x')]), 2)
+
+    def test_without_last_synced_column(self):
+        engine = self._make_engine(with_last_synced=False)
+        self.assertEqual(self._write(engine, [('1', 'x')], with_last_synced=False), 1)
+        self.assertIsNone(self._write(engine, [('1', 'x')], with_last_synced=False))
+        rows, max_id = self._state(engine, 'a, b')
+        self.assertEqual((rows, max_id), ([('1', 'x')], 1))
+
+
+# claude 수정 (2026-11-30): skip 없던 동기화 6종(바코드-품목/MAP 이름/MAP 테이블/공휴일/공정-디자인룰/MAP 예정일)이
+# 같은 데이터 재조회 시 쓰기를 건너뛰는지(id 미소비) 실제 sync 함수로 검증
+class DcqSyncSkipUnchangedTest(TestCase):
+    """DCQ 단독 동기화 6종 — 같은 데이터가 다시 오면 skip, 바뀌면 재적재하는지 검증한다(DCQ·MySQL 없이 임시 sqlite)."""
+
+    DDL = {
+        'api_productbarcode': "n7mto_date TEXT, n7cancel_date TEXT, n7cancel_ok TEXT, n7c_layer_num TEXT, "
+                              "n7prod_code TEXT, n7barcode TEXT, n7material_spec TEXT, last_synced TEXT",
+        'api_mapname': "lineid TEXT, partid TEXT, AAA1 TEXT, AAA2 TEXT, AAA3 TEXT, AAA4 TEXT, AAA5 TEXT, "
+                       "AAA6 TEXT, last_synced TEXT",
+        'api_maptable': "lineid TEXT, partid TEXT, m TEXT, s TEXT, last_synced TEXT",
+        'api_holiday': "date_name TEXT, isholiday TEXT, act_date TEXT",
+        'api_designrule': "process TEXT, design_rule TEXT, last_synced TEXT",
+        'api_mapschedule': "line TEXT, process TEXT, product TEXT, scheduled_date TEXT, last_synced TEXT",
+    }
+
+    def setUp(self):
+        import os
+        import tempfile
+        from sqlalchemy import create_engine, text
+        from . import scheduler
+        self.scheduler = scheduler
+        fd, path = tempfile.mkstemp(suffix='.sqlite3')
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        self.engine = create_engine(f'sqlite:///{path}')
+        with self.engine.begin() as conn:
+            for table, cols in self.DDL.items():
+                conn.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY AUTOINCREMENT, {cols})"))
+
+    def _snapshot(self, table):
+        from sqlalchemy import text
+        with self.engine.connect() as conn:
+            rows = sorted(tuple(r) for r in conn.execute(text(f"SELECT * FROM {table}")).fetchall())
+        return rows
+
+    def _run(self, func, dcq_side_effect):
+        import contextlib
+        with patch.object(self.scheduler, 'get_django_engine', return_value=self.engine), \
+                patch.object(self.scheduler, 'external_sync_lock', side_effect=lambda: contextlib.nullcontext()), \
+                patch.object(self.scheduler, 'ensure_dcq_session', return_value='dcq'), \
+                patch.object(self.scheduler, 'get_data_from_dcq', side_effect=dcq_side_effect), \
+                patch.object(self.scheduler, '_send_sync_failure_alert'), \
+                patch.object(self.scheduler.system_r, 'judge_pending'):
+            func()
+
+    def _assert_skip_then_rewrite(self, func, table, make_df_v1, make_df_v2):
+        """v1 두 번 → 두 번째는 id·last_synced 까지 그대로(skip), v2 → 재적재(id 증가)."""
+        self._run(func, make_df_v1)
+        first = self._snapshot(table)
+        self.assertTrue(first, f'{table} 최초 적재가 비었다')
+        self._run(func, make_df_v1)
+        self.assertEqual(self._snapshot(table), first, f'{table} 같은 데이터인데 재적재했다')
+        self._run(func, make_df_v2)
+        second = self._snapshot(table)
+        self.assertNotEqual(second, first)
+        self.assertGreater(max(r[0] for r in second), max(r[0] for r in first), f'{table} 변경 시 재적재되지 않았다')
+
+    def _form_options_dcq(self, barcode, map_name, map_table):
+        def fake(query, dcq_id):
+            if 'n7barcode' in query:
+                return barcode()
+            if 'lineid, partid, AAA1' in query:
+                return map_name()
+            if 'FROM S.D' in query:
+                return map_table()
+            return None
+        return fake
+
+    def _barcode(self, prod='PC1'):
+        import numpy as np
+        import pandas as pd
+        return lambda *a: pd.DataFrame([{
+            'n7mto_date': '', 'n7cancel_date': None, 'n7cancel_ok': 'Y', 'n7c_layer_num': '3',
+            'n7prod_code': prod, 'n7barcode': 'BC1', 'n7material_spec': np.nan,
+        }])
+
+    def _map_name(self, aaa4='1'):
+        import numpy as np
+        import pandas as pd
+        return lambda *a: pd.DataFrame([{
+            'lineid': 'L', 'partid': 'P1', 'AAA1': 'x', 'AAA2': None, 'AAA3': 'z', 'AAA4': aaa4,
+            'AAA5': None, 'AAA6': np.nan,
+        }])
+
+    def _map_table(self, m='M1'):
+        import pandas as pd
+        return lambda *a: pd.DataFrame([{'lineid': 'L', 'partid': 'P1', 'm': m, 's': None}])
+
+    def test_product_barcode(self):
+        self._assert_skip_then_rewrite(
+            self.scheduler.sync_form_options, 'api_productbarcode',
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table()),
+            self._form_options_dcq(self._barcode('PC2'), self._map_name(), self._map_table()),
+        )
+
+    def test_map_name(self):
+        self._assert_skip_then_rewrite(
+            self.scheduler.sync_form_options, 'api_mapname',
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table()),
+            self._form_options_dcq(self._barcode(), self._map_name('2'), self._map_table()),
+        )
+
+    def test_map_table(self):
+        self._assert_skip_then_rewrite(
+            self.scheduler.sync_form_options, 'api_maptable',
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table()),
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table('M2')),
+        )
+
+    def test_holiday(self):
+        import pandas as pd
+
+        def holidays(name):
+            return lambda *a: pd.DataFrame([
+                {'date_name': name, 'isholiday': 'Y', 'act_date': '2026-01-01'},
+                {'date_name': '평일', 'isholiday': 'N', 'act_date': '2026-01-02'},
+            ])
+        self._assert_skip_then_rewrite(self.scheduler.sync_holidays, 'api_holiday',
+                                       holidays('신정'), holidays('새해'))
+
+    def test_design_rule(self):
+        import pandas as pd
+
+        def rules(rule):
+            return lambda *a: pd.DataFrame([{'n7process': 'PC', 'n7design_rule': rule}])
+        self._assert_skip_then_rewrite(self.scheduler.sync_design_rule, 'api_designrule',
+                                       rules('DR1'), rules('DR2'))
+
+    def test_map_schedule(self):
+        import pandas as pd
+
+        def schedule(date):
+            return lambda *a: pd.DataFrame([{'line': 'L1', 'date': date, 'process': None, 'product': 'PROD-1'}])
+        self._assert_skip_then_rewrite(self.scheduler.sync_map_schedule, 'api_mapschedule',
+                                       schedule('2026-11-03 09:30:00'), schedule('2026-11-04'))
+
+
 class WriteStepChangeLogTest(TestCase):
     """_write_step_if_changed() 가 line/table_type 을 받으면 diff 를 PhotoStepChangeLog 에
     processid 별로 묶어 기록하는지 검증한다(변경 현황 화면용, 2026-09 추가)."""
