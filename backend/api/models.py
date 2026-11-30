@@ -446,13 +446,50 @@ class RequestDocument(models.Model):
             return sorted(out)
         return canonical(prev_rows) == canonical(curr_rows)
 
-    # claude 수정 (2026-11-27): 상세 비교를 MAP_INFO_REVIEWED_FIELDS 로 변경 — CC 적용 여부만 바뀌면 O 재합의 생략
+    # claude 수정 (2026-11-30): J/O 화면 내용 비교 정의 추가 — 합의한 J/O 의 내용이 바뀌면 그 팀만 대기중으로 되돌린다
+    # 'Step 3 · J-ayer 정보' 화면 중 J팀이 검토하는 내용(Validation System 은 E팀 값이라 뺀다).
+    J_PAGE_ROW_KEYS = ('jayerRows',)
+    # 'Step 4 · O-ayer 정보' 화면(코드 컴포넌트 Step3.tsx) 전체 — Oayer 표 + OVL 정보 탭(Partial Shot·TBV/TLV).
+    O_PAGE_ROW_KEYS = ('oayerRows',)
+    O_PAGE_DETAIL_FIELDS = ('partial_shot', 'tbvtlv_thickness', 'tbvtlv_entries')
+
+    @staticmethod
+    def _empty_to_none(value):
+        """'' · [] · {} · None 을 같은 '값 없음'으로 본다 — 편집 화면 저장이 빈 키를 새로 채워도 변경으로 보지 않게."""
+        return None if value in ('', None, [], {}) else value
+
+    @classmethod
+    def _page_content_same(cls, prev_data, curr_data, row_keys, detail_fields):
+        prev_data = prev_data or {}
+        curr_data = curr_data or {}
+        for key in row_keys:
+            if not cls.layer_rows_content_same(prev_data.get(key), curr_data.get(key)):
+                return False
+        prev_detail = prev_data.get('detail') or {}
+        curr_detail = curr_data.get('detail') or {}
+        return all(
+            cls._empty_to_none(prev_detail.get(f)) == cls._empty_to_none(curr_detail.get(f))
+            for f in detail_fields
+        )
+
+    @classmethod
+    def j_page_content_same(cls, prev_data, curr_data):
+        """두 additional_notes(파싱된 dict)의 J-ayer 화면 내용(J팀 검토 대상)이 같은가."""
+        return cls._page_content_same(prev_data, curr_data, cls.J_PAGE_ROW_KEYS, ())
+
+    @classmethod
+    def o_page_content_same(cls, prev_data, curr_data):
+        """두 additional_notes(파싱된 dict)의 O-ayer 화면 내용(Oayer 표·Partial Shot·TBV/TLV)이 같은가."""
+        return cls._page_content_same(prev_data, curr_data, cls.O_PAGE_ROW_KEYS, cls.O_PAGE_DETAIL_FIELDS)
+
+    # claude 수정 (2026-11-30): Partial Shot 잠금 해제에 맞춰 O-ayer 화면의 Partial Shot·TBV/TLV 도 비교에 넣는다
     @classmethod
     def o_review_content_same(cls, prev_data, curr_data):
         """두 additional_notes(파싱된 dict)의 O 검토 대상 구간이 같은가.
 
         비교 구간 = `jayerRows` + `oayerRows` + 상세의 `MAP_INFO_REVIEWED_FIELDS`(MAP 정보 중 CC 적용 여부
-        `mshot_change_cc` 제외, 2026-11-27). 그 외 필드(의뢰 상세
+        `mshot_change_cc` 제외, 2026-11-27) + `O_PAGE_DETAIL_FIELDS`(Partial Shot·TBV/TLV, 2026-11-30 —
+        Partial Shot 잠금을 풀어 O 합의 뒤에도 바뀔 수 있게 됐다). 그 외 필드(의뢰 상세
         line~process_id, Backbone 등)는 O 생략 판정에 영향을 주지 않는다. 표는
         `layer_rows_content_same` 으로 내용만 비교한다(sortOrder·loaded·행 순서 무시).
         """
@@ -463,7 +500,9 @@ class RequestDocument(models.Model):
                 return False
         prev_detail = prev_data.get('detail') or {}
         curr_detail = curr_data.get('detail') or {}
-        return all(prev_detail.get(f) == curr_detail.get(f) for f in cls.MAP_INFO_REVIEWED_FIELDS)
+        if not all(prev_detail.get(f) == curr_detail.get(f) for f in cls.MAP_INFO_REVIEWED_FIELDS):
+            return False
+        return cls._page_content_same(prev_data, curr_data, (), cls.O_PAGE_DETAIL_FIELDS)
 
     def is_o_skipped(self, round=None):
         """지정(또는 현재) 회차에서 O 재합의가 생략됐는지 여부(Case U).
@@ -614,17 +653,6 @@ class RequestDocument(models.Model):
             all(action == 'approved' for action in actions)
             for actions in r_actions_by_round.values()
         )
-
-    # claude 수정 (2026-11-05): Partial Shot 잠금 판정용 — O 합의 이력(지난 회차 포함) 확인
-    def has_o_approval(self):
-        """지난 회차를 포함해 어느 회차에서든 O(OVL)가 합의(approved)한 적이 있는가.
-
-        참이면 Partial Shot 은 MASTER 외에는 더 이상 바꿀 수 없다(`doc_permissions.partial_shot_locked`).
-        O 가 합의한 값을 합의 뒤에 바꾸는 것은 말이 안 되고, O 재합의 생략(Case U) 회차에서는
-        바뀐 값을 O 가 다시 볼 기회도 없기 때문이다. 이후 회차에 O 가 반려해도 풀리지 않는다.
-        목록 직렬화에서도 호출되므로 `approval_steps.all()`(prefetch 캐시)만 사용한다.
-        """
-        return any(s.agent == 'O' and s.action == 'approved' for s in self.approval_steps.all())
 
     # StepMap(2단계)이 소유한 모든 DetailFormState 필드 — 프론트 `RequestPage/constants.ts` 의
     # mapInfoDefaults() 와 반드시 같은 키 목록이어야 한다(2026-09, MAP 정보 잠금 판정에 재사용).
@@ -983,11 +1011,15 @@ class ApprovalStep(models.Model):
         related_name='acted_steps', verbose_name='처리자'
     )
     acted_by_name = models.CharField(max_length=100, blank=True, default='', verbose_name='처리자 이름')
+    # claude 수정 (2026-11-30): 재합의로 대기중이 된 J/O 도 철회 확인 대상(관여한 팀)으로 남기기 위한 표시
+    # 합의한 J/O 의 내용이 바뀌어 대기중으로 되돌릴 때(재개·진행 중 Partial Shot 변경) 담당자·처리자를 비우므로,
+    # '이 단계 팀은 이미 관여했다'는 사실을 여기에 남긴다. 한 번 켜지면 끄지 않는다(docs/APPROVAL.md Case J·M).
+    was_involved = models.BooleanField(default=False, verbose_name='관여 이력')
     round = models.PositiveSmallIntegerField(default=1, verbose_name='상신 회차')
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True, verbose_name='생성일시')
     # 대기중 → 검토중 으로 바뀐 시각 — 검토중 클릭(claim_step)·R 지정(assign_step)·지정 PL 변경
-    # (change_route 로 새로 추가된 PL) 시점에 기록하고, 검토중 취소(unclaim_step)·재개 초기화(resume, R/P/J/O/E) 시 비운다.
-    # 재개 시 담당자를 유지하는 PL/SA/RA 는 재개 시각으로 기록한다. 그 밖에 상신 시점부터 담당자가
+    # (change_route 로 새로 추가된 PL) 시점에 기록하고, 검토중 취소(unclaim_step)·J/O 재합의 되돌림 시 비운다.
+    # 그 밖에 상신 시점부터 담당자가
     # 정해져 바로 검토중인 단계는 기록하지 않으며, 화면은 그 경우 created_at 을 검토중 시작 시각으로
     # 쓴다(docs/APPROVAL.md).
     review_started_at = models.DateTimeField(null=True, blank=True, verbose_name='검토중 시작일시')
