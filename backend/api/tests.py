@@ -2565,16 +2565,22 @@ class PEStageReviewerFlowTest(TestCase):
         r = self.client.post(f'/api/documents/{doc.id}/partial-shot/', {'value': 'MAYBE'}, format='json')
         self.assertEqual(r.status_code, 400, r.content)
 
-    def test_partial_shot_window_closes_after_o_approves(self):
-        """O 담당자 합의가 끝나면 더 이상 수정할 수 없다 — O 는 검토자가 없어 합의 즉시 창이 닫힌다."""
+    # claude 수정 (2026-11-30): O 합의 뒤 잠금 → 변경 허용 + O 대기중 되돌림으로 기대값 변경(사용자 결정)
+    def test_partial_shot_change_after_o_approves_resets_o(self):
+        """O 합의 뒤에도 바꿀 수 있고, 바꾸면 O 가 대기중(담당자 없음)으로 돌아간다."""
         doc = self._advance_to_parallel()
         self._set_detail(doc, {'partial_shot': 'X'})
         self.assertEqual(self._approve_o(doc).status_code, 200)
 
         self.client.force_authenticate(user=self.requester)
         r = self.client.post(f'/api/documents/{doc.id}/partial-shot/', {'value': 'O'}, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-        self.assertEqual(self._get_detail(doc)['partial_shot'], 'X', '거절됐으면 값도 그대로다')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.data.get('o_reset'))
+        self.assertEqual(self._get_detail(doc)['partial_shot'], 'O')
+        o = ApprovalStep.objects.get(document=doc, agent='O')
+        self.assertEqual(o.action, 'pending')
+        self.assertIsNone(o.assignee_id)
+        self.assertTrue(o.was_involved, '대기중이 돼도 관여 이력은 남아야 한다(철회 확인 대상)')
 
     def test_same_partial_shot_value_is_not_a_change(self):
         """같은 값으로 다시 저장하면 변경이 아니다."""
@@ -4989,9 +4995,9 @@ class PauseAndOtherActionMailTest(TestCase):
         self.assertEqual(sorted(noti.recipients), sorted(['pm_m@c.com', 'pm_a@c.com']))
 
     # ----- resume -----
-    def test_resume_notifies_zone_team_when_agent_is_reset_to_unassigned(self):
-        """(2026-09) resume()이 검토중/지정 방식 담당자(R 등)를 완전히 초기화(담당자 비움)
-        하므로, 재개 알림은 이전 담당자 개인이 아니라 그 팀 전체로 간다."""
+    # claude 수정 (2026-11-30): 재개가 담당자를 비우지 않게 바뀌어(사용자 결정) 지정된 담당자 개인이 받는다
+    def test_resume_keeps_assignee_and_notifies_that_person(self):
+        """재개는 중단 전 상태를 그대로 이어 간다 — 지정된 R 담당자는 그대로이고 재개 알림도 그 사람이 받는다."""
         doc = self._doc(status='pause')
         self._step(doc, 'R', assignee=self.rfg)
         PauseRequest.objects.create(
@@ -5003,10 +5009,10 @@ class PauseAndOtherActionMailTest(TestCase):
         self.assertEqual(res.status_code, 200, res.content)
 
         noti = MailNotification.objects.get(event_type='pause_resumed')
-        self.assertEqual(sorted(noti.recipients), sorted(['pm_r@c.com', 'pm_r2@c.com']))
+        self.assertEqual(noti.recipients, ['pm_r@c.com'])
 
         r_step = ApprovalStep.objects.get(document=doc, agent='R')
-        self.assertIsNone(r_step.assignee)
+        self.assertEqual(r_step.assignee_id, self.rfg.id)
         self.assertEqual(r_step.action, 'pending')
 
     # ----- delete -----
@@ -10503,8 +10509,10 @@ class OSkipStageIntegrationTest(TestCase):
 
 
 @override_settings(POST_APPROVER_LOGINID='')
+# claude 수정 (2026-11-30): 재개 = 중단 전 상태 유지 + 합의한 J/O 는 자기 화면 내용이 바뀌었을 때만 대기중(사용자 결정)
 class OSkipPauseResumeTest(TestCase):
-    """중단→재개 시 이미 합의한 O 를 유지하는지(Case U) — 비교 기준은 중단 확정 시점 스냅샷."""
+    """중단→재개는 중단 전 상태를 그대로 이어 간다. 합의한 J·O 는 자기 화면 내용(J: Jayer 표 /
+    O: Oayer 표·Partial Shot·TBV/TLV)이 중단 확정 시점 스냅샷과 달라졌을 때만 대기중으로 돌아간다."""
 
     def setUp(self):
         from rest_framework.test import APIClient
@@ -10514,12 +10522,14 @@ class OSkipPauseResumeTest(TestCase):
         self.j_user = UserProfile.objects.create(loginid='osp_j', mail='osp_j@c.com', role='TE_J', username='J담당')
         self.o_user = UserProfile.objects.create(loginid='osp_o', mail='osp_o@c.com', role='TE_O', username='O담당')
         self.o_user2 = UserProfile.objects.create(loginid='osp_o2', mail='osp_o2@c.com', role='TE_O', username='O팀원')
-        payload = {'detail': {'map_type': 'NEW'}, 'jayerRows': [{'id': 'j1'}], 'oayerRows': [{'id': 'o1', 'st': 'O'}]}
+        payload = {'detail': {'map_type': 'NEW', 'partial_shot': 'O'},
+                   'jayerRows': [{'id': 'j1'}], 'oayerRows': [{'id': 'o1', 'st': 'O'}]}
         self.doc = RequestDocument.objects.create(
             title='osp', requester=self.author, requester_name='의뢰자', requester_email='osp_a@c.com',
             requester_department='d', product_name='p', status='under_review',
             additional_notes=json.dumps(payload, ensure_ascii=False),
         )
+        self.users = {'P': self.p_user, 'J': self.j_user, 'O': self.o_user}
         for agent, action, user in (('PL', 'approved', self.author), ('R', 'approved', None),
                                     ('P', 'pending', self.p_user), ('J', 'approved', self.j_user),
                                     ('O', 'approved', self.o_user)):
@@ -10536,59 +10546,97 @@ class OSkipPauseResumeTest(TestCase):
 
     def _pause(self):
         self._post(self.author, 'request-pause', {'reason': '사유'})
-        self._post(self.p_user, 'confirm-pause', {'agent': 'P'})
+        pr = PauseRequest.objects.get(document=self.doc, state='requested')
+        for step in ApprovalStep.objects.filter(id__in=pr.target_step_ids):
+            self._post(self.users[step.agent], 'confirm-pause', {'step_id': step.id})
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.status, 'pause')
 
-    def _o_step(self):
-        return ApprovalStep.objects.get(document=self.doc, agent='O', round=1)
+    def _edit(self, mutate):
+        payload = json.loads(self.doc.additional_notes)
+        mutate(payload)
+        self.doc.additional_notes = json.dumps(payload, ensure_ascii=False)
+        self.doc.save()
+
+    def _step(self, agent):
+        return ApprovalStep.objects.get(document=self.doc, agent=agent, round=1)
 
     def _resume_mail_recipients(self):
         return [m for n in MailNotification.objects.filter(event_type='pause_resumed') for m in n.recipients]
+
+    def test_pause_targets_include_agreed_steps_in_same_zone(self):
+        """중단 확인 대상 = 같은 구역(3구역)의 검토중 P + 이미 합의한 J·O(이번 회차). 이전 구역 PL·R 은 아니다."""
+        self._post(self.author, 'request-pause', {'reason': '사유'})
+        pr = PauseRequest.objects.get(document=self.doc, state='requested')
+        agents = sorted(ApprovalStep.objects.filter(id__in=pr.target_step_ids).values_list('agent', flat=True))
+        self.assertEqual(agents, ['J', 'O', 'P'])
 
     def test_confirm_pause_stores_snapshot(self):
         self._pause()
         pr = PauseRequest.objects.get(document=self.doc, state='confirmed')
         self.assertEqual(pr.content_snapshot, self.doc.additional_notes)
 
-    def test_unchanged_resume_keeps_o_approved_and_skips_o_mail(self):
+    def test_unchanged_resume_keeps_every_state(self):
         self._pause()
         self._post(self.author, 'resume')
-        o = self._o_step()
-        self.assertEqual(o.action, 'approved')
-        self.assertEqual(o.assignee_id, self.o_user.id, '유지된 O 는 담당자도 그대로여야 한다')
-        j = ApprovalStep.objects.get(document=self.doc, agent='J', round=1)
-        self.assertEqual(j.action, 'pending', '같은 구역의 다른 합의(J)는 기존처럼 초기화')
+        for agent, user in (('J', self.j_user), ('O', self.o_user)):
+            step = self._step(agent)
+            self.assertEqual(step.action, 'approved', f'{agent} 합의는 그대로여야 한다')
+            self.assertEqual(step.assignee_id, user.id)
+        p = self._step('P')
+        self.assertEqual((p.action, p.assignee_id), ('pending', self.p_user.id), '검토중 P 는 검토중 그대로')
         recipients = self._resume_mail_recipients()
-        self.assertTrue(recipients, '재개 알림 자체는 발송돼야 한다')
-        self.assertNotIn('osp_o@c.com', recipients)
-        self.assertNotIn('osp_o2@c.com', recipients)
+        self.assertIn('osp_p@c.com', recipients)
+        self.assertIn('osp_o@c.com', recipients, '같은 구역 합의 팀도 재개 알림을 받는다(중단 요청 메일과 같은 범위)')
 
-    def test_changed_oayer_resume_resets_o(self):
+    def test_changed_oayer_resume_resets_only_o(self):
         self._pause()
-        payload = json.loads(self.doc.additional_notes)
-        payload['oayerRows'][0]['st'] = 'X'
-        self.doc.additional_notes = json.dumps(payload, ensure_ascii=False)
-        self.doc.save()
+        self._edit(lambda d: d['oayerRows'][0].update(st='X'))
         self._post(self.author, 'resume')
-        o = self._o_step()
+        o = self._step('O')
         self.assertEqual(o.action, 'pending')
         self.assertIsNone(o.assignee_id)
+        self.assertTrue(o.was_involved)
+        self.assertEqual(self._step('J').action, 'approved', 'J 내용은 그대로라 J 합의는 유지')
 
-    def test_legacy_pause_without_snapshot_resets_o(self):
+    def test_changed_partial_shot_during_pause_resets_o(self):
+        self._pause()
+        self._edit(lambda d: d['detail'].update(partial_shot='X'))
+        self._post(self.author, 'resume')
+        self.assertEqual(self._step('O').action, 'pending')
+        self.assertEqual(self._step('J').action, 'approved')
+
+    def test_changed_jayer_resume_resets_only_j(self):
+        self._pause()
+        self._edit(lambda d: d['jayerRows'][0].update(pp='CHANGED'))
+        self._post(self.author, 'resume')
+        j = self._step('J')
+        self.assertEqual((j.action, j.assignee_id, j.was_involved), ('pending', None, True))
+        self.assertEqual(self._step('O').action, 'approved', 'O 화면 내용은 그대로라 O 합의는 유지')
+
+    def test_reset_o_is_still_a_withdraw_target(self):
+        """내용 변경으로 대기중이 된 O 도 관여한 팀이라 철회 확인 대상이다(담당자가 비워져도)."""
+        self._pause()
+        self._edit(lambda d: d['oayerRows'][0].update(st='X'))
+        self._post(self.author, 'resume')
+        self._post(self.author, 'withdraw', {'reason': '불필요'})
+        wr = WithdrawRequest.objects.get(document=self.doc)
+        self.assertIn(self._step('O').id, wr.target_step_ids)
+
+    def test_legacy_pause_without_snapshot_resets_agreed_j_and_o(self):
         self._pause()
         PauseRequest.objects.filter(document=self.doc).update(content_snapshot='')
         self._post(self.author, 'resume')
-        self.assertEqual(self._o_step().action, 'pending')
+        self.assertEqual(self._step('O').action, 'pending')
+        self.assertEqual(self._step('J').action, 'pending')
+        self.assertEqual(self._step('P').assignee_id, self.p_user.id, '검토중 P 는 그대로')
 
 
-# claude 수정 (2026-11-05): Partial Shot 잠금(O 합의 이력, MASTER 예외) 회귀 테스트 — 발견 보고 A3·B1·B2 고정
+# claude 수정 (2026-11-30): Partial Shot 잠금 폐지(사용자 결정) — 언제든 수정 가능, 대신 합의한 O 는 대기중으로
 @override_settings(POST_APPROVER_LOGINID='')
 class PartialShotLockTest(TestCase):
-    """지난 회차를 포함해 O 가 한 번이라도 합의했으면 Partial Shot 은 MASTER 외에는 바꿀 수 없다.
-
-    진행 중 변경 버튼(`partial-shot` API)과 편집 화면 저장(`PATCH /documents/`) 모두 같은 규칙이다.
-    """
+    """Partial Shot 은 O 합의 뒤에도 바꿀 수 있다(2026-11-05 잠금 폐지). 진행 중 변경 버튼으로 바꾸면
+    이번 회차 합의한 O 가 대기중으로 돌아가고, 반려 후 재상신 O 생략(Case U) 비교에도 들어간다."""
 
     def setUp(self):
         from rest_framework.test import APIClient
@@ -10635,78 +10683,68 @@ class PartialShotLockTest(TestCase):
         return self.client.patch(f'/api/documents/{self.doc.id}/',
                                  {'additional_notes': json.dumps(notes, ensure_ascii=False)}, format='json')
 
-    def _locked_flag(self, user):
-        self.client.force_authenticate(user=user)
-        return self.client.get(f'/api/documents/{self.doc.id}/').data['partial_shot_locked']
-
     def _saved(self):
         self.doc.refresh_from_db()
         return json.loads(self.doc.additional_notes)['detail']['partial_shot']
 
-    def test_api_open_before_o_approval(self):
-        self._to_zone3()
-        self.assertFalse(self._locked_flag(self.req))
-        self._post(self.req, 'partial-shot', {'value': 'X'})
-        self.assertEqual(self._saved(), 'X')
+    def _o(self, round_no=1):
+        return ApprovalStep.objects.get(document=self.doc, agent='O', round=round_no)
 
-    def test_api_locked_after_o_approval_in_same_round_but_master_allowed(self):
+    def test_detail_response_has_no_lock_flag(self):
+        self.client.force_authenticate(user=self.req)
+        self.assertNotIn('partial_shot_locked', self.client.get(f'/api/documents/{self.doc.id}/').data)
+
+    def test_api_open_before_o_approval_keeps_o_pending(self):
+        self._to_zone3()
+        r = self._post(self.req, 'partial-shot', {'value': 'X'})
+        self.assertFalse(r.data.get('o_reset', False))
+        self.assertEqual(self._saved(), 'X')
+        self.assertEqual(self._o().action, 'pending')
+
+    def test_api_after_o_approval_resets_o_and_notifies_o_team(self):
         self._to_zone3()
         self._act('O', 'approve')
-        self._post(self.req, 'partial-shot', {'value': 'X'}, expect=400)
+        MailNotification.objects.all().delete()
+        r = self._post(self.req, 'partial-shot', {'value': 'X'})
+        self.assertTrue(r.data['o_reset'])
+        self.assertEqual(self._saved(), 'X')
+        o = self._o()
+        self.assertEqual((o.action, o.assignee_id, o.acted_by_id, o.was_involved), ('pending', None, None, True))
+        arrivals = [m for n in MailNotification.objects.filter(event_type='stage_arrival') for m in n.recipients]
+        self.assertIn('psl_o@c.com', arrivals)
+
+    def test_master_change_after_o_approval_also_resets_o(self):
+        self._to_zone3()
+        self._act('O', 'approve')
         self._post(self.master, 'partial-shot', {'value': 'X'})
-        self.assertEqual(self._saved(), 'X', 'MASTER 는 O 합의 뒤에도 바꿀 수 있어야 한다')
+        self.assertEqual(self._o().action, 'pending')
 
-    def test_api_locked_in_o_skipped_round(self):
-        """A3 — O 생략 회차는 O step 이 없어도 지난 회차 O 합의 이력으로 잠긴다."""
-        self._o_approved_then_p_rejected()
-        self._post(self.req, 'resubmit', {'designated_pl_loginid': self.pl.loginid})
-        self._post(self.pl, 'peer-approve')
-        self.assertTrue(self.doc.is_o_skipped(2))
-        self.assertTrue(self._locked_flag(self.req))
-        self.assertFalse(self._locked_flag(self.master))
-        self._post(self.req, 'partial-shot', {'value': 'X'}, expect=400)
-        self.assertEqual(self._saved(), 'O')
-
-    def test_form_edit_locked_after_reject(self):
-        """B1 — 반려 후 편집 화면 저장에서 Partial Shot 만 막고, 다른 수정은 그대로 허용한다."""
+    def test_form_edit_after_reject_is_allowed_and_o_is_not_skipped(self):
+        """반려 후 편집에서 Partial Shot 을 바꾸면 재상신 때 O 를 생략하지 않는다(Case U 비교에 포함)."""
         self._o_approved_then_p_rejected()
         r = self._patch_partial_shot(self.req, 'X')
-        self.assertEqual(r.status_code, 400, r.content)
-        r = self._patch_partial_shot(self.req, 'O')
-        self.assertEqual(r.status_code, 200, '값이 같으면 저장은 막지 않는다')
-        r = self._patch_partial_shot(self.master, 'X')
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(self._saved(), 'X')
+        from .views import RequestDocumentViewSet
+        self.doc.refresh_from_db()
+        self.assertFalse(RequestDocumentViewSet()._should_skip_o_stage(self.doc, 2))
+        r = self._patch_partial_shot(self.req, 'O')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.doc.refresh_from_db()
+        self.assertTrue(RequestDocumentViewSet()._should_skip_o_stage(self.doc, 2), '값을 되돌리면 다시 생략 대상')
 
-    def test_form_edit_locked_during_pause(self):
-        """B2 — 중단 후 편집 화면 저장도 막는다."""
+    def test_form_edit_during_pause_is_allowed(self):
         self._to_zone3()
         self._act('O', 'approve')
         self._post(self.req, 'request-pause', {'reason': '사유'})
-        # claude 수정 (2026-11-22): 확인 대상은 관여한 팀만(대기중 팀 제외) — 대상이 없으면 요청 즉시 pause
         pr = PauseRequest.objects.get(document=self.doc)
-        for agent in ApprovalStep.objects.filter(id__in=pr.target_step_ids).values_list('agent', flat=True):
-            self._post(self.users[agent], 'confirm-pause', {'agent': agent})
+        for step in ApprovalStep.objects.filter(id__in=pr.target_step_ids):
+            self._post(self.users.get(step.agent, self.master), 'confirm-pause', {'step_id': step.id})
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.status, 'pause')
         r = self._patch_partial_shot(self.req, 'X')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_lock_survives_later_o_rejection(self):
-        """O 가 나중 회차에 반려해도 잠금은 풀리지 않는다(사용자 결정 (가))."""
-        self._o_approved_then_p_rejected()
-        # 2회차에 O 본인이 반려한 상태를 만든다(가장 최근 O 판단이 반려)
-        ApprovalStep.objects.create(document=self.doc, agent='O', action='rejected', round=2)
-        r = self._patch_partial_shot(self.req, 'X')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_draft_and_approved_are_not_locked(self):
-        ApprovalStep.objects.create(document=self.doc, agent='O', action='approved', round=1)
-        self.assertFalse(self._locked_flag(self.req), 'draft 는 잠금 대상 상태가 아니다')
-        self.doc.status = 'approved'
-        self.doc.save()
-        r = self._patch_partial_shot(self.master, 'X')
-        self.assertEqual(r.status_code, 200, '승인 완료 문서도 MASTER 는 수정할 수 있다(B4)')
+        self.assertEqual(r.status_code, 200, r.content)
+        self._post(self.req, 'resume')
+        self.assertEqual(self._o().action, 'pending', '중단 중 바뀐 Partial Shot 은 재개 때 O 를 대기중으로 돌린다')
 
 
 class OverseasScopeTest(TestCase):
@@ -15399,3 +15437,100 @@ class PersonalLayerFilterApiTest(TestCase):
         self.assertIn(anon.post(f'{self.URL}import/', {'kind': 'filter', 'table': 'J', 'items': []}, format='json').status_code,
                       (401, 403))
         self.assertEqual(PersonalLayerFilter.objects.count(), 0)
+
+
+# claude 수정 (2026-11-30): 철회 확인 대상 '관여' 판정(사람이 판정·관여한 단계만)과 재개 후 상태 유지 회귀 테스트
+@override_settings(POST_APPROVER_LOGINID='')
+class WithdrawInvolvementJudgmentTest(TestCase):
+    """판정이나 관여를 했던 단계만 철회 확인 대상이다(2026-11-30 사용자 결정).
+
+    - 변경 감지 자동 반려처럼 사람이 처리하지 않은 단계(담당자·처리자 없음)는 관여가 아니다.
+    - MASTER 가 담당자 없이 대신 처리한 단계는 관여다(처리자 기록).
+    - 중단→재개가 검토중 담당자를 비우지 않으므로, 재개 뒤 철회·재중단에서도 그 팀이 빠지지 않는다.
+    """
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        mk = lambda lid, role: UserProfile.objects.create(loginid=lid, mail=f'{lid}@c.com', role=role, username=lid)
+        self.author, self.pl, self.r = mk('wij_a', 'PL'), mk('wij_pl', 'PL'), mk('wij_r', 'TE_R')
+        self.p, self.j1, self.j2, self.o = mk('wij_p', 'TE_P'), mk('wij_j1', 'TE_J'), mk('wij_j2', 'TE_J'), mk('wij_o', 'TE_O')
+        self.master = mk('wij_m', 'MASTER')
+
+    def _doc(self):
+        doc = RequestDocument.objects.create(
+            title='wij', requester=self.author, requester_name='wij_a', requester_email='wij_a@c.com',
+            requester_department='d', product_name='p', status='under_review', designated_pl=self.pl,
+        )
+        steps = {}
+        for agent, action, user in (('PL', 'approved', self.pl), ('R', 'approved', self.r), ('RS', 'approved', None),
+                                    ('P', 'pending', None), ('J', 'pending', None), ('O', 'pending', self.o)):
+            steps[agent] = ApprovalStep.objects.create(
+                document=doc, agent=agent, action=action, round=1,
+                assignee=user, assignee_name=(user.username if user else ''),
+            )
+        return doc, steps
+
+    def _post(self, user, doc, path, payload=None):
+        self.client.force_authenticate(user=user)
+        return self.client.post(f'/api/documents/{doc.id}/{path}/', payload or {}, format='json')
+
+    def _targets(self, model, doc):
+        req = model.objects.filter(document=doc).order_by('-id').first()
+        return sorted(ApprovalStep.objects.filter(id__in=req.target_step_ids).values_list('agent', flat=True))
+
+    def _withdraw_mail(self):
+        return [m for n in MailNotification.objects.filter(event_type='withdraw_requested') for m in n.recipients]
+
+    def test_auto_rejected_unclaimed_step_is_not_a_withdraw_target(self):
+        from . import layer_drift
+        doc, steps = self._doc()
+        changes = [('jayer', '10', 'changed', 'r1', 'l1', 'r2', 'l2')]
+        with patch.object(layer_drift, '_cached_critical_changes', return_value=changes):
+            self.assertTrue(layer_drift.auto_reject_document(doc.id, changes))
+        steps['P'].refresh_from_db()
+        self.assertEqual((steps['P'].action, steps['P'].assignee_id, steps['P'].acted_by_id), ('rejected', None, None))
+        MailNotification.objects.all().delete()
+        res = self._post(self.author, doc, 'withdraw', {'reason': '사유'})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._targets(WithdrawRequest, doc), ['O', 'PL', 'R'])
+        self.assertNotIn('wij_p@c.com', self._withdraw_mail(), '아무도 처리하지 않은 P팀은 철회 요청 메일을 받지 않는다')
+
+    def test_master_acted_unclaimed_step_is_a_withdraw_target(self):
+        doc, steps = self._doc()
+        res = self._post(self.master, doc, 'approve-step', {'agent': 'J'})
+        self.assertEqual(res.status_code, 200, res.content)
+        steps['J'].refresh_from_db()
+        self.assertEqual((steps['J'].assignee_id, steps['J'].acted_by_id), (None, self.master.id))
+        res = self._post(self.author, doc, 'withdraw', {'reason': '사유'})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn('J', self._targets(WithdrawRequest, doc))
+        mails = self._withdraw_mail()
+        for addr in ('wij_m@c.com', 'wij_j1@c.com', 'wij_j2@c.com'):
+            self.assertIn(addr, mails)
+
+    def _pause_and_resume(self, doc):
+        self.assertEqual(self._post(self.j1, doc, 'claim-step', {'agent': 'J'}).status_code, 200)
+        self.assertEqual(self._post(self.author, doc, 'request-pause', {'reason': '수정'}).status_code, 200)
+        for user, agent in ((self.j1, 'J'), (self.o, 'O')):
+            self.assertEqual(self._post(user, doc, 'confirm-pause', {'agent': agent}).status_code, 200)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'pause')
+        self.assertEqual(self._post(self.author, doc, 'resume').status_code, 200)
+
+    def test_claimed_steps_stay_claimed_after_resume_and_remain_withdraw_targets(self):
+        doc, steps = self._doc()
+        self._pause_and_resume(doc)
+        for agent, user in (('J', self.j1), ('O', self.o)):
+            steps[agent].refresh_from_db()
+            self.assertEqual((steps[agent].action, steps[agent].assignee_id), ('pending', user.id))
+        self.assertEqual(self._post(self.author, doc, 'withdraw', {'reason': '사유'}).status_code, 200)
+        self.assertEqual(self._targets(WithdrawRequest, doc), ['J', 'O', 'PL', 'R'])
+
+    def test_second_pause_after_resume_asks_claimed_teams(self):
+        doc, _steps = self._doc()
+        self._pause_and_resume(doc)
+        res = self._post(self.author, doc, 'request-pause', {'reason': '또 수정'})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(res.data.get('paused', False), '검토중 팀이 남아 있으니 바로 중단되면 안 된다')
+        self.assertEqual(self._targets(PauseRequest, doc), ['J', 'O'])
