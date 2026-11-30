@@ -709,7 +709,8 @@ const Step1: React.FC<Step1Props> = ({
           </div>
         </div>
 
-        {/* 4. 고객/업체명 / 요구 사항 */}
+        {/* 4. 고객/업체명 / 모델명 / 요구 사항 */}
+        {/* claude 수정 (2026-11-30): '모델명'(자유 입력) 칸 추가 — 너비 고객/업체명 1/4 · 모델명 1/4 · 요구 사항 1/2 */}
         <div className="full-width flex-row" data-tour="customer-vendor">
           <div className="form-group flex-col" style={{ flex: 1 }}>
             <label className="form-label">{t('request.customer_name')}<GuideBadge fk="step1_customer_vendor" tk={t('guide.feat.step1_customer_vendor' as never)} /></label>
@@ -717,6 +718,16 @@ const Step1: React.FC<Step1Props> = ({
               className="form-control"
               name="customer_name"
               value={detail.customer_name}
+              onChange={handleDetailChange}
+              disabled={!canSelectPurpose}
+            />
+          </div>
+          <div className="form-group flex-col" style={{ flex: 1 }}>
+            <label className="form-label">{t('request.model_name')}</label>
+            <input
+              className="form-control"
+              name="model_name"
+              value={detail.model_name}
               onChange={handleDetailChange}
               disabled={!canSelectPurpose}
             />

@@ -1385,6 +1385,8 @@ export default function RequestPage(): React.ReactElement {
             ? savedVs
             : (legacyAuto === VS_NA ? VS_NA : VS_UNSELECTED);
           setDetail({ ...parsed.detail, other_purpose: normalizedOtherPurpose, bb_entries: loadedBbEntries, notifiers: parsed.detail.notifiers ?? [], validation_system: backfilledVs,
+            // claude 수정 (2026-11-30): '모델명' 도입 전 문서는 값이 없다 → 빈 값 백필(입력 칸이 controlled 로 유지되도록)
+            model_name: parsed.detail.model_name ?? '',
             // Merge 잠금 필드 도입 전 문서는 값이 없다 → 미Merge 로 백필한다.
             merge_ref_doc_id: parsed.detail.merge_ref_doc_id ?? null,
             merge_ref_doc_label: parsed.detail.merge_ref_doc_label ?? '',
