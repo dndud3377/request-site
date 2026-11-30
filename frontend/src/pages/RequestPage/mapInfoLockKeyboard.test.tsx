@@ -151,8 +151,9 @@ describe('MAP 정보 잠금 — 키보드 입력 차단', () => {
   });
 
   // claude 수정 (2026-11-27): CC 적용 여부는 R 검토 대상이 아니라 잠금에서 뺀다(사용자 결정) — 잠긴 문서에서도 같은 자리에서 바꿀 수 있다
+  // claude 수정 (2026-11-30): 저장본 숫자 확인을 PPPP 판정과 맞춘다('해당 없음'으로 두면 판정 변화로 보아 숫자 확인 칸이 열린다)
   it('잠긴 C가문 문서에서 CC 적용 여부만 선택할 수 있고 나머지 칸은 잠긴다', async () => {
-    const { container } = await openDocAtMapStep({ only_prodc: 'Yes', mshot_change_cc: 'not_exists' }, true);
+    const { container } = await openDocAtMapStep({ only_prodc: 'Yes', mshot_change_cc: 'not_exists', ...APPLIES_DETAIL }, true);
     const cc = container.querySelector('select[name="mshot_change_cc"]') as HTMLSelectElement;
     expect(cc).not.toBeNull();
     expect(cc.matches(':disabled')).toBe(false);
