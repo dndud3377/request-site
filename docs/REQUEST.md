@@ -363,8 +363,11 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
     `mapInfoLockKeyboard.test.tsx` CC 잠금 테스트는 픽스처(PPPP 행 + 저장본 '해당 없음')가 새 규칙에서 '판정 변화'가 되어, 저장본을 '해당 있음 + 값'으로 맞췄다.
   - 백엔드 `MapInfoLockNumCheckReloadTest`(10건), `LayerRowsContentSameTest`(+2), `RSkipNonContentChangeIntegrationTest`(+1). 구현 전 코드에서 새 테스트 실패 확인.
   - 결과: 백엔드 `manage.py test api` 1135건 OK, 프론트 76 suites / 862건 통과, `tsc --noEmit` 에러 0.
-  - 결재 케이스 러너(`scripts/approval_cases`)는 개발 사이트(`localhost:10011`)가 이 원격 세션에 없어 **실행하지 못했다** — 개발환경에서 확인 필요
-    (바꾼 결재 판정: R·O 생략 비교 키).
+  - 결재 케이스 러너(`scripts/approval_cases`): 개발 사이트(`localhost:10011`)가 이 원격 세션에 없어 **로컬 sqlite 백엔드**(README 6번대로
+    `DUPLICATE_SUBMIT_CHECK_ENABLED=False`, V 그룹용 키워드 `DUMMY`, 시드 마스터 6개 조합)로 실행 — **PASS 143 / FAIL 3 / SKIP 10 / ERROR 0 (156건)**.
+    FAIL 3건(N-01·N-03·N-04, 동시 요청)은 모두 sqlite `database is locked` 이고 **변경 전 코드에서도 같은 3건이 같은 에러로 실패**함을 확인했다(동시성은 MySQL 필요).
+    SKIP 10건은 러너 자체 사유(메일 수신자 관측 불가·레거시 상태·고정 후결자 필수 등). 로컬 기동기는 sqlite 잠금을 피하려고 메일 즉시 발송을 스레드 대신
+    같은 스레드에서 실행했다(프로젝트 코드 무변경). 실제 데이터 개발환경(MySQL)에서 한 번 더 돌려 확인 필요.
   - 실제 앱 확인(2026-11-30, 로컬 sqlite + `AUTH_MODE=dev` 백엔드 + `REACT_APP_AUTH_MODE=dev` 빌드 + Playwright): 3구역 문서 2건을 시드해
     `recompute_all_in_progress()` 2주기로 자동 반려 → 작성자로 '수정·재상신' → O·J 다시 불러오기(모달·표 교체·토스트), STEP2 숫자 확인 '해당 있음' + 값 선택 가능,
     임시저장 PATCH 200(저장본 '해당 있음 / 13 이상', bbRows 비어 있음), 참조 요청서 확정 문서는 확정 해제 토스트 + STEP1 '✔ 확정' 버튼 복귀를 캡처했다.
