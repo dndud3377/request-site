@@ -333,6 +333,7 @@
     "invalid_number": "Please enter a number.",
     "request_purpose": "Request Purpose",
     "customer_name": "Customer / Vendor",
+    "model_name": "Model Name",
     "customer_requirement": "Requirements",
     "production_date": "Actual Production Date",
     "product_manager": "PRODUCT Manager",
