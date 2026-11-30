@@ -43,6 +43,7 @@ import {
   DocumentDesignRuleOverride,
   ValidationSystemValue,
   PartialShotValue,
+  PartialShotUpdateResponse,
   LayerFilterSet,
   LayerFilterSaveResult,
   LayerFilterPreview,
@@ -407,12 +408,13 @@ const updateValidationSystem = async (docId: number, value: ValidationSystemValu
   return { data };
 };
 
+// claude 수정 (2026-11-30): O 합의 뒤에도 변경 가능 — 합의한 O 가 대기중으로 돌아가면 응답 o_reset=true
 /**
  * 진행 중 문서의 Partial Shot 계측 필요 값을 상신자 본인이 변경한다.
- * O 담당자 합의가 끝나기 전까지만 가능 — `updateValidationSystem`과 동일 구조.
+ * 이번 회차 O 가 합의한 상태에서 바꾸면 서버가 O 를 대기중으로 되돌리고 `o_reset: true` 를 준다.
  */
 const updatePartialShot = async (docId: number, value: PartialShotValue) => {
-  const data = await post<{ message: string }>(
+  const data = await post<PartialShotUpdateResponse>(
     `/documents/${docId}/partial-shot/`,
     { value }
   );

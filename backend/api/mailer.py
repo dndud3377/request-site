@@ -1346,9 +1346,11 @@ def _build_message(event_type, document, agent=None, recipient_name=None, is_fix
         stage_value = EVENT_STATUS_LABEL[event_type]
     elif event_type == 'pause_resumed':
         subject = f'[결재 재개] {document.title}'
-        # (2026-09) 재개 시 해당 구역이 처음부터 다시 합의를 진행하도록 초기화되므로
-        # (views.py resume() 참조), "확인만 하면 된다"가 아니라 재합의가 필요함을 명시한다.
-        headline = '재개되었습니다. 확인 후 재합의 부탁드립니다.'
+        # claude 수정 (2026-11-30): 재개는 중단 전 상태 그대로 이어진다 — '재합의' 문구 제거(내용이 바뀐 J/O 만 대기중)
+        headline = (
+            '결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. '
+            '(합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)'
+        )
         stage_value = EVENT_STATUS_LABEL[event_type]
     elif event_type == 'document_deleted':
         subject = f'[의뢰서 삭제] {document.title}'
@@ -1672,8 +1674,8 @@ def enqueue_pause_rejected(document, pause_request):
     return _enqueue(document, 'pause_rejected', recipients)
 
 
-# claude 수정 (2026-11-04): exclude_step_ids 추가 — 재개 시 합의를 유지한 O(Case U)는 재개 알림에서 뺀다
-def enqueue_pause_resumed(document, step_ids, exclude_step_ids=None):
+# claude 수정 (2026-11-30): 재개 시 O 합의 유지(Case U) 제외 목록(exclude_step_ids) 제거 — 재개가 상태를 그대로 이어 간다
+def enqueue_pause_resumed(document, step_ids):
     """결재 재개 알림 적재 — 재개 시점 pending 단계가 속한 **구역 전체** 대상.
 
     중단 중에는 결재 액션이 막혀 있어 구역 구성이 바뀌지 않으므로, `enqueue_pause_requested`
@@ -1681,12 +1683,8 @@ def enqueue_pause_resumed(document, step_ids, exclude_step_ids=None):
     받는다"가 자동으로 성립한다. withdraw_requested 와 동일한 수신자 규칙
     (`resolve_withdraw_target_recipients`)을 재사용한다. 배정된 개인들을 묶은 메일 1통 +
     미배정 팀별로 각 1통, 순서대로(겹치지 않게) 발송한다.
-
-    exclude_step_ids: 구역 전체로 넓힌 뒤에도 뺄 step id — 재개 때 합의를 그대로 유지한 O
-    (내용 변경 없음, `docs/APPROVAL.md` Case U)는 다시 할 일이 없으므로 알림을 받지 않는다.
     """
-    excluded = set(exclude_step_ids or [])
-    zone_step_ids = [sid for sid in _pause_zone_step_ids(document, step_ids) if sid not in excluded]
+    zone_step_ids = _pause_zone_step_ids(document, step_ids)
     individual_emails, team_groups = resolve_withdraw_target_recipients(document, zone_step_ids)
     notis = [_enqueue(document, 'pause_resumed', individual_emails, dispatch=False)]
     for team_key, emails in team_groups.items():
