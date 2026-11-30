@@ -347,12 +347,23 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - PPPP 가 빠지면(해당 있음 → 없음): 기존 자동 전환대로 '해당 없음' + 값·사진 삭제.
   - PPPP 가 생기면(해당 없음 → 있음): MAP 정보가 잠긴 문서라도 **숫자 확인 값·사진 칸만** 잠금을 풀고 안내 `request.num_check_reopened_notice` 를 띄운다
     (`StepMap.tsx` 숫자 확인 칸을 별도 잠금 영역 `numCheckLocked` 로 분리 — 나머지 MAP 정보 잠금은 그대로).
-  - 잠금 해제 기준(`index.tsx` `numCheckUnlocked`, 백엔드와 같은 규칙): 불러온 저장본이 '해당 있음'이 아니었거나, **'해당 있음'이지만 덜 채워진**
-    상태(값이 비었거나 '이상'인데 사진이 2장 미만). 후자는 PPPP 로 '해당 있음'이 된 뒤 값을 고르기 전에 임시저장(20분 자동저장 포함)된 경우에도
-    값을 고를 수 있게 하려는 것이다(구현 중 발견해 추가). 원래부터 다 채워진 '해당 있음'은 계속 잠긴다.
-  - 백엔드(`models.py` `changed_map_info_fields` → `_num_check_change_allowed`·`expected_num_check`·`num_check_incomplete`): 같은 요청의 J/O PP 로
-    판정(MAP 목적 NEW + PP 에 `pppp`, 대소문자 무관 — 프론트 `isNumCheckRequired` 와 같은 규칙)을 다시 계산해, 새 해당 여부가 판정과 같고 위 조건을
-    만족할 때만 숫자 확인 3개 필드 변경을 허용한다. 그 밖은 지금처럼 400. 숫자 확인 도입 전 문서(저장본에 `num_check` 키 없음)는 예외 없음.
+  - **잠금 해제 기준 = R 이 마지막으로 합의한 회차의 숫자 확인 값**(사용자 결정, 같은 날 후속 — 아래 '후속' 참고).
+    서버 `RequestDocument.num_check_baseline()` 이 R(+RV) 전원 또는 고정 후결자가 합의한 가장 최근 회차를 찾아, 그 회차가 끝날 때의
+    반려 스냅샷(`RejectionSnapshot`) — 없으면 중단 확정 스냅샷(`PauseRequest.content_snapshot`) — 의 숫자 확인 3개 값을 돌려준다.
+    상세 응답 `GET /api/documents/{id}/` 의 **`num_check_baseline`**(잠긴 문서만, 아니면 `null`)으로 화면도 같은 값을 쓴다.
+    | 판정(J/O PP) | 기준값 | 숫자 확인 값·사진 |
+    |---|---|---|
+    | 해당 없음 | (무관) | 자동으로 비움 — 비운 저장만 허용 |
+    | 해당 있음 | 해당 없음(R 합의 뒤 PPPP 가 새로 생김) | **재상신 전까지 자유 수정** — 임시저장을 몇 번 해도 계속 열림 |
+    | 해당 있음 | 해당 있음(R 이 PPPP 상태로 합의) | 잠금. R 합의 값 그대로는 허용. PPPP 가 빠졌다가(값 삭제) 다시 생기면 **R 합의 값을 자동으로 되살린다** |
+    | 해당 있음 | 기준값 없음(스냅샷 없음·이력 삭제·도입 전 스냅샷) | 대체 규칙: 불러온 저장본이 '해당 있음'이 아니었거나, '해당 있음'이지만 덜 채워졌으면(값 빈칸 / '이상'인데 사진 2장 미만) 열림 |
+  - 백엔드(`models.py` `changed_map_info_fields` → `_num_check_change_allowed`·`num_check_baseline`·`expected_num_check`·`num_check_incomplete`): 같은 요청의
+    J/O PP 로 판정(MAP 목적 NEW + PP 에 `pppp`, 대소문자 무관 — 프론트 `isNumCheckRequired` 와 같은 규칙)을 다시 계산해 위 표대로 허용한다. 그 밖은 지금처럼 400.
+    숫자 확인 도입 전 문서(저장본에 `num_check` 키 없음)는 예외 없음.
+  - **후속(2026-11-30, 사용자 결정)**: 처음에는 기준을 '지금 DB 저장본'으로 두었는데, ① PPPP 로 '해당 있음'이 된 뒤 값을 고르기 전에 임시저장하면
+    다시 열었을 때 잠겨 상신이 막혔고(덜 채워진 경우 허용으로 보완), ② 값을 다 채워 한 번 저장하면 화면은 열려 있는데 서버가 400 으로 거부했다
+    (화면 기준 = 불러온 저장본, 서버 기준 = DB 저장본). 실제 앱으로 둘 다 재현한 뒤 기준을 'R 이 마지막으로 합의한 회차의 값'으로 바꿨다.
+    수정 후 실제 앱: '9 이하' 저장 → 다시 열기(열림) → '13 이상' 저장 200 → 다시 열기(열림) → '9 이하' 저장 200.
   - 숫자 확인 필드는 R·O 비교 대상이라, 이 경로로 값이 바뀌면 재상신 시 R·O 를 다시 거친다(의도와 일치).
 - **R·O 생략 비교에서 행 id·updated 제외**: 다시 불러오기로 id 가 새로 생겨도 내용이 같으면 R·O 를 다시 거치지 않는다 — `docs/APPROVAL.md` Case T.
 - **i18n(ko/en 동시 6개)**: `request.reload_latest`·`reload_latest_hint`·`reload_latest_confirm_title`·`reload_latest_confirm_msg_jayer`·
@@ -361,7 +372,10 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - 프론트 `RequestPage/reloadLatestLayer.test.tsx`(신규 9건 — 모달 취소 / J 교체·입력 칸 비움·bb 해제·O 유지 / 조회 실패 시 그대로 / O 교체·bb·J 유지 /
     참조 요청서 확정 해제·표 유지 / PPPP 생김 → 해당 있음·값 선택 가능·다른 MAP 칸 잠김 / PPPP 빠짐 → 해당 없음·값 삭제 / 대조군 잠김 / 값 빈 저장본 열림).
     `mapInfoLockKeyboard.test.tsx` CC 잠금 테스트는 픽스처(PPPP 행 + 저장본 '해당 없음')가 새 규칙에서 '판정 변화'가 되어, 저장본을 '해당 있음 + 값'으로 맞췄다.
-  - 백엔드 `MapInfoLockNumCheckReloadTest`(10건), `LayerRowsContentSameTest`(+2), `RSkipNonContentChangeIntegrationTest`(+1). 구현 전 코드에서 새 테스트 실패 확인.
+  - 후속: 백엔드 `MapInfoLockNumCheckBaselineTest`(7건 — 반려 스냅샷 기준 저장 후 재수정 / 중단 스냅샷 기준 / 기준 '해당 있음'이면 다른 값 400 /
+    빠졌다 다시 생기면 R 합의 값만 허용 / 가장 최근 R 합의 회차 / R 반려 회차는 기준 아님 / 상세 API 노출), 프론트 3건(기준 '해당 없음'이면 저장 후 다시 열어도 열림 /
+    기준 '해당 있음'이면 잠김 / R 합의 값 되살리기). 구현 전 코드에서 백엔드 6건·프론트 2건 실패, 수정 후 백엔드 1142건 OK·프론트 76 suites/865건·tsc 0.
+  - 백엔드 `MapInfoLockNumCheckReloadTest`(10건, 기준값 없는 문서 = 대체 규칙), `LayerRowsContentSameTest`(+2), `RSkipNonContentChangeIntegrationTest`(+1). 구현 전 코드에서 새 테스트 실패 확인.
   - 결과: 백엔드 `manage.py test api` 1135건 OK, 프론트 76 suites / 862건 통과, `tsc --noEmit` 에러 0.
   - 결재 케이스 러너(`scripts/approval_cases`): 개발 사이트(`localhost:10011`)가 이 원격 세션에 없어 **로컬 sqlite 백엔드**(README 6번대로
     `DUPLICATE_SUBMIT_CHECK_ENABLED=False`, V 그룹용 키워드 `DUMMY`, 시드 마스터 6개 조합)로 실행 — **PASS 143 / FAIL 3 / SKIP 10 / ERROR 0 (156건)**.
