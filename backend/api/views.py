@@ -63,9 +63,6 @@ import logging
 from urllib.parse import quote
 import re
 
-# claude 수정 (2026-11-05): Partial Shot 잠금(O 합의 이력, MASTER 예외) 거부 메시지 — partial-shot API·update 공용
-PARTIAL_SHOT_LOCKED_MESSAGE = 'O 단계 합의 이력이 있는 의뢰서는 Partial Shot 을 변경할 수 없습니다.'
-
 
 def _is_dev() -> bool:
     return getattr(settings, 'AUTH_MODE', 'sso') == 'dev'
@@ -1275,6 +1272,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     _PAUSE_BLOCKED_BY_WITHDRAW_ERROR = '철회 요청 확인 대기 중인 의뢰서는 중단을 요청할 수 없습니다. 철회가 거부·취소된 뒤 요청해 주세요.'
     _WITHDRAW_BLOCKED_BY_PAUSE_ERROR = '중단 요청 확인 대기 중인 의뢰서는 철회할 수 없습니다. 중단 요청이 확정·거부·취소된 뒤 철회해 주세요.'
     _WITHDRAW_PENDING_EDIT_ERROR = '철회 요청 확인 대기 중인 의뢰서는 수정·재상신할 수 없습니다. 철회가 거부·취소된 뒤 진행해 주세요.'
+    # claude 수정 (2026-11-30): 중단 확인 대상이 되는 단계 상태 — 진행 중 + 이미 합의(같은 구역에서 관여한 팀)
+    _PAUSE_TARGET_ACTIONS = ('pending', 'approved')
+    # claude 수정 (2026-11-30): 진행 중 Partial Shot 변경으로 합의한 O 가 대기중이 됐을 때의 안내
+    _PARTIAL_SHOT_O_RESET_MESSAGE = '변경했습니다. O 단계가 다시 대기중으로 바뀌어 O팀의 재합의가 필요합니다.'
 
     def _zone_index(self, document, agent):
         for i, zone in enumerate(document.pause_zones()):
@@ -1287,8 +1288,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         깊이 도달했던 구역의 팀들을 대표하는 ApprovalStep 목록을 반환한다(2026-09).
 
         팀(agent)당 단계 하나만 대표로 삼는다 — 몇 회차 전 반려자였는지는 따지지 않고, "지금 그
-        팀"의 확인만 받으면 되기 때문이다. **대기중(미선점, action='pending'이고 담당자 없음)** 은
-        관여가 아니고, 검토중·합의완료·반려는 관여로 본다.
+        팀"의 확인만 받으면 되기 때문이다. 관여 판정은 `_step_was_involved` 다 — 대기중(미선점)과
+        사람이 처리하지 않은 시스템 자동 처리(변경 감지 자동 반려 등, claude 수정 2026-11-30)는 관여가 아니다.
 
         claude 수정 (2026-11-22): 관여 판정을 '가장 최근 회차' 기준에서 '어느 회차든 한 번이라도
         관여' 기준으로 바꿨다(사용자 결정 — 진행 중 문서의 `_involved_pending_steps` 와 같은 원칙).
@@ -1301,13 +1302,26 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             zone_idx = self._zone_index(document, step.agent)
             if zone_idx is None or zone_idx <= current_zone_idx:
                 continue
-            if step.action == 'pending' and not step.assignee_id:
+            if not self._step_was_involved(step):
                 continue
             prev = latest_involved_by_agent.get(step.agent)
             if prev is None or step.round > prev.round:
                 latest_involved_by_agent[step.agent] = step
 
         return list(latest_involved_by_agent.values())
+
+    # claude 수정 (2026-11-30): 철회·중단 확인 대상의 '관여' 판정을 한 곳으로 모은다(시스템 자동 처리 단계 제외)
+    @staticmethod
+    def _step_was_involved(step):
+        """그 단계에 사람이 판정·관여한 흔적이 있는가 — 철회·중단 확인 대상 판정 공용.
+
+        - 담당자(assignee)가 있다: 검토중 선점·지정·상신 시 지정(PL·SA·RA·R·검토자) 또는 그 담당자가 처리했다.
+        - 처리자(acted_by)가 있다: MASTER·같은 팀원이 담당자 없이 대신 합의·반려했다.
+        - `was_involved` 가 켜져 있다: 합의했던 J/O 가 내용 변경으로 대기중이 되며 담당자·처리자가 비워졌다.
+        셋 다 없으면 관여가 아니다 — 아무도 잡지 않은 대기중 단계, 그리고 변경 감지 자동 반려·System R 판정처럼
+        사람이 처리하지 않은 단계(2026-11-30 사용자 결정 — 판정이나 관여를 했던 곳만 철회 확인 대상).
+        """
+        return bool(step.assignee_id or step.acted_by_id or step.was_involved)
 
     # claude 수정 (2026-11-22): 진행 중 문서 철회·중단 확인 대상을 '관여한 팀'으로 좁힌다(대기중 팀 제외, 사용자 결정)
     def _involved_pending_steps(self, document, pending, max_round):
@@ -1319,24 +1333,23 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         - 후결자(RA)는 항상 포함한다(2026-11-22 사용자 결정 — 자동 지정이어도 확인 대상).
         - 담당자 없는 대기중 단계는 한 번도 관여하지 않았으므로 뺀다. 단 같은 팀(agent)이 **이전 회차**에서
           검토중·합의·반려한 적이 있으면 관여한 팀으로 보고 포함한다(지금 그 팀 누구나 확인 — `_can_confirm_pause`).
+        - (2026-11-30) 합의했다가 내용 변경으로 대기중이 된 J/O(`was_involved`)도 관여한 팀으로 포함한다.
+          이전 회차 관여 판정은 `_step_was_involved` 를 쓴다(변경 감지 자동 반려 단계는 관여가 아니다).
         """
-        def _was_involved(step):
-            return not (step.action == 'pending' and not step.assignee_id)
-
         unassigned_agents = {s.agent for s in pending if not s.assignee_id}
         prior_involved_agents = {
             s.agent for s in ApprovalStep.objects.filter(
                 document=document, round__lt=max_round, agent__in=unassigned_agents,
             )
-            if _was_involved(s)
+            if self._step_was_involved(s)
         } if unassigned_agents else set()
 
         return [
             s for s in pending
-            if s.assignee_id or s.agent == 'RA' or s.agent in prior_involved_agents
+            if self._step_was_involved(s) or s.agent == 'RA' or s.agent in prior_involved_agents
         ]
 
-    # claude 수정 (2026-11-22): 진행 중 문서 철회 확인 대상 = 이 문서에 한 번이라도 관여한 팀 전부(사용자 결정)
+    # claude 수정 (2026-11-30): 1구역 관여 판정을 _step_was_involved 로 통일(이전: 2026-11-22 관여 팀 전부로 확대)
     def _in_progress_withdraw_target_steps(self, document, pending, max_round):
         """진행 중 문서 철회 시 확인을 받아야 하는 단계 목록 — 이 문서에 한 번이라도 관여한 팀 전부.
 
@@ -1358,7 +1371,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             step for step in ApprovalStep.objects.filter(
                 document=document, round=max_round, agent__in=RequestDocument.PAUSE_ZONE_1_AGENTS,
             )
-            if step.id not in current_ids and not (step.action == 'pending' and not step.assignee_id)
+            if step.id not in current_ids and self._step_was_involved(step)
         ]
         other_zones = [
             step for step in self._extra_zone_target_steps(document, 0)
@@ -1366,7 +1379,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         ]
         return current + zone_1 + other_zones
 
-    # claude 수정 (2026-11-09): 반려 문서 철회 확인 대상 = 1구역(최신 회차 PL·SA) + 2·3구역 관여 팀
+    # claude 수정 (2026-11-30): 1구역 관여 판정을 _step_was_involved 로 통일(이전: 2026-11-09 반려 문서 철회 대상 신설)
     def _rejected_withdraw_target_steps(self, document, max_round):
         """반려 문서 철회 시 확인을 받아야 하는 단계 목록 — 이 문서에 관여했던 팀 전원.
 
@@ -1380,7 +1393,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             step for step in ApprovalStep.objects.filter(
                 document=document, round=max_round, agent__in=RequestDocument.PAUSE_ZONE_1_AGENTS,
             )
-            if not (step.action == 'pending' and not step.assignee_id)
+            if self._step_was_involved(step)
         ]
         return zone_1_steps + self._extra_zone_target_steps(document, 0)
 
@@ -2362,8 +2375,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def request_pause(self, request, pk=None):
         """중단 요청: 작성자가 진행 중(under_review) 결재의 중단을 요청한다(사유 필수).
 
-        요청 시점의 현재(pending) 결재 단계 중 **담당자가 있는(검토중·지정) 단계**만 target 으로 기록하고
-        (2026-11-23 — 대기중 단계는 이전 회차에 관여했어도 제외, 철회와 다름), 그 단계 전원이 '중단 확인'하면
+        **이번 회차·이번 구역에서 관여한 단계**(진행 중인 검토중·지정 단계 + 이미 합의한 단계, 2026-11-30)를
+        target 으로 기록하고(이전 회차 관여 여부는 보지 않는다 — 철회와 다름), 그 단계 전원이 '중단 확인'하면
         문서가 pause 로 전이된다. 상태 뱃지는 확인 완료 전까지 그대로 유지된다.
         확인할 단계가 하나도 없으면 확인 없이 **즉시 pause** 로 확정한다(응답 `paused: true`).
         """
@@ -2389,9 +2402,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if not pending:
             return Response({'error': '진행 중인 결재 단계가 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # claude 수정 (2026-11-23): 중단 확인 대상 = 현재 진행 중 단계 중 담당자가 있는(검토중·지정) 단계만 — 이전 회차 관여 여부는
-        # 보지 않는다(사용자 결정, 철회와 다름). 후결자(RA)는 늘 담당자가 있어 포함된다. 확인할 단계가 없으면 즉시 중단(PAUSE) 확정.
-        targets = [s for s in pending if s.assignee_id]
+        # claude 수정 (2026-11-30): 중단 확인 대상 = 이번 회차·이번 구역에서 관여한 단계(진행 중 + 이미 합의) — 사용자 결정
+        # 중단은 잠시 멈추고 고치는 것이라 이전 회차 관여 팀은 묻지 않는다(철회와 다름, 2026-11-23 유지). 같은 구역에서
+        # 이미 합의한 팀(예: 3구역 O 합의, J 검토중)도 확인한다. 후결자(RA)는 늘 담당자가 있어 포함된다.
+        # System R 은 사람이 확인할 수 없어 뺀다. 확인할 단계가 없으면 즉시 중단(PAUSE) 확정.
+        targets = self._pause_target_steps(document, pending, max_round)
         if not targets:
             PauseRequest.objects.create(
                 document=document,
@@ -2432,6 +2447,22 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'document': RequestDocumentSerializer(document, context={'request': request}).data,
         })
 
+    # claude 수정 (2026-11-30): 중단 확인 대상 산출 신설 — 이번 회차·이번 구역의 관여 단계(합의한 단계 포함)
+    def _pause_target_steps(self, document, pending, max_round):
+        """중단 확인 대상 단계 — 지금 진행 중인 단계가 속한 구역(`RequestDocument.pause_zone_for_agent`)의
+        이번 회차 단계 중 관여한(`_step_was_involved`) 진행 중·합의 단계. System R 은 제외한다."""
+        zone_agents = set()
+        for step in pending:
+            zone = document.pause_zone_for_agent(step.agent)
+            zone_agents.update(zone if zone else (step.agent,))
+        return [
+            step for step in ApprovalStep.objects.filter(
+                document=document, round=max_round, agent__in=zone_agents,
+                action__in=self._PAUSE_TARGET_ACTIONS,
+            ).exclude(agent='RS').order_by('id')
+            if self._step_was_involved(step)
+        ]
+
     @action(detail=True, methods=['post'], url_path='confirm-pause')
     @transaction.atomic
     def confirm_pause(self, request, pk=None):
@@ -2448,11 +2479,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         max_round = self._max_round(document)
 
-        # claude 수정 (2026-11-11): step_id 로 확인할 단계를 직접 지정(MASTER 팀 선택), agent 경로는 이미 확인한 단계 제외
-        # 호출자가 확인할 수 있는, target 에 포함된 현재 회차 pending 단계를 찾는다.
+        # claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 action 조건을 뺀다(이전: 2026-11-11 step_id 지정)
+        # 호출자가 확인할 수 있는, target 에 포함된 현재 회차 단계를 찾는다.
         base_qs = ApprovalStep.objects.select_for_update().filter(
-            document=document, action='pending',
-            round=max_round, id__in=pr.target_step_ids,
+            document=document, round=max_round, id__in=pr.target_step_ids,
         )
         step, err = self._pick_confirm_step(
             request, pr.target_step_ids, pr.confirmed_step_ids, base_qs,
@@ -2505,8 +2535,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return Response({'error': '진행 중인 중단 요청이 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         max_round = self._max_round(document)
+        # claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 action 조건을 뺀다
         candidates = ApprovalStep.objects.filter(
-            document=document, action='pending', round=max_round, id__in=pr.target_step_ids,
+            document=document, round=max_round, id__in=pr.target_step_ids,
         )
         if not any(self._can_confirm_pause(request.user, s) for s in candidates):
             return Response({'error': '거부 권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
@@ -2520,16 +2551,63 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'document': RequestDocumentSerializer(document, context={'request': request}).data,
         })
 
+    # claude 수정 (2026-11-30): 합의한 J/O 의 내용이 바뀌면 그 팀만 대기중으로 되돌리는 규칙 신설(사용자 결정)
+    _JO_PAGE_CONTENT_SAME = {
+        'J': RequestDocument.j_page_content_same,
+        'O': RequestDocument.o_page_content_same,
+    }
+
+    @staticmethod
+    def _reset_step_to_waiting(step):
+        """합의한 단계를 대기중(담당자 없음)으로 되돌린다 — 같은 팀 누구나 다시 검토중을 잡아 합의한다.
+
+        담당자·처리자를 비우므로 '이미 관여한 팀'이라는 사실은 `was_involved` 로 남긴다(철회 확인 대상 유지).
+        의견(comment)은 이력으로 남긴다.
+        """
+        step.action = 'pending'
+        step.acted_at = None
+        step.assignee = None
+        step.assignee_name = ''
+        step.acted_by = None
+        step.acted_by_name = ''
+        step.review_started_at = None
+        step.was_involved = True
+        step.save(update_fields=[
+            'action', 'acted_at', 'assignee', 'assignee_name', 'acted_by', 'acted_by_name',
+            'review_started_at', 'was_involved',
+        ])
+
+    def _reset_jo_if_content_changed(self, document, prev_data, round_no, agents=('J', 'O')):
+        """이번 회차에 합의한 J·O 중 자기 화면 내용이 `prev_data` 와 달라진 단계를 대기중으로 되돌린다.
+
+        `prev_data` 가 None 이면(비교 기준 없음) 바뀐 것으로 본다. 되돌린 단계 목록을 돌려준다.
+        검토중(합의 전)인 J·O 는 바뀐 내용을 보고 판단하므로 그대로 둔다.
+        """
+        current = document.get_detail()
+        reset = []
+        for agent in agents:
+            step = ApprovalStep.objects.filter(
+                document=document, agent=agent, round=round_no, action='approved',
+            ).order_by('-id').first()
+            if not step:
+                continue
+            if prev_data is not None and self._JO_PAGE_CONTENT_SAME[agent](prev_data, current):
+                continue
+            self._reset_step_to_waiting(step)
+            reset.append(step)
+        return reset
+
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def resume(self, request, pk=None):
         """재개: 작성자가 중단(pause) 문서를 재개한다 → under_review.
 
-        중단 시점 진행 중이던 구역(zone)부터 결재가 이어진다(처음 PL 검토로 돌아가거나
-        회차를 새로 만들지 않는다). ✅ (2026-09) 단, 그 구역 안에서 이미 합의됐던 단계도
-        포함해 **구역 전체를 처음부터 다시 합의**하도록 초기화한다(아래 참조) — 문서 내용을
-        고쳐 재개하는 경우가 많아, 이미 끝난 합의를 그대로 두면 바뀐 내용을 못 보고 지나칠
-        수 있기 때문이다. 문서 내용 수정은 사전에 /request 화면에서 update 된다.
+        claude 수정 (2026-11-30): 중단은 현재 상태를 그대로 둔 채 잠시 멈추는 것이다(사용자 결정) — 재개 시
+        구역 전체를 다시 합의받도록 초기화하던 2026-09 동작과 재개 시 O 합의 유지 판정(Case U)을 없앴다.
+        검토중·지정 담당자, 검토자(RV/PV/EV), 합의 상태 모두 중단 전 그대로 이어진다(회차도 그대로).
+        예외는 **합의한 J·O 의 화면 내용이 중단 중에 바뀐 경우**뿐이다 — 그 팀만 대기중으로 되돌려 다시
+        합의받는다(`_reset_jo_if_content_changed`). MAP 정보는 R 합의 뒤 잠겨 바뀌지 않으므로 R 은 해당 없다.
+        문서 내용 수정은 사전에 /request 화면에서 update 된다.
         """
         document = self.get_object()
         # select_for_update 는 트랜잭션 안에서만 사용 가능하므로 메서드 전체를 atomic 으로 감싼다.
@@ -2540,53 +2618,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if document.status != 'pause':
             return Response({'error': '중단된 문서만 재개할 수 있습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # ✅ (2026-09) 재개 시 중단 시점 구역(zone) 전체를 처음부터 다시 합의하도록 초기화한다.
-        # - 검토중/지정 담당자(R/P/J/O/E)는 담당자를 완전히 비우고 대기중으로 되돌린다
-        #   (comment는 유지 — 과거 '되감기' 사고(EV step 삭제로 이력 소실)가 재발하지 않게
-        #   행 자체는 지우지 않는다).
-        # - 그 담당자가 지정하는 검토자(RV/PV/EV)는 담당자가 다시 정해질 때 이전 지정과
-        #   무관하게 새로 고를 수 있어야 하므로 행 자체를 지운다.
-        # - 작성자가 상신 시 직접 지정한 단계(PL/SA/RA)는 "미배정" 상태 자체가 없는
-        #   개인 지정 방식이라 담당자는 유지하고 대기중으로만 되돌린다. 재개 시점부터 다시
-        #   검토중이므로 검토중 시작 시각(review_started_at)은 재개 시각으로 기록한다.
-        _CLAIM_MAIN_AGENTS = {'R', 'P', 'J', 'O', 'E'}
-        _REVIEWER_AGENTS = {'RV', 'PV', 'EV'}
-        reset_round = self._max_round(document)
-        zone_agents = set()
-        for step in ApprovalStep.objects.filter(document=document, action='pending', round=reset_round):
-            zone = document.pause_zone_for_agent(step.agent)
-            zone_agents.update(zone if zone else (step.agent,))
         pr = PauseRequest.objects.filter(
             document=document, state='confirmed'
         ).order_by('-created_at').first()
-        # claude 수정 (2026-11-04): O 재합의 생략(Case U) — 이미 합의한 O 는 내용이 그대로면 초기화하지 않는다
-        # 중단 확정 시점 내용(content_snapshot)과 지금 내용의 Jayer·Oayer·MAP 정보가 같으면 O 를
-        # 초기화 대상(zone_agents)에서 빼고, 재개 알림 수신에서도 뺀다. 스냅샷이 없는(기능 도입 전)
-        # 중단 건은 비교할 수 없으므로 기존처럼 초기화한다.
-        kept_o_step_ids = []
-        if 'O' in zone_agents and pr and pr.content_snapshot:
-            o_step = ApprovalStep.objects.filter(
-                document=document, agent='O', round=reset_round,
-            ).order_by('-id').first()
-            snapshot_data = pr.get_content_snapshot()
-            if (o_step and o_step.action == 'approved' and snapshot_data is not None
-                    and RequestDocument.o_review_content_same(snapshot_data, document.get_detail())):
-                zone_agents.discard('O')
-                kept_o_step_ids.append(o_step.id)
-        if zone_agents:
-            ApprovalStep.objects.filter(
-                document=document, round=reset_round, agent__in=(zone_agents & _CLAIM_MAIN_AGENTS),
-            ).update(assignee=None, assignee_name='', action='pending', acted_at=None, review_started_at=None,
-                     acted_by=None, acted_by_name='')  # claude 수정 (2026-11-12): 처리자도 초기화
-            ApprovalStep.objects.filter(
-                document=document, round=reset_round, agent__in=(zone_agents & _REVIEWER_AGENTS),
-            ).delete()
-            individually_designated = zone_agents - _CLAIM_MAIN_AGENTS - _REVIEWER_AGENTS
-            if individually_designated:
-                ApprovalStep.objects.filter(
-                    document=document, round=reset_round, agent__in=individually_designated,
-                ).update(action='pending', acted_at=None, review_started_at=timezone.now(),
-                         acted_by=None, acted_by_name='')  # claude 수정 (2026-11-12): 처리자도 초기화
+        # 중단 확정 시점 내용(content_snapshot)과 지금 내용을 비교해 합의한 J·O 중 내용이 바뀐 팀만 대기중으로.
+        # 스냅샷이 없는(2026-11-04 기능 도입 전) 중단 건은 비교할 수 없으므로 바뀐 것으로 본다.
+        snapshot_data = pr.get_content_snapshot() if (pr and pr.content_snapshot) else None
+        self._reset_jo_if_content_changed(document, snapshot_data, self._max_round(document))
 
         # 멈춘 기간(중단 확정~재개)만큼 현재 pending 단계의 마감 기한을 미뤄, 중단 동안
         # 남은 기한이 깎이지 않게 한다(감사 #1). 달력일 기준으로 밀어 남은 여유를 보존한다.
@@ -2610,7 +2648,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         resumed_step_ids = list(ApprovalStep.objects.filter(
             document=document, action='pending', round=self._max_round(document)
         ).values_list('id', flat=True))
-        mailer.enqueue_pause_resumed(document, resumed_step_ids, exclude_step_ids=kept_o_step_ids)
+        mailer.enqueue_pause_resumed(document, resumed_step_ids)
 
         return Response({
             'message': '결재를 재개했습니다. 멈춘 단계부터 이어집니다.',
@@ -2707,10 +2745,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def update_partial_shot(self, request, pk=None):
         """진행 중 문서의 Partial Shot 계측 필요 여부를 상신자 본인(또는 공유 그룹 멤버)이 변경한다.
 
-        `update_validation_system`과 동일한 구조다 — 수정 창은 상신 직후부터
-        **O 단계가 완료되기 전까지** 열려 있다. O 는 P/E 와 달리 지정 검토자가 없어
-        (`_REVIEW_AGENT_OF`에 'O' 없음) `_stage_reviewers_complete(document, 'O', round)`는
-        곧 "O 담당자 본인이 합의했는가"와 같다. 메일은 보내지 않는다(2026-09 정책).
+        claude 수정 (2026-11-30): O 합의 이력 잠금(2026-11-05)을 없앴다(사용자 결정 — J/O 내용은 고칠 수 있다).
+        대신 이번 회차 O 가 합의한 상태에서 값이 바뀌면 O 를 대기중으로 되돌리고 O팀에 도착 메일을 보낸다
+        (MASTER 가 바꿔도 같다). 중단(pause) 중에 바뀐 값은 재개 시 내용 비교로 처리한다(`resume`).
+        값 변경 자체는 종전처럼 메일을 보내지 않는다(2026-09 정책).
         """
         document = self.get_object()
         document = RequestDocument.objects.select_for_update().get(pk=document.pk)
@@ -2733,14 +2771,6 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # claude 수정 (2026-11-05): 이번 회차 O 합의 → 지난 회차 포함 O 합의 이력으로 잠금 확대, MASTER 예외
-        # (O 재합의 생략 회차는 O step 이 없어 예전 판정으로는 열려 있었다 — docs/APPROVAL.md Case U)
-        if doc_permissions.partial_shot_locked(document, request.user):
-            return Response(
-                {'error': PARTIAL_SHOT_LOCKED_MESSAGE},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         previous = self._get_partial_shot(document)
         if previous == value:
             return Response({'message': '변경 사항이 없습니다.'})
@@ -2751,6 +2781,16 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 {'error': '의뢰서 데이터가 손상되어 값을 저장할 수 없습니다.'},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+        # 진행 중이면 합의한 O 를 바로 대기중으로 되돌린다(비교 기준 없이 '바뀜' — 값이 실제로 달라진 경우만 여기 온다).
+        if document.status == 'under_review':
+            reset = self._reset_jo_if_content_changed(
+                document, None, self._max_round(document), agents=('O',),
+            )
+            for step in reset:
+                mailer.enqueue_stage_arrival(document, 'O', step)
+            if reset:
+                return Response({'message': self._PARTIAL_SHOT_O_RESET_MESSAGE, 'o_reset': True})
 
         return Response({'message': '변경했습니다.'})
 
@@ -4178,21 +4218,6 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 if new_detail is not None and document.changed_map_info_fields(new_detail, new_notes):
                     return Response(
                         {'error': 'MAP 정보 검토(RFG)가 완료된 뒤에는 MAP 정보와 요청 목적·라인·조합법·제품 이름·조리법을 수정할 수 없습니다.'},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
-        # claude 수정 (2026-11-05): O 합의 이력이 있으면 편집 화면에서도 Partial Shot 변경 거부(MASTER 예외)
-        if doc_permissions.partial_shot_locked(document, request.user):
-            raw_notes = request.data.get('additional_notes')
-            if raw_notes is not None:
-                import json
-                try:
-                    new_detail = json.loads(raw_notes).get('detail', {}) or {}
-                except (TypeError, ValueError, AttributeError):
-                    new_detail = None
-                old_detail = document.get_detail().get('detail', {}) or {}
-                if new_detail is not None and new_detail.get('partial_shot') != old_detail.get('partial_shot'):
-                    return Response(
-                        {'error': PARTIAL_SHOT_LOCKED_MESSAGE},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
         return super().update(request, *args, **kwargs)
