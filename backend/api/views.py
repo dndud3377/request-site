@@ -4742,6 +4742,9 @@ class LineViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticatedInProd]
     pagination_class = None
 
+# claude 수정 (2026-11-30): 공유 필터 미리보기가 바뀌는 행마다 돌려주는 바뀌기 전 값의 칸(행 번호 no 는 따로 붙인다)
+PREVIEW_ROW_FIELDS = ('sp', 'sd', 'pp', 'st', 'new_or_copy')
+
 
 # claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 미리보기 추가, 추가·수정 저장 시 진행 중 문서 일괄 적용
 class LayerFilterSetViewSet(viewsets.ModelViewSet):
@@ -4764,10 +4767,14 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
 
     # claude 수정 (2026-11-28): 필터 하나가 아니라 그 표의 공유 필터 전체(words 목록)를 한 번에 적용하도록 변경
     @staticmethod
-    def _collect_changes(table, words_list, lock=False):
-        """words_list(필터 키워드 목록)를 대상 문서에 한 번에 적용했을 때 바뀌는 문서별 (문서, 바뀐 data, 바뀐 행 수) 목록.
+    # claude 수정 (2026-11-30): 미리보기에 바뀌는 행의 바뀌기 전 값(행 번호·SP·SD·PP·ST·요청 기준)을 싣기 위해 details 옵션 추가
+    def _collect_changes(table, words_list, lock=False, details=False):
+        """words_list(필터 키워드 목록)를 대상 문서에 한 번에 적용했을 때 바뀌는 문서별
+        (문서, 바뀐 data, 바뀐 행 수, 바뀐 행 상세) 목록.
 
         lock=True 면 대상 문서를 select_for_update 로 다시 읽어 잠근 뒤 계산한다(실제 적용용).
+        details=True 면 바뀐 행마다 바뀌기 **전** 값 `{no, sp, sd, pp, st, new_or_copy}`(no 는 표의 1부터 행 번호)를
+        네 번째 값에 담는다(미리보기용). False 면 빈 리스트.
         """
         rows_key = LayerFilterSet.ROWS_KEYS[table]
         changes = []
@@ -4779,10 +4786,19 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
             except (json.JSONDecodeError, TypeError):
                 continue  # 손상된 문서는 건너뛴다(다른 문서 적용을 막지 않는다)
             rows = data.get(rows_key) or []
+            before = [dict(r) for r in rows] if details else []
             count = LayerFilterSet.clear_matched_rows(table, rows, words_list)
             if count:
                 data[rows_key] = rows
-                changes.append((doc, data, count))
+                changed_rows = [
+                    {
+                        'no': idx + 1,
+                        **{field: prev.get(field) or '' for field in PREVIEW_ROW_FIELDS},
+                    }
+                    for idx, (prev, row) in enumerate(zip(before, rows))
+                    if not LayerFilterSet.is_applied_row(prev) and LayerFilterSet.is_applied_row(row)
+                ]
+                changes.append((doc, data, count, changed_rows))
         return changes
 
     def _apply_to_documents(self, table):
@@ -4793,10 +4809,10 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
         """
         words_list = list(LayerFilterSet.objects.filter(table=table).values_list('words', flat=True))
         changes = self._collect_changes(table, words_list, lock=True)
-        for doc, data, _count in changes:
+        for doc, data, _count, _rows in changes:
             doc.additional_notes = json.dumps(data, ensure_ascii=False)
             doc.save(update_fields=['additional_notes'])
-        return {'document_count': len(changes), 'row_count': sum(c for _d, _data, c in changes)}
+        return {'document_count': len(changes), 'row_count': sum(c for _d, _data, c, _r in changes)}
 
     @transaction.atomic
     def create(self, request, *args, **kwargs):
@@ -4816,7 +4832,8 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
 
         저장 시와 같이 **그 표의 공유 필터 전체 + 지금 입력한 키워드**로 계산한다. 수정 미리보기는 `id`(수정 중인 필터)를
         보내면 그 필터의 옛 키워드 대신 새 키워드를 쓴다. 이미 X+미진행인 행은 세지 않는다.
-        응답: `{document_count, row_count, documents: [{id, title, status, row_count}]}`.
+        응답: `{document_count, row_count, documents: [{id, title, status, row_count, rows}]}` —
+        `rows` 는 바뀌는 행의 바뀌기 전 값 `[{no, sp, sd, pp, st, new_or_copy}]`(2026-11-30).
         """
         table = request.data.get('table')
         serializer = self.get_serializer(data={'table': table, 'label': 'preview', 'words': request.data.get('words')})
@@ -4829,13 +4846,14 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
             except (TypeError, ValueError):
                 return Response({'error': 'id 는 숫자여야 합니다.'}, status=status.HTTP_400_BAD_REQUEST)
         words_list = list(others.values_list('words', flat=True)) + [serializer.validated_data['words']]
-        changes = self._collect_changes(table, words_list)
+        # claude 수정 (2026-11-30): 문서별로 바뀌는 행의 바뀌기 전 값(rows)을 함께 돌려준다 — 저장 전 직접 확인용(사용자 요청)
+        changes = self._collect_changes(table, words_list, details=True)
         return Response({
             'document_count': len(changes),
-            'row_count': sum(c for _d, _data, c in changes),
+            'row_count': sum(c for _d, _data, c, _r in changes),
             'documents': [
-                {'id': doc.id, 'title': doc.title, 'status': doc.status, 'row_count': count}
-                for doc, _data, count in changes
+                {'id': doc.id, 'title': doc.title, 'status': doc.status, 'row_count': count, 'rows': changed_rows}
+                for doc, _data, count, changed_rows in changes
             ],
         })
 

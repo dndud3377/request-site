@@ -2526,7 +2526,9 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 - **삭제·키워드 제거는 되돌리지 않는다**(사용자 결정): 필터를 지우거나 키워드를 빼도 이미 X+미진행이 된 행은 그대로이고,
   작성 화면 잠금만 풀린다.
 - 적용 사실은 따로 기록하지 않는다(기존 결정 유지 — 결재 단계 코멘트·감사 로그 없음).
-- **미리보기**: `POST /api/layer-filter-sets/preview/` `{table, words, id?}` → `{document_count, row_count, documents: [{id, title, status, row_count}]}`.
+- **미리보기**: `POST /api/layer-filter-sets/preview/` `{table, words, id?}` → `{document_count, row_count, documents: [{id, title, status, row_count, rows}]}`.
+  `rows`(2026-11-30 추가)는 그 문서에서 바뀌는 행마다 **바뀌기 전** 값 `{no, sp, sd, pp, st, new_or_copy}` — `no` 는 그 표의 1부터 행 번호
+  (`views.py` `_collect_changes(details=True)`, 칸 목록 `PREVIEW_ROW_FIELDS`). 저장·일괄 적용 경로는 상세를 만들지 않는다.
   저장·변경 없이, 지금 저장하면 바뀔 문서·행 수를 **그 표의 공유 필터 전체 + 입력 키워드**로 계산한다(저장 시 적용과 같은 기준).
   수정 미리보기는 `id`(수정 중인 필터)를 보내 그 필터의 옛 키워드 대신 새 키워드를 쓴다(숫자가 아니면 400).
 - 부수효과(기록): 미진행 행은 '변경 감지' 자동 반려 비교(`layer_drift`)에서 빠진다(`DRIFT_EXCLUDED_NEW_OR_COPY`).
@@ -2565,7 +2567,11 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 - 필터 관리 창(`FilterManageModal`, 작성 화면 개인 필터와 같은 컴포넌트) 위에 **자동 적용 안내**(`approval.layer_filter_manage_notice`)를
   보여 준다 — 작성 시 적용·잠금, 아직 합의하지 않은 진행 중 의뢰서 즉시 적용, 삭제해도 되돌리지 않음.
 - **저장 흐름**: '+ 추가'/'수정 적용' → 미리보기 API → 확인창(`approval.layer_filter_preview_*`: "N건 M행이 바뀝니다" + 문서 목록,
-  0건이면 "앞으로 작성되는 의뢰서부터 적용") → '저장 및 적용'을 눌러야 저장·일괄 적용 → 결과 토스트
+  0건이면 "앞으로 작성되는 의뢰서부터 적용"). **문서 행을 누르면(▶/▼, Enter·Space 도 가능) 그 아래에 바뀌는 행 표가 펼쳐진다**(2026-11-30 —
+  사용자 의도: 숫자만으로는 키워드가 엉뚱한 행까지 잡는지 알 수 없어 저장 전에 직접 확인). 열: 행 번호(`approval.layer_filter_preview_col_no`)·
+  SP·SD·PP·ST_J/ST_O·요청 기준(작성 화면 표 열 이름 `request.col_*` 재사용) — ST·요청 기준은 바뀌기 전 값이라는 안내
+  (`approval.layer_filter_preview_expand_hint`)를 표 위에 둔다. 창을 열 때마다 모두 접힌 상태로 시작한다. 그 표의 공유 필터 **전체** 기준이라
+  방금 입력한 필터가 아닌 기존 필터에 걸린 행도 함께 나온다 → '저장 및 적용'을 눌러야 저장·일괄 적용 → 결과 토스트
   (`approval.layer_filter_applied_toast`) + 열려 있는 문서 새로고침. 취소하면 저장하지 않고 입력도 그대로 둔다.
   미리보기·저장이 실패하면 서버 사유를 안내 모달(`layerFilterErrorNotice`)로 보여 준다.
   `FilterManageModal` 의 `onAdd`/`onEdit` 은 `Promise<boolean>` 을 돌려줄 수 있고, `false`(취소·실패)면 입력을 비우지 않고 성공 토스트도 띄우지 않는다.
@@ -2585,7 +2591,8 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 - `backend/api/tests.py::LayerFilterSetTest` — 조회 권한(PL 포함 전원 조회, 관리·미리보기는 팀/MASTER), 대상 표 변경(TE_J/TE_O 400·MASTER 200·같은 값 허용),
   저장 시 그 표의 공유 필터 전체 한 번에 적용, 미리보기 = 기존 전체 + 입력(수정 id 는 옛 키워드 제외)·미리보기 수 = 적용 수,
   일괄 적용 대상(상태별 — 임시저장·반려 제외·현재 회차·J 단계 여럿 중 일부 미합의), 미리보기에 임시저장·반려 문서 안 나옴, 문자열이 아닌 키워드 생성·수정·미리보기 400, O 필터는 O 표만·`item_id` 키 안 생김, X+기등록 → X+미진행, 이미 X+미진행은 미집계,
-  수정 시 새 키워드 적용, 삭제는 되돌리지 않음, 손상 문서 건너뜀, 미리보기(저장·변경 없음), 문서별 적용·초기화 API 404.
+  수정 시 새 키워드 적용, 삭제는 되돌리지 않음, 손상 문서 건너뜀, 미리보기(저장·변경 없음), 문서별 적용·초기화 API 404,
+  미리보기 `rows` = 바뀌는 행만·행 번호·바뀌기 전 값(이미 X+미진행·안 걸린 행 제외, X+기등록 포함 — 2026-11-30 `test_preview_returns_changed_rows_before_values`).
 - `backend/api/tests.py::LayerFilterSubmitValidationTest` — 실제 submit API: 미적용 행 400, X+기등록 400, X+미진행 통과, MASTER 예외.
 - `frontend/src/pages/RequestPage/sharedFilterAutoApply.test.tsx`(8) — STEP3 '다음' 자동 적용·잠금·머묾·저장값·bb 매핑 해제, 바뀐 행 빨간 박스 붙었다 사라짐,
   키워드 행+공유 필터 행 '다음' 1회 동시 적용·토스트 1개, 둘 다 걸리는 행은 키워드로 한 번만 셈(2026-11-28),

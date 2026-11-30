@@ -1078,6 +1078,8 @@
     "layer_filter_preview_col_title": "의뢰서",
     "layer_filter_preview_col_status": "상태",
     "layer_filter_preview_col_rows": "바뀌는 행",
+    "layer_filter_preview_col_no": "행 번호",
+    "layer_filter_preview_expand_hint": "의뢰서를 누르면 바뀌는 행을 볼 수 있습니다. ST·요청 기준은 바뀌기 전 값이며, 저장하면 ST 'X'·요청 기준 '미진행'이 됩니다.",
     "current_role": "현재 역할:",
     "agent_PL": "검토",
     "agent_SA": "영업/기술지원 합의자",

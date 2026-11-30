@@ -8796,9 +8796,32 @@ class LayerFilterSetTest(TestCase):
         r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': ['sp01'], 'sd': [], 'pp': []}}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual((r.data['document_count'], r.data['row_count']), (1, 2))
-        self.assertEqual(r.data['documents'], [{'id': doc.id, 'title': doc.title, 'status': 'under_review', 'row_count': 2}])
+        # claude 수정 (2026-11-30): 미리보기 응답에 바뀌는 행 상세(rows)가 추가돼 문서 요약 칸만 비교한다
+        self.assertEqual([{k: d[k] for k in ('id', 'title', 'status', 'row_count')} for d in r.data['documents']],
+                         [{'id': doc.id, 'title': doc.title, 'status': 'under_review', 'row_count': 2}])
         self.assertEqual(LayerFilterSet.objects.count(), 0, '미리보기는 필터를 저장하지 않는다')
         self.assertEqual(self._rows_of(doc)['r1']['st'], 'O', '미리보기는 문서를 바꾸지 않는다')
+
+    # claude 수정 (2026-11-30): 미리보기가 바뀌는 행의 바뀌기 전 값·행 번호를 돌려주는지 고정(사용자 요청 — 저장 전 직접 확인)
+    def test_preview_returns_changed_rows_before_values(self):
+        """rows = 바뀌는 행만, 표의 1부터 행 번호 + 바뀌기 전 SP·SD·PP·ST·요청 기준. 이미 X+미진행·안 걸린 행은 빠지고 문서는 그대로."""
+        LayerFilterSet.objects.create(table='J', label='A', words={'sp': [], 'sd': ['GATE'], 'pp': []})
+        doc = self._make_doc(jayer_rows=[
+            self._row(id='keep', sp='SP00', sd='METAL', pp='PP00'),
+            self._row(id='done', sp='SP01', sd='GATE', pp='PP01', st='X', new_or_copy='미진행'),
+            self._row(id='old', sp='SP02', sd='GATE-2', pp='PP02', st='X', new_or_copy='기등록'),
+            self._row(id='new', sp='SP03', sd='POLY', pp='PP-DUMMY'),
+        ], status='under_review')
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': [], 'sd': [], 'pp': ['dummy']}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['documents'][0]['rows'], [
+            {'no': 3, 'sp': 'SP02', 'sd': 'GATE-2', 'pp': 'PP02', 'st': 'X', 'new_or_copy': '기등록'},
+            {'no': 4, 'sp': 'SP03', 'sd': 'POLY', 'pp': 'PP-DUMMY', 'st': 'O', 'new_or_copy': '신규'},
+        ])
+        self.assertEqual(r.data['documents'][0]['row_count'], len(r.data['documents'][0]['rows']))
+        rows = self._rows_of(doc)
+        self.assertEqual((rows['old']['new_or_copy'], rows['new']['st']), ('기등록', 'O'), '미리보기는 문서를 바꾸지 않는다')
 
     def test_preview_excludes_draft_and_rejected(self):
         """미리보기 목록에 임시저장·반려 문서는 나오지 않는다(작성자 손에 있는 문서)."""
