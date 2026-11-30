@@ -30,7 +30,7 @@ pages/RequestPage/
     ├── AdiCdPanel.tsx              #   139줄  ADI CD 변경전/변경후 스텝 표 (step 1 인라인)
     ├── AdiCdColumnMapModal.tsx     #   128줄  ADI CD 붙여넣기 컬럼 매핑 모달
     ├── AdiCdTargetsPanel.tsx       #   105줄  ADI CD '동일 변경 적용 대상' 표(2026-08-21 신설, step 1 인라인)
-    ├── Step1.tsx                   #   538줄  step 1 — 기본정보(라인/목적/흐름도/뼈찜entry/고객/생산일)
+    ├── Step1.tsx                   #   538줄  step 1 — 기본정보(라인/목적/흐름도/뼈찜entry/고객·모델명/생산일)
     ├── StepMap.tsx                 #   654줄  step 2 — MAP(타입/원본/PRODC/Final/지도편차/예외/M-shot/맵옵션/삭제·수정 이유)
     ├── Step2.tsx                   #   298줄  step 3 — J-layer 표
     ├── Step3.tsx                   #   591줄  step 4 — O-layer 표 + TBV/TLV·partial_shot 정보 탭
@@ -321,6 +321,40 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 ---
 
 ## 4.1 기능 변경 이력 (2026-06)
+
+### 기능 추가 (2026-11-30 — STEP1 '고객/업체명 · 모델명 · 요구 사항' 줄: 자유 입력 '모델명' 추가)
+
+- **의도(사용자)**: 고객사 쪽 모델명을 적을 칸이 필요하다. 상단 필수 칸 '제품 이름'(`partid_selection`)과 헷갈리지 않게 라벨은 **'모델명'**,
+  값은 **자유 입력**이다.
+- **변경**: STEP1 4번째 줄(`data-tour="customer-vendor"`)을 `고객/업체명(flex 1) · 모델명(flex 1) · 요구 사항(flex 2)` = **1/4 · 1/4 · 1/2** 로 바꿨다.
+  - 필드: `detail.model_name: string`(`DetailFormState`), 초기값 `INITIAL_DETAIL.model_name = ''`. 입력 칸은 `name="model_name"` + 공통
+    `handleDetailChange`, 비활성 조건은 고객/업체명과 같은 `!canSelectPurpose`. 필수 아님(검증 없음).
+  - 저장 위치: `additional_notes.detail` JSON — **DB 컬럼·마이그레이션·백엔드 변경 없음**(백엔드는 `customer_name` 도 직접 다루지 않는다).
+  - 편집 로드(`index.tsx` `setDetail({...parsed.detail, ...})`): '모델명' 도입 전 문서는 값이 없으므로 `model_name ?? ''` 로 백필한다(입력 칸 controlled 유지).
+  - Only MAP / MAP 삭제 / ADI CD 변경 초기화: 고객/업체명과 같이 **초기화 대상이 아니다**(초기화 로직이 이 필드를 건드리지 않는다).
+- **표시(고객/업체명과 동일 범위 — 사용자 결정)**:
+  - 상세 보기(`PagedDetailView` '기본 정보' 카드): 고객/업체명 · **모델명** · 요구 사항 칩을 1 : 1 : 2 로 표시. 값이 있을 때만 칩이 나오고,
+    고객/업체명만 있으면 종전처럼 전체 폭·가운데 정렬. 회차 간 변경 시 빨간 테두리 + '이력 확인'(`fieldKey="model_name"`).
+  - '모든 이력 확인'(`allHistSpecs.detail`): 고객/업체명 다음에 `request.model_name` 항목.
+  - 엑셀 export(`utils/detailExport.ts` '의뢰 상세(텍스트)' 블록): 고객/업체명 다음 줄(값이 있을 때만). 이미지 시트는 화면 캡처라 자동 반영.
+  - 가이드 투어 샘플(`makeTourDetail`): `model_name: '샘플 모델'` — 투어(`/request?embed=tour`, `/approval?embed=tour`)에서도 칸·칩이 채워져 보인다.
+- **i18n(ko/en 동시 1개)**: `request.model_name` = '모델명' / 'Model Name'.
+- **가이드 기능 키**: 새로 추가하지 않음 — 같은 줄의 기존 `step1_customer_vendor` 배지(고객/업체명 라벨 옆)를 공유한다(사용자 결정, 규칙 L).
+- **바뀌지 않은 것(요청 범위 밖)**: 스텝 가이드 투어 문구 `guide.tour...s1g7`("고객사(업체)명과 요구 사항을 입력합니다."),
+  케이스 러너 payload(`scripts/approval_cases/payload.py`), 결재 알림 메일(원래 고객/업체명도 미포함), R 생략 판정 비교 필드(원래 고객/업체명도 비대상).
+- **검증 (2026-11-30, 원격 세션 — sqlite + `AUTH_MODE=dev` + dev 빌드 정적 서빙)**:
+  - `npx tsc --noEmit` 0건(변경 전 0건), 프론트 75 suites / 853건 통과, 백엔드 `manage.py test api` 1122건 OK.
+  - Playwright 실측(1440px): 세 칸 폭 338 / 338 / 675px. API 로 만든 임시저장 문서를 '수정' 모드로 열어 — 모델명 있는 문서는 값 표시,
+    도입 전 문서는 빈 칸 → 입력 후 임시저장하면 `additional_notes.detail.model_name` 에 저장됨. 이력 있는 문서에서 모델명 변경(OLD-1 → NEW-2)은
+    칩 빨간 테두리 + '모든 이력 확인' 행으로 나오고, 이전 회차에 키가 없고 현재 빈 값인 문서는 '변경 없음'(거짓 변경 없음).
+    export(기본·전체) xlsx 에 '고객/업체명 → 모델명 → 요구 사항' 순서로 들어간 것을 파일을 열어 확인.
+- **수동 검증**:
+  1. [의뢰서 작성 → STEP1] → [라인·조합법·제품 이름·조리법 선택] → [기대: '고객/업체명 · 모델명 · 요구 사항' 이 한 줄에 1/4 · 1/4 · 1/2 폭, 모델명에 자유 입력 가능]
+     → [실패 신호: 모델명 칸이 없거나 폭이 같지 않음, 라인 선택 전인데 모델명만 입력 가능]
+  2. [모델명 입력 → 임시저장 → 결재 현황 '임시저장' 탭 → 행 클릭] → [기대: '기본 정보' 카드에 모델명 칩]
+  3. [반려 문서를 '수정·재상신'으로 모델명만 바꿔 재상신 → 상세 보기] → [기대: 모델명 칩 빨간 테두리 + '이력 확인', '모든 이력 확인'에 변경 전/후]
+  4. [모델명 도입 전에 만든 문서를 '수정·재상신'으로 열기] → [기대: 모델명 빈 칸, 아무것도 안 바꿨으면 모델명이 '변경'으로 잡히지 않음]
+  5. [상세 보기 'export'] → [기대: 엑셀 '의뢰 상세' 텍스트에 고객/업체명 다음 줄 '모델명']
 
 ### 기능 변경 (2026-11-28 — '자동 미진행' 키워드와 공유 필터를 '다음'·'상신' 한 번에 함께 적용)
 
