@@ -129,6 +129,8 @@ interface StepMapProps {
   numCheckConfig: NumCheckConfig;
   /** '숫자 확인 필수' 사진 뒤에 보여줄 빈 붙여넣기 칸 수 */
   numCheckEmptySlots: number;
+  /** claude 수정 (2026-11-30): MAP 정보가 잠겼어도 J/O PP 판정 변화로 숫자 확인 값·사진을 다시 입력할 수 있는가 */
+  numCheckUnlocked?: boolean;
   handleNumCheckPaste: (e: React.ClipboardEvent<HTMLDivElement>, target: NumCheckPasteTarget) => void;
   handleNumCheckAddSlot: () => void;
   handleNumCheckRemoveImage: (index: number) => void;
@@ -184,12 +186,15 @@ const StepMap: React.FC<StepMapProps> = ({
   numCheckImageRequired,
   numCheckConfig,
   numCheckEmptySlots,
+  numCheckUnlocked = false,
   handleNumCheckPaste,
   handleNumCheckAddSlot,
   handleNumCheckRemoveImage,
   handleNumCheckRemoveEmptySlot,
 }) => {
   const { t } = useTranslation();
+  // claude 수정 (2026-11-30): 숫자 확인 칸만 따로 잠근다 — J/O PP 판정 변화로 다시 입력해야 하면 MAP 정보 잠금 중에도 연다
+  const numCheckLocked = mapInfoLocked && !numCheckUnlocked;
 
   // 예외 구역 '변경 없음'일 때 적용되는 기본값(일반 300 / C가문 500) — map_type 과 무관하다.
   // CLONE/EXISTING 도 입력칸만 잠길 뿐 이 기본값 자체는 그대로 표시된다.
@@ -721,7 +726,8 @@ const StepMap: React.FC<StepMapProps> = ({
           </MapInfoLockArea>
         </div>
 
-        <MapInfoLockArea locked={mapInfoLocked}>
+        {/* claude 수정 (2026-11-30): 숫자 확인 칸은 별도 잠금 영역(numCheckLocked) — 나머지 MAP 정보 잠금은 그대로 */}
+        <MapInfoLockArea locked={numCheckLocked}>
         {/* claude 수정 (2026-11-11): '숫자 확인 필수' — X표시 변경 여부 아래, 예외 구역과 같은 [드롭다운 + 값] 배치.
             해당 여부 드롭다운은 PPPP 판정이 정하므로 항상 잠긴다. 값(이상/이하 드롭다운)은 '해당 있음'일 때만 선택·필수이고,
             '이상'을 고르면 그 아래에 사진 첨부 영역(최소 2칸)이 열린다.
@@ -759,7 +765,7 @@ const StepMap: React.FC<StepMapProps> = ({
               <button
                 type="button"
                 className="btn btn-secondary"
-                disabled={!numCheckImageRequired || mapInfoLocked}
+                disabled={!numCheckImageRequired || numCheckLocked}
                 onClick={handleNumCheckAddSlot}
               >
                 {t('request.num_check_add_image')}
@@ -777,11 +783,14 @@ const StepMap: React.FC<StepMapProps> = ({
               })
               : t('request.num_check_locked_hint', { keyword: NUM_CHECK_PP_KEYWORD.toUpperCase() })}
           </span>
+          {mapInfoLocked && numCheckUnlocked && (
+            <span style={NUM_CHECK_ACTIVE_HINT_STYLE}>🔓 {t('request.num_check_reopened_notice')}</span>
+          )}
           {numCheckImageRequired && (
             <NumCheckImageUpload
               images={detail.num_check_images ?? []}
               emptySlots={numCheckEmptySlots}
-              locked={mapInfoLocked}
+              locked={numCheckLocked}
               error={errors.num_check_images}
               onPaste={handleNumCheckPaste}
               onRemoveImage={handleNumCheckRemoveImage}
@@ -789,7 +798,9 @@ const StepMap: React.FC<StepMapProps> = ({
             />
           )}
         </div>
+        </MapInfoLockArea>
 
+        <MapInfoLockArea locked={mapInfoLocked}>
         {/* Inter (Map Option 위 별도 항목) — prodc_status 와 동일하게 제목 + YES/NO 드롭다운.
             YES 선택 시 아래로 IN 적용 O/X(in_apply) + Xs/Ys/XYs/없음(inter_select) 필수 선택 그룹 노출.
             NO 로 전환 시 확인 모달 없이 관련 값을 즉시 초기화한다(잘못된 값이 저장되지 않도록). */}
