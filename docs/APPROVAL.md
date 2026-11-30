@@ -816,6 +816,12 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
       - **R 이 나중 회차에 다시 열리는 경우(검토 결과)**: 일반 경로는 고정 후결자 반려, 또는 P/J/O/E·비고정 RA 반려 후 Jayer·조합법·조리법이 바뀐 재상신이면 R 이 다시 생성돼 R 이 반려할 수 있다(`_should_skip_r_stage`). Only MAP·MAP 삭제의 재상신은 항상 R 이 다시 생성된다. PL 단계 중 작성자 재상신(`requester_resubmit`)은 (2026-11-20부터) `resubmit` 과 같은 R 생략 판정을 따른다 — 반려 이력이 없거나 내용이 바뀌었으면 R 이 다시 생성된다(Case R·Case T). 이때도 MAP 정보는 잠겨 있으므로 R 반려 사유가 MAP 변경이면 MAP 삭제 후 새 요청서로 처리한다.
       - 판정 함수 `is_r_stage_completed`(현재 회차 기준)는 더 이상 잠금 판정에 쓰이지 않는다(남겨 둠).
       - 상세·검증·알려진 한계는 `docs/REQUEST.md` "기능 변경 (2026-10-19 — MAP 정보 잠금 확대)" 참조.
+  - ✅ **(2026-11-30) 버튼 문구 — 이동 버튼 '▶ 수정' / 실제 재개 버튼 '재상신'** (사용자 결정): 결재현황 상세 모달·홈 표 행·홈 상세
+    모달의 [▶ 수정 후 재개]는 누르면 편집 화면(`/request`)으로 **이동만** 해서 문구가 흐름과 맞지 않았다. 이 세 곳은 새 키
+    `approval.resume_edit`("▶ 수정" / "▶ Edit")로 바꿨다. 편집 화면 하단 제출 버튼과 제출 확인 창(제목·최종 버튼)은 누르면 실제로
+    `resume` 을 호출하며, 기존 키 `approval.resume` 값을 "재상신" / "Resubmit" 으로 바꿨다(버튼은 "📤 재상신").
+    동작·API·회차는 바뀌지 않는다(재개는 여전히 회차를 새로 만들지 않는다). 편집 화면 제목 `request.resume_edit_title`
+    ("의뢰서 수정 후 재개")·확인 창 안내 문구는 그대로다.
   - ✅ **마감 기한 연장(2026-07)**: 재개 시 **멈춘 기간(중단 확정 `confirmed_at` ~ 재개일, 달력일)만큼** 현재 회차 pending 단계의 `due_date` 를 뒤로 민다. 중단 동안 남은 기한이 깎이지 않는다.
   - ✅ **변경 이력 기록(2026-08)**: 재개 전 `/request` 편집에서 내용을 고쳤다면 **수정 전 스냅샷이 `additional_notes.history[]`에 남는다**(`RequestPage/index.tsx` `buildEnrichedForm`의 `shouldAddHistory`가 `isRejected || isPause`). 종전엔 재상신(`isRejected`)일 때만 이력을 쌓아, 중단 후 재개하며 수정한 내용은 상세보기 '이력 확인'에서 전혀 비교할 수 없었다(회차도 안 올라가므로 다른 방법으로도 알 수 없음).
   - ✅ **목록 표시**: PAUSE 동안 결재현황/홈 목록의 '최종 완료예정' 칸은 날짜 대신 **`중단`**(회색)으로 표시한다(기한이 지난 것처럼 빨갛게 보이지 않도록). `ApprovalPage`·`HomePage` 공통. **(2026-08)** '현재 단계 완료예정' 컬럼 자체가 사라졌고(§3.5), 병렬 단계 중단은 그리드 6칸을 전부 `PAUSE` 뱃지로 덮는다(§3.3.2).
@@ -2451,12 +2457,12 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
   노출 조건은 결재현황과 같다(`HomePage.getHomeEditActions`):
   - `[수정·재상신]`(`approval.edit_resubmit`): `can_edit` && 철회 요청 없음(`!withdraw_request`) && `status ∈ {rejected, draft}`
   - `[수정 후 재상신]`(`approval.requester_resubmit`): `can_requester_resubmit`(PL 검토(+SA) 단계 작성자 재상신, Case R)
-  - `[▶ 수정 후 재개]`(`approval.resume`): `can_resume`(중단 문서, Case J)
+  - `[▶ 수정]`(`approval.resume_edit`, 2026-11-30 이전 '▶ 수정 후 재개'): `can_resume`(중단 문서, Case J)
   세 버튼 모두 상세 모달을 닫고 `/request` 로 `{ editDocId }` state 를 들고 이동한다(결재현황 `handleEditResubmit`/
   `handleResumeNav` 와 같은 이동). 재상신·재개 API 호출과 검증은 기존처럼 `RequestPage` 가 문서 상태로 결정하므로
   백엔드·목록 API 변경은 없다(목록 응답 `RequestDocumentListSerializer` 가 이미 `can_edit`/`can_requester_resubmit`/
   `can_resume`/`withdraw_request` 를 내려준다). i18n 은 결재현황 키를 그대로 써서 새 키가 없다.
-  ⚠️ 차이: 결재현황 **표 행**에는 `[수정 후 재개]` 가 없고 상세 모달에만 있다. 홈은 사용자 결정으로 표 행·모달 둘 다 둔다.
+  ⚠️ 차이: 결재현황 **표 행**에는 `[▶ 수정]` 이 없고 상세 모달에만 있다. 홈은 사용자 결정으로 표 행·모달 둘 다 둔다.
   테스트: `frontend/src/pages/HomePage.editResubmit.test.tsx`.
   **필터 바·컬럼 헤더 정렬은 홈에는 없다** — 검색·탭·페이지네이션 없이 최대 5건만 보여주는 미리보기
   위젯이라 필요하지 않다고 판단했다.
