@@ -354,6 +354,8 @@ export default function RequestPage(): React.ReactElement {
   // 임시저장 후 재진입·재상신 이후에도 되돌릴 수 있다.
   const [mergeSnapshot, setMergeSnapshot] = useState<MergeSnapshot | null>(null);
   const [mergeReselectConfirm, setMergeReselectConfirm] = useState(false);
+  // claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 확인 모달 — 대상 표(null=닫힘)
+  const [reloadLatestConfirm, setReloadLatestConfirm] = useState<'jayer' | 'oayer' | null>(null);
   // 참조 요청서 있음/없음 전환 확인 — 확인해야 초기화와 함께 모드가 바뀐다(취소하면 아무것도 바뀌지 않는다).
   const [mergeModeConfirm, setMergeModeConfirm] = useState<MergeRefMode | null>(null);
   // BEFORE/AFTER 표에서 지금 선택한 행 id ('미등록'은 MERGE_UNREGISTERED_ID). 저장하지 않는 화면 상태.
@@ -2102,6 +2104,15 @@ export default function RequestPage(): React.ReactElement {
   // 사진 + 빈 칸이 최소 사진 수(NUM_CHECK_MIN_IMAGES)보다 적지 않도록 빈 칸을 보여준다.
   const numCheckBaseEmptySlots = Math.max(0, NUM_CHECK_MIN_IMAGES - numCheckImages.length);
   const numCheckEmptySlots = Math.max(numCheckExtraSlots, numCheckBaseEmptySlots);
+  // claude 수정 (2026-11-30): MAP 정보 잠금 중이라도 J/O PP 판정 변화로 '해당 있음'이 된 숫자 확인은 값·사진을 다시 입력할 수 있다
+  // 기준은 불러온 저장본 — 저장본이 '해당 있음'이 아니었거나(PPPP 가 새로 생김), '해당 있음'이지만 아직 덜 채워졌으면
+  // (값을 고르기 전에 임시저장·자동저장된 경우) 연다. 백엔드 RequestDocument._num_check_change_allowed 와 같은 규칙.
+  const savedNumCheckDetail: Partial<DetailFormState> = prevParsedRef.current?.detail ?? {};
+  const savedNumCheckIncomplete = !(savedNumCheckDetail.num_check_value ?? '').trim()
+    || (isNumCheckImageRequired(savedNumCheckDetail.num_check_value)
+      && (savedNumCheckDetail.num_check_images ?? []).length < NUM_CHECK_MIN_IMAGES);
+  const numCheckUnlocked = mapInfoLocked && !numCheckLegacy && detail.num_check === NUM_CHECK_APPLIES
+    && ((savedNumCheckDetail.num_check || NUM_CHECK_NONE) !== NUM_CHECK_APPLIES || savedNumCheckIncomplete);
   // 판정이 바뀌면 해당 여부를 맞춘다: 참 → '해당 있음', 거짓 → '해당 없음' + 숫자·사진 비움
   // (조건부 항목 해제 시 숨은 값까지 비우는 R-2~R-5 규칙). deps 가 numCheckActive 라 전환에서만 실행된다.
   // 첫 화면은 항상 거짓(map_type 미선택·J/O 없음)이라 저장 문서를 불러와도 저장값을 지우지 않는다.
@@ -2829,7 +2840,8 @@ export default function RequestPage(): React.ReactElement {
       .filter(({ values }) => Object.keys(values).length > 0);
   };
 
-  const fetchJobFileLayerAndPopulateJayer = async (line: string, process: string) => {
+  // claude 수정 (2026-11-30): 조회 성공 여부를 돌려준다('최신값 다시 불러오기'가 성공했을 때만 bb 매핑을 푼다)
+  const fetchJobFileLayerAndPopulateJayer = async (line: string, process: string): Promise<boolean> => {
     try {
       const jobFileData = await formOptionsAPI.getJobFileLayer(line, process);
 
@@ -2852,13 +2864,16 @@ export default function RequestPage(): React.ReactElement {
         setJayerRows([]);
         addToast(t('request.toast_job_no_data'), 'warning');
       }
+      return true;
     } catch (e) {
       console.error('JOB FILE layer 정보 조회 실패:', e);
       addToast(t('request.toast_job_auto_fill_error'), 'error');
+      return false;
     }
   };
 
-  const fetchOvlLayerAndPopulateOayer = async (line: string, process: string) => {
+  // claude 수정 (2026-11-30): 조회 성공 여부를 돌려준다(J 와 같은 형태 — '최신값 다시 불러오기' 공용)
+  const fetchOvlLayerAndPopulateOayer = async (line: string, process: string): Promise<boolean> => {
     try {
       const ovlData = await formOptionsAPI.getOvlLayer(line, process);
 
@@ -2881,11 +2896,40 @@ export default function RequestPage(): React.ReactElement {
         setOayerRows([]);
         addToast(t('request.toast_ovl_no_data'), 'warning');
       }
+      return true;
     } catch (e) {
       console.error('OVL layer 정보 조회 실패:', e);
       addToast(t('request.toast_ovl_auto_fill_error'), 'error');
+      return false;
     }
   };
+
+  // claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 신설 — 변경 감지 자동 반려 문서를 최신 마스터 값으로 고칠 수 있게
+  /**
+   * 확인 모달의 '확인' — 그 표만 마스터 DB 에서 다시 조회해 행을 통째로 바꾼다(ST·요청 기준·제품 이름·STEP·ID 는 빈칸).
+   * J 는 조회에 성공하면 bb 매핑을 전부 푼다(행 id 가 모두 바뀌어 기존 매핑이 끊기므로). O 는 bb 와 무관하다.
+   * 조회 실패면 표·bb 를 그대로 둔다(fetch 함수가 오류 토스트를 띄운다). 변경전/변경후 표는 건드리지 않으며,
+   * 확정돼 있었다면 ST 가 확정 결과와 어긋나 기존 자동 해제(refDocStTargets effect)가 확정을 푼다.
+   */
+  const handleReloadLatestConfirm = async () => {
+    const table = reloadLatestConfirm;
+    setReloadLatestConfirm(null);
+    if (!table || !detail.line || !detail.process_id) return;
+    if (table === 'oayer') {
+      await fetchOvlLayerAndPopulateOayer(detail.line, detail.process_id);
+      oayerCellSel.clearCellSelection();
+      return;
+    }
+    const ok = await fetchJobFileLayerAndPopulateJayer(detail.line, detail.process_id);
+    if (!ok) return;
+    jayerCellSel.clearCellSelection();
+    setBbRows([]);
+    setMappedJayerRowIds(new Set());
+    setStagedMappings({});
+    setSelectedJayerRowId(null);
+  };
+  // 버튼 활성 조건 — 조회 기준(라인·조리법)이 있어야 한다. 가이드 투어 미리보기에서는 버튼을 넘기지 않는다.
+  const canReloadLatest = !!detail.line && !!detail.process_id;
 
   // 매핑된 J-layer 행이 수정/비활성화되면 매핑을 해제한다:
   // 해당 bb 행 제거 + mappedJayerRowIds/stagedMappings/선택 정리 → 원본 데이터 목록에 다시 노출.
@@ -5840,6 +5884,7 @@ export default function RequestPage(): React.ReactElement {
           numCheckImageRequired={numCheckImageRequired}
           numCheckConfig={numCheckConfig}
           numCheckEmptySlots={numCheckEmptySlots}
+          numCheckUnlocked={numCheckUnlocked}
           handleNumCheckPaste={handleNumCheckPaste}
           handleNumCheckAddSlot={handleNumCheckAddSlot}
           handleNumCheckRemoveImage={handleNumCheckRemoveImage}
@@ -5904,6 +5949,8 @@ export default function RequestPage(): React.ReactElement {
           sharedFilterLockedRowIds={new Set(jayerRows.filter((r) => isSharedFilterLocked('jayer', r)).map((r) => r.id))}
           GuideTourBadge={<StepTourBadge step={3} />}
           GuideBadge={GuideBadge}
+          onReloadLatest={isTourMode ? undefined : () => setReloadLatestConfirm('jayer')}
+          reloadLatestDisabled={!canReloadLatest}
           validationSystem={detail.validation_system}
           vsNotApplicable={autoValidationSystem(jayerRows) === VS_NA}
           onValidationSystemChange={(v) => {
@@ -5939,6 +5986,8 @@ export default function RequestPage(): React.ReactElement {
           autoChangeFlashRowIds={autoChangeFlashIds.oayer}
           npLockedRowIds={new Set(oayerRows.filter((r) => isNpLocked('oayer', r)).map((r) => r.id))}
           sharedFilterLockedRowIds={new Set(oayerRows.filter((r) => isSharedFilterLocked('oayer', r)).map((r) => r.id))}
+          onReloadLatest={isTourMode ? undefined : () => setReloadLatestConfirm('oayer')}
+          reloadLatestDisabled={!canReloadLatest}
           GuideTourBadge={<StepTourBadge step={4} />}
           GuideBadge={GuideBadge}
         />
@@ -6901,6 +6950,18 @@ export default function RequestPage(): React.ReactElement {
           </div>
         )}
       </Modal>
+
+      {/* claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 확인 — 표에 입력한 값이 지워진다(J 는 bb 매핑도 해제) */}
+      <ConfirmModal
+        isOpen={reloadLatestConfirm !== null}
+        onClose={() => setReloadLatestConfirm(null)}
+        onConfirm={handleReloadLatestConfirm}
+        title={t('request.reload_latest_confirm_title')}
+        message={reloadLatestConfirm === 'jayer'
+          ? t('request.reload_latest_confirm_msg_jayer')
+          : t('request.reload_latest_confirm_msg_oayer')}
+        danger
+      />
 
       <ConfirmModal
         isOpen={mergeReselectConfirm}
