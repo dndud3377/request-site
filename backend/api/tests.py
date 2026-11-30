@@ -10011,6 +10011,15 @@ class LayerRowsContentSameTest(TestCase):
     def test_empty_and_none_are_same(self):
         self.assertTrue(self._same(None, []))
 
+    # claude 수정 (2026-11-30): J/O '최신값 다시 불러오기'로 id·updated 만 바뀐 표는 같은 내용으로 본다
+    def test_id_only_is_same(self):
+        reloaded = [{**r, 'id': f'new-{r["id"]}'} for r in self.ROWS]
+        self.assertTrue(self._same(self.ROWS, reloaded))
+
+    def test_updated_only_is_same(self):
+        touched = [{**r, 'updated': '26.11.30'} for r in self.ROWS]
+        self.assertTrue(self._same(self.ROWS, touched))
+
 
 @override_settings(POST_APPROVER_LOGINID='')
 class RSkipNonContentChangeIntegrationTest(TestCase):
@@ -10125,6 +10134,17 @@ class RSkipNonContentChangeIntegrationTest(TestCase):
         self._resubmit(doc)
         doc.refresh_from_db()
         self.assertEqual(doc.r_skip_round, 2)
+
+    # claude 수정 (2026-11-30): '최신값 다시 불러오기'로 행 id·updated 만 바뀌고 내용이 같으면 R 생략 유지
+    def test_resubmit_skips_r_when_rows_reloaded_with_new_ids_same_content(self):
+        def mutate(notes):
+            notes['jayerRows'] = [{**r, 'id': f'reload-{r["id"]}', 'updated': '26.11.30', 'loaded': True}
+                                  for r in notes['jayerRows']]
+        doc = self._round1_j_reject()
+        self._save(doc, mutate)
+        self._resubmit(doc)
+        doc.refresh_from_db()
+        self.assertEqual(doc.r_skip_round, 2, '행 id·updated 만 바뀌었으면 R 생략으로 표시돼야 한다')
 
     def test_resubmit_creates_r_when_jayer_content_changed(self):
         def mutate(notes):
@@ -10292,12 +10312,13 @@ class ShouldSkipOStageTest(TestCase):
         self._snapshot(doc, 2, 'R')
         self.assertTrue(self.viewset._should_skip_o_stage(doc, 3))
 
+    # claude 수정 (2026-11-30): 행 id 는 비교에서 빠졌으므로(LAYER_ROW_NON_CONTENT_KEYS) 내용(sp)이 다른 행으로 픽스처 변경
     def test_walks_back_but_compares_with_round_o_approved(self):
         """비교 기준은 O 가 합의한 회차의 스냅샷이다 — 중간 회차와 같아도 그 회차와 다르면 재합의."""
-        doc = self._round1_o_approved_rejected_by('P', snap_kw={'oayer': [{'id': 'o1'}]},
-                                                  doc_kw={'oayer': [{'id': 'o2'}]})
+        doc = self._round1_o_approved_rejected_by('P', snap_kw={'oayer': [{'id': 'o1', 'sp': 'S1'}]},
+                                                  doc_kw={'oayer': [{'id': 'o2', 'sp': 'S2'}]})
         self._step(doc, 'R', 'rejected', 2)
-        self._snapshot(doc, 2, 'R', oayer=[{'id': 'o2'}])
+        self._snapshot(doc, 2, 'R', oayer=[{'id': 'o2', 'sp': 'S2'}])
         self.assertFalse(self.viewset._should_skip_o_stage(doc, 3))
 
     def test_missing_snapshot_does_not_skip(self):
@@ -11232,6 +11253,86 @@ class MapInfoLockLegacyBackfillTest(TestCase):
         saved = RequestDocument.objects.get(pk=doc.pk).get_detail()['detail']
         self.assertNotIn('prodc_scope', saved)
         self.assertNotIn('map_change_reason', saved)
+
+
+# claude 수정 (2026-11-30): MAP 잠금 문서에서 J/O 다시 불러오기로 PP 판정이 바뀐 경우 숫자 확인 변경 허용 검증
+class MapInfoLockNumCheckReloadTest(TestCase):
+    """R 합의 이력으로 MAP 정보가 잠긴 문서에서 J/O 표 PP 가 바뀌어(최신값 다시 불러오기) 숫자 확인 판정
+    (MAP 목적 NEW + PP 에 'pppp')이 달라지면 숫자 확인 3개 필드 변경만 허용한다. 그 밖의 변경은 계속 400."""
+
+    BASE = {'request_purpose': '신규', 'map_type': 'NEW', 'line': 'line1', 'process_id': 'P1'}
+    APPLIES = {'num_check': '해당 있음', 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']}
+    NONE = {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []}
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.author = UserProfile.objects.create(loginid='mlnc_a', mail='mlnc_a@company.com', role='NONE')
+
+    @staticmethod
+    def _notes(detail, pp):
+        return {'detail': detail, 'jayerRows': [{'id': 'j1', 'sp': 'S1', 'pp': pp, 'st': 'O'}],
+                'oayerRows': [], 'bbRows': []}
+
+    def _locked_doc(self, saved_detail, pp):
+        doc = RequestDocument.objects.create(
+            title='숫자 확인 잠금 예외', requester=self.author, requester_name='작성자',
+            requester_email='mlnc_a@company.com', requester_department='개발팀',
+            product_name='PROD-1', status='rejected',
+            additional_notes=json.dumps(self._notes(saved_detail, pp), ensure_ascii=False),
+        )
+        ApprovalStep.objects.create(document=doc, agent='R', action='approved', round=1)
+        return doc
+
+    def _patch(self, doc, detail, pp):
+        self.client.force_authenticate(user=self.author)
+        return self.client.patch(
+            f'/api/documents/{doc.id}/',
+            {'additional_notes': json.dumps(self._notes(detail, pp), ensure_ascii=False)}, format='json',
+        )
+
+    def test_pppp_removed_to_none_with_cleared_values_is_allowed(self):
+        doc = self._locked_doc({**self.BASE, **self.APPLIES}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.NONE}, 'RNEW')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_pppp_removed_but_values_kept_is_rejected(self):
+        doc = self._locked_doc({**self.BASE, **self.APPLIES}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES, 'num_check': '해당 없음'}, 'RNEW')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_pppp_added_to_applies_with_new_values_is_allowed(self):
+        doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'newpppp1')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_applies_without_pppp_is_rejected(self):
+        doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'R2')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_judgement_unchanged_value_edit_is_still_rejected(self):
+        """판정이 그대로(계속 PPPP 있음)면 원래부터 해당 있음이던 값은 계속 잠긴다."""
+        doc = self._locked_doc({**self.BASE, **self.APPLIES}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES, 'num_check_value': '13 이하'}, 'YPPPPY')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_map_type_not_new_is_rejected(self):
+        base = {**self.BASE, 'map_type': 'EXISTING'}
+        doc = self._locked_doc({**base, **self.NONE}, 'R1')
+        res = self._patch(doc, {**base, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_legacy_doc_without_num_check_key_is_rejected(self):
+        """숫자 확인 도입 전 문서는 화면이 판정하지 않으므로 예외도 적용하지 않는다."""
+        doc = self._locked_doc(dict(self.BASE), 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_other_map_field_change_still_rejected_with_num_check_transition(self):
+        doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES, 'map_change': '변경 있음'}, 'XPPPPX')
+        self.assertEqual(res.status_code, 400, res.content)
 
 
 class FormOptionsLineProcessProductProcessIdTest(TestCase):
