@@ -772,15 +772,58 @@ class RequestDocument(models.Model):
         images = detail.get('num_check_images') or []
         return value.split()[-1] == cls.NUM_CHECK_OVER_WORD and len(images) < cls.NUM_CHECK_MIN_IMAGES
 
-    # claude 수정 (2026-11-30): MAP 잠금 예외 추가 — J/O 다시 불러오기로 PP 판정이 바뀐 경우 숫자 확인 변경 허용
+    # claude 수정 (2026-11-30): 숫자 확인 잠금 예외의 비교 기준 — R 이 마지막으로 합의한 회차의 값(사용자 결정)
+    def num_check_baseline(self):
+        """R(+RV) 전원 또는 고정 후결자가 마지막으로 합의한 회차가 끝날 때의 숫자 확인 3개 값.
+
+        그 회차의 반려 스냅샷(`RejectionSnapshot`)을, 없으면 중단 확정 스냅샷(`PauseRequest.content_snapshot`)을 쓴다.
+        합의 회차가 없거나, 스냅샷을 찾지 못했거나(도입 전 문서·반려 이력 삭제), 그 스냅샷이 숫자 확인 도입 전
+        내용이면 None — 호출부는 저장본 기준 대체 규칙을 쓴다.
+        반환: {'num_check', 'num_check_value', 'num_check_images'}
+        """
+        fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
+        r_actions_by_round = {}
+        approved_rounds = set()
+        for step in self.approval_steps.all():
+            if step.agent in ('R', 'RV'):
+                r_actions_by_round.setdefault(step.round, []).append(step.action)
+            elif (step.agent == 'RA' and step.action == 'approved' and fixed_lid
+                  and step.assignee and step.assignee.loginid == fixed_lid):
+                approved_rounds.add(step.round)
+        approved_rounds |= {
+            rnd for rnd, actions in r_actions_by_round.items() if all(a == 'approved' for a in actions)
+        }
+        if not approved_rounds:
+            return None
+        last_round = max(approved_rounds)
+        data = None
+        snapshot = RejectionSnapshot.objects.filter(document=self, round=last_round).order_by('-id').first()
+        if snapshot:
+            data = snapshot.get_detail()
+        if not data:
+            pause = (PauseRequest.objects.filter(document=self, round=last_round)
+                     .exclude(content_snapshot='').order_by('-id').first())
+            data = pause.get_content_snapshot() if pause else None
+        detail = (data or {}).get('detail') or {}
+        if 'num_check' not in detail:
+            return None
+        images = detail.get('num_check_images')
+        return {
+            'num_check': detail.get('num_check') or self.NUM_CHECK_NONE,
+            'num_check_value': detail.get('num_check_value') or '',
+            'num_check_images': images if isinstance(images, list) else [],
+        }
+
+    # claude 수정 (2026-11-30): MAP 잠금 예외 — 기준을 'R 이 마지막으로 합의한 회차의 값'으로(저장 후에도 계속 수정 가능)
     def _num_check_change_allowed(self, old_detail, new_detail, new_notes):
         """잠긴 문서에서 숫자 확인 3개 필드 변경을 허용하는가.
 
         새 해당 여부가 같은 요청의 J/O 표 PP 로 계산한 판정(`expected_num_check`)과 같아야 하고,
-        - '해당 없음'이 된 경우: 저장본이 '해당 있음'이었고(PPPP 가 빠짐) 값·사진이 비어 있어야 한다.
-        - '해당 있음'이 된 경우: 저장본이 '해당 있음'이 아니었거나(PPPP 가 생김), '해당 있음'이지만 아직
-          덜 채워진 상태(`num_check_incomplete` — 값을 고르기 전에 임시저장·자동저장된 경우)여야 한다.
-        판정이 그대로이고 저장본이 다 채워진 '해당 있음'이면 지금처럼 잠근다.
+        - 판정 '해당 없음': 값·사진이 비어 있어야 한다(화면이 자동으로 비운다).
+        - 판정 '해당 있음' + 기준값(`num_check_baseline`)이 '해당 있음'이 아님: R 합의 뒤 PPPP 가 새로 생긴 경우라
+          값·사진을 자유롭게 고칠 수 있다(임시저장을 몇 번 해도 재상신 전까지).
+        - 판정 '해당 있음' + 기준값도 '해당 있음': R 이 합의한 값 그대로일 때만 허용(되살리기). 그 밖은 잠금.
+        - 기준값을 찾지 못함: 저장본 기준 대체 규칙 — 저장본이 '해당 있음'이 아니었거나, '해당 있음'이지만 덜 채워졌으면 허용.
         숫자 확인 도입 전 문서(저장본에 num_check 키 없음)는 화면이 판정하지 않으므로 허용하지 않는다.
         """
         if not isinstance(new_notes, dict):
@@ -792,14 +835,17 @@ class RequestDocument(models.Model):
         )
         if new_detail.get('num_check') != expected:
             return False
-        old_num_check = old_detail.get('num_check')
         if expected == self.NUM_CHECK_NONE:
-            if old_num_check != self.NUM_CHECK_APPLIES:
-                return False
             return not new_detail.get('num_check_value') and not new_detail.get('num_check_images')
-        if old_num_check != self.NUM_CHECK_APPLIES:
+        baseline = self.num_check_baseline()
+        if baseline is None:
+            if old_detail.get('num_check') != self.NUM_CHECK_APPLIES:
+                return True
+            return self.num_check_incomplete(old_detail)
+        if baseline['num_check'] != self.NUM_CHECK_APPLIES:
             return True
-        return self.num_check_incomplete(old_detail)
+        return ((new_detail.get('num_check_value') or '') == baseline['num_check_value']
+                and list(new_detail.get('num_check_images') or []) == baseline['num_check_images'])
 
     # claude 수정 (2026-11-27): 잠금 대상에서 CC 적용 여부(mshot_change_cc) 제외 — MAP_INFO_REVIEWED_FIELDS 로 비교
     def changed_map_info_fields(self, new_detail, new_notes=None):
@@ -814,7 +860,7 @@ class RequestDocument(models.Model):
 
         예외: 요청 목적이 바뀌었어도 변경 전·후가 모두 `NOC_PURPOSE_GROUP` 이고, 변경 후 값이
         같은 요청(`new_notes`)의 J·O 표 요청 기준으로 계산한 값과 같으면 바뀐 것으로 보지 않는다.
-        예외(2026-11-30): 같은 요청의 J·O 표 PP 로 계산한 숫자 확인 판정이 저장본과 달라졌으면
+        예외(2026-11-30): 같은 요청의 J·O 표 PP 로 계산한 숫자 확인 판정이 R 이 마지막으로 합의한 값과 달라졌으면
         숫자 확인 3개 필드 변경은 바뀐 것으로 보지 않는다(`_num_check_change_allowed`).
         """
         old_detail = self._with_edit_load_backfill(self.get_detail().get('detail', {}) or {})
