@@ -418,6 +418,8 @@ export default function ApprovalPage(): React.ReactElement {
     resolve: (saved: boolean) => void;
   } | null>(null);
   const [sharedFilterSaving, setSharedFilterSaving] = useState(false);
+  // claude 수정 (2026-11-30): 미리보기 확인창에서 바뀌는 행 상세를 펼친 의뢰서 id(창을 새로 열 때마다 모두 접는다)
+  const [sharedFilterPreviewExpanded, setSharedFilterPreviewExpanded] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     if (currentUser.role === 'TE_J' || currentUser.role === 'MASTER') {
@@ -1062,6 +1064,7 @@ export default function ApprovalPage(): React.ReactElement {
     try {
       const preview = await layerFilterSetsAPI.preview(table, words, filterId); // claude 수정 (2026-11-28): 공유 필터 전체 기준 미리보기
       return await new Promise<boolean>((resolve) => {
+        setSharedFilterPreviewExpanded(new Set());
         setSharedFilterSaveConfirm({ table, filterId, label, words, preview, resolve });
       });
     } catch (err) {
@@ -4108,8 +4111,14 @@ export default function ApprovalPage(): React.ReactElement {
               })
               : t('approval.layer_filter_preview_empty')}
           </p>
+          {/* claude 수정 (2026-11-30): 의뢰서 행을 누르면 그 아래에 바뀌는 행(바뀌기 전 값)을 펼쳐 저장 전에 직접 확인한다(사용자 요청) */}
           {sharedFilterSaveConfirm.preview.documents.length > 0 && (
-            <div style={{ maxHeight: 260, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6 }}>
+            <p style={{ color: 'var(--text-secondary)', fontSize: 12, marginBottom: 6 }}>
+              {t('approval.layer_filter_preview_expand_hint')}
+            </p>
+          )}
+          {sharedFilterSaveConfirm.preview.documents.length > 0 && (
+            <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6 }}>
               <table className="table" style={{ width: '100%', fontSize: 12 }}>
                 <thead>
                   <tr>
@@ -4119,13 +4128,59 @@ export default function ApprovalPage(): React.ReactElement {
                   </tr>
                 </thead>
                 <tbody>
-                  {sharedFilterSaveConfirm.preview.documents.map((d) => (
-                    <tr key={d.id}>
-                      <td>{d.title}</td>
-                      <td><StatusBadge status={d.status} /></td>
-                      <td style={{ textAlign: 'right' }}>{d.row_count}</td>
-                    </tr>
-                  ))}
+                  {sharedFilterSaveConfirm.preview.documents.map((d) => {
+                    const expanded = sharedFilterPreviewExpanded.has(d.id);
+                    const toggle = () => setSharedFilterPreviewExpanded((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(d.id)) next.delete(d.id); else next.add(d.id);
+                      return next;
+                    });
+                    return (
+                      <React.Fragment key={d.id}>
+                        <tr
+                          onClick={toggle}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
+                          tabIndex={0}
+                          aria-expanded={expanded}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <td>{expanded ? '▼' : '▶'} {d.title}</td>
+                          <td><StatusBadge status={d.status} /></td>
+                          <td style={{ textAlign: 'right' }}>{d.row_count}</td>
+                        </tr>
+                        {expanded && (
+                          <tr>
+                            <td colSpan={3} style={{ background: 'var(--bg-secondary)', padding: 6 }}>
+                              <table className="table" style={{ width: '100%', fontSize: 11 }}>
+                                <thead>
+                                  <tr>
+                                    <th style={{ textAlign: 'right' }}>{t('approval.layer_filter_preview_col_no')}</th>
+                                    <th>{t('request.col_sp')}</th>
+                                    <th>{t('request.col_sd')}</th>
+                                    <th>{t('request.col_pp')}</th>
+                                    <th>{t(sharedFilterSaveConfirm.table === 'J' ? 'request.col_st_j' : 'request.col_st_o')}</th>
+                                    <th>{t('request.col_new_or_copy')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {d.rows.map((row) => (
+                                    <tr key={row.no}>
+                                      <td style={{ textAlign: 'right' }}>{row.no}</td>
+                                      <td>{row.sp}</td>
+                                      <td>{row.sd}</td>
+                                      <td>{row.pp}</td>
+                                      <td>{row.st}</td>
+                                      <td>{row.new_or_copy}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
