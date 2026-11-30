@@ -40,6 +40,7 @@ import {
   AdiCdStep,
   MapInfo,
   NumCheckConfig,
+  NumCheckBaseline,
   LayerNpKeywords,
   LayerFilterSet,
   DuplicateDocument,
@@ -428,6 +429,8 @@ export default function RequestPage(): React.ReactElement {
   const isResumeMode = editDocStatus === 'pause';
   // R(+RV) 합의 완료 후 중단된 문서 — StepMap(MAP 정보)을 read-only로 막는다(서버가 계산해 내려줌, 2026-09).
   const [mapInfoLocked, setMapInfoLocked] = useState(false);
+  // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값(서버 num_check_baseline) — 숫자 확인 칸 잠금 기준
+  const [numCheckBaseline, setNumCheckBaseline] = useState<NumCheckBaseline | null>(null);
   // claude 수정 (2026-11-05): O 합의 이력이 있으면 Step3 Partial Shot 토글 잠금(MASTER 는 서버가 false 로 준다)
   const [partialShotLocked, setPartialShotLocked] = useState(false);
   // 편집 대상 문서의 지역(국내/해외). 결재선 후보(지정 PL·통보자)를 어느 역할로 부를지 정한다.
@@ -1330,6 +1333,7 @@ export default function RequestPage(): React.ReactElement {
       const doc = res.data;
       setEditDocStatus(doc.status);
       setMapInfoLocked(Boolean(doc.map_info_locked));
+      setNumCheckBaseline(doc.num_check_baseline ?? null);
       setPartialShotLocked(Boolean(doc.partial_shot_locked));
       editDocIsOverseasRef.current = Boolean(doc.is_overseas);
       try {
@@ -2107,14 +2111,17 @@ export default function RequestPage(): React.ReactElement {
   const numCheckBaseEmptySlots = Math.max(0, NUM_CHECK_MIN_IMAGES - numCheckImages.length);
   const numCheckEmptySlots = Math.max(numCheckExtraSlots, numCheckBaseEmptySlots);
   // claude 수정 (2026-11-30): MAP 정보 잠금 중이라도 J/O PP 판정 변화로 '해당 있음'이 된 숫자 확인은 값·사진을 다시 입력할 수 있다
-  // 기준은 불러온 저장본 — 저장본이 '해당 있음'이 아니었거나(PPPP 가 새로 생김), '해당 있음'이지만 아직 덜 채워졌으면
-  // (값을 고르기 전에 임시저장·자동저장된 경우) 연다. 백엔드 RequestDocument._num_check_change_allowed 와 같은 규칙.
+  // 기준은 R 이 마지막으로 합의한 회차의 값(numCheckBaseline) — 그 값이 '해당 있음'이 아니면(R 합의 뒤 PPPP 가 새로 생김)
+  // 재상신 전까지 몇 번을 저장해도 계속 연다. 기준값이 없으면(스냅샷 없음) 불러온 저장본 기준 대체 규칙 — 저장본이 '해당 있음'이
+  // 아니었거나 덜 채워졌으면 연다. 백엔드 RequestDocument._num_check_change_allowed 와 같은 규칙.
   const savedNumCheckDetail: Partial<DetailFormState> = prevParsedRef.current?.detail ?? {};
   const savedNumCheckIncomplete = !(savedNumCheckDetail.num_check_value ?? '').trim()
     || (isNumCheckImageRequired(savedNumCheckDetail.num_check_value)
       && (savedNumCheckDetail.num_check_images ?? []).length < NUM_CHECK_MIN_IMAGES);
   const numCheckUnlocked = mapInfoLocked && !numCheckLegacy && detail.num_check === NUM_CHECK_APPLIES
-    && ((savedNumCheckDetail.num_check || NUM_CHECK_NONE) !== NUM_CHECK_APPLIES || savedNumCheckIncomplete);
+    && (numCheckBaseline
+      ? numCheckBaseline.num_check !== NUM_CHECK_APPLIES
+      : ((savedNumCheckDetail.num_check || NUM_CHECK_NONE) !== NUM_CHECK_APPLIES || savedNumCheckIncomplete));
   // 판정이 바뀌면 해당 여부를 맞춘다: 참 → '해당 있음', 거짓 → '해당 없음' + 숫자·사진 비움
   // (조건부 항목 해제 시 숨은 값까지 비우는 R-2~R-5 규칙). deps 가 numCheckActive 라 전환에서만 실행된다.
   // 첫 화면은 항상 거짓(map_type 미선택·J/O 없음)이라 저장 문서를 불러와도 저장값을 지우지 않는다.
@@ -2122,7 +2129,21 @@ export default function RequestPage(): React.ReactElement {
   // Only MAP 으로 바꿔 J/O 가 비는 경우에도 값이 남는다(테스트로 확인).
   useEffect(() => {
     if (numCheckActive) {
-      setDetail((prev) => (prev.num_check === NUM_CHECK_APPLIES ? prev : { ...prev, num_check: NUM_CHECK_APPLIES }));
+      // claude 수정 (2026-11-30): R 이 PPPP 상태로 합의한 문서에서 PPPP 가 빠졌다가(값 삭제) 다시 생기면 R 합의 값을 되살린다
+      // (칸은 잠긴 채라 비어 있으면 상신이 막히므로 — 사용자 결정). 값·사진이 이미 있으면 건드리지 않는다.
+      setDetail((prev) => {
+        const restore = mapInfoLocked && numCheckBaseline?.num_check === NUM_CHECK_APPLIES
+          && !prev.num_check_value && (prev.num_check_images ?? []).length === 0;
+        if (restore && numCheckBaseline) {
+          return {
+            ...prev,
+            num_check: NUM_CHECK_APPLIES,
+            num_check_value: numCheckBaseline.num_check_value,
+            num_check_images: [...numCheckBaseline.num_check_images],
+          };
+        }
+        return prev.num_check === NUM_CHECK_APPLIES ? prev : { ...prev, num_check: NUM_CHECK_APPLIES };
+      });
       return;
     }
     setNumCheckExtraSlots(0);
