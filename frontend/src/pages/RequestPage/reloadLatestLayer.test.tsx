@@ -131,11 +131,13 @@ function makeDoc(opts: {
   oayerRows?: unknown[];
   bbRows?: unknown[];
   mapInfoLocked?: boolean;
+  numCheckBaseline?: { num_check: string; num_check_value: string; num_check_images: string[] } | null;
 } = {}) {
   return {
     id: 1,
     status: opts.mapInfoLocked ? 'rejected' : 'draft',
     map_info_locked: !!opts.mapInfoLocked,
+    num_check_baseline: opts.numCheckBaseline ?? null,
     title: '기존 제목',
     requester_name: '원작성자',
     requester_email: 'orig@example.com',
@@ -347,6 +349,49 @@ describe('MAP 정보가 잠긴 문서의 숫자 확인 필수', () => {
     expect(numCheckSelect(container).value).toBe(NUM_CHECK_APPLIES);
     expect(isLocked(numCheckValue(container))).toBe(true);
     expect(document.body.textContent).not.toContain(i18n.t('request.num_check_reopened_notice'));
+  });
+
+  // claude 수정 (2026-11-30): 기준 = R 이 마지막으로 합의한 회차의 값(num_check_baseline)
+  it("기준값 '해당 없음' — 다 채워 저장된 '해당 있음'이어도 다시 열면 값을 고칠 수 있다", async () => {
+    const { container } = await renderDoc(makeDoc({
+      mapInfoLocked: true,
+      numCheckBaseline: { num_check: NUM_CHECK_NONE, num_check_value: '', num_check_images: [] },
+      jayerRows: [{ ...J_ROW, pp: 'X_PPPP_1' }],
+      detail: { num_check: NUM_CHECK_APPLIES, num_check_value: '9 이하', num_check_images: [] },
+    }));
+    await click(buttonWith(container, '다음'));
+    expect(numCheckValue(container).value).toBe('9 이하');
+    expect(isLocked(numCheckValue(container))).toBe(false);
+    expect(document.body.textContent).toContain(i18n.t('request.num_check_reopened_notice'));
+  });
+
+  it("기준값 '해당 있음'(R 이 PPPP 상태로 합의) — PPPP 가 그대로면 숫자 확인 값이 잠긴다", async () => {
+    const { container } = await renderDoc(makeDoc({
+      mapInfoLocked: true,
+      numCheckBaseline: { num_check: NUM_CHECK_APPLIES, num_check_value: '9 이하', num_check_images: [] },
+      jayerRows: [{ ...J_ROW, pp: 'X_PPPP_1' }],
+      detail: { num_check: NUM_CHECK_APPLIES, num_check_value: '9 이하', num_check_images: [] },
+    }));
+    await click(buttonWith(container, '다음'));
+    expect(isLocked(numCheckValue(container))).toBe(true);
+  });
+
+  it("기준값 '해당 있음' — PPPP 가 빠졌다가 다시 생기면 R 합의 값을 되살리고 잠근다", async () => {
+    mockState.jobRows = [master('S10', 'Y_PPPP_2')];
+    const { container } = await renderDoc(makeDoc({
+      mapInfoLocked: true,
+      numCheckBaseline: { num_check: NUM_CHECK_APPLIES, num_check_value: '9 이하', num_check_images: [] },
+      jayerRows: [{ ...J_ROW, pp: 'RNEW' }],   // PPPP 가 빠져 '해당 없음'·값 삭제로 저장된 상태
+      detail: { num_check: NUM_CHECK_NONE, num_check_value: '', num_check_images: [] },
+    }));
+    await click(await goTo(container, 'reload-latest-jayer'));
+    await click(modalButton(i18n.t('common.confirm')));
+    await backToMap(container);
+    expect(numCheckSelect(container).value).toBe(NUM_CHECK_APPLIES);
+    expect(numCheckValue(container).value).toBe('9 이하');
+    expect(isLocked(numCheckValue(container))).toBe(true);
+    const notes = await saveDraftNotes();
+    expect([notes.detail.num_check, notes.detail.num_check_value]).toEqual([NUM_CHECK_APPLIES, '9 이하']);
   });
 
   it('해당 있음인데 값이 비어 있는 저장본(값 선택 전 임시저장)은 값을 고를 수 있다', async () => {
