@@ -416,7 +416,7 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 | `post_approver_removed` | `remove-post-approver` 로 (아직 합의하지 않은) 후결자가 제거되는 시점 | 제거된 후결자 **본인에게만** 개인화 메일 1통(제목에 `[이름님]`). step 삭제 **전에** `assignee`/`assignee_name` 을 미리 읽어 넘겨야 한다 — 삭제 후에는 조회할 수 없다 |
 
 ⚠️ **Validation System(`validation-system/`) / Partial Shot(`partial-shot/`) 값 변경은 메일을 보내지 않는다(2026-09 정책)**.
-단 **(2026-11-30)** Partial Shot 변경으로 이번 회차 **합의한 O 가 대기중으로 돌아가면** O팀에 일반 단계 도착 메일(`stage_arrival`, agent=O)을 보낸다 — 값 변경 알림이 아니라 다시 할 일이 생겼다는 알림이다.
+단 **(2026-11-30)** Partial Shot 변경으로 이번 회차 **합의한 O 가 대기중으로 돌아가거나, O 생략 회차(Case U)에 O 단계가 새로 생기면** O팀에 일반 단계 도착 메일(`stage_arrival`, agent=O)을 보낸다 — 값 변경 알림이 아니라 다시 할 일이 생겼다는 알림이다. 재개 때 생긴 O 단계는 따로 보내지 않고 재개 알림(`pause_resumed`, 구역 전체)에 포함된다.
 Validation System 은 한때 `validation_system_changed` 이벤트로 작성자 + 지정 EV 전원 + 현재 E 단계에 메일을
 보냈으나, 이 이벤트(함수·이벤트 타입 등록·본문 분기)를 전부 제거했다 — 두 값 다 결재 화면(결재 현황/상세보기)
 에서만 확인한다.
@@ -575,7 +575,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 | `add-post-approver` (후결자 추가, 2026-07) | ✅ | 추가된 후결자에게 즉시 stage_arrival 발송(생성 시점과 동일). 고정 후결자와 중복 지정이 API에서 차단되므로 **이 경로는 항상 추가 후결자 형식**(`[이름님] [결재 요청] {제목}`, 2026-08 변경) |
 | `remove-post-approver` (후결자 제거) | ✅ | `post_approver_removed`: 제거된 후결자 본인에게만 개인화 메일 1통(제목에 `[이름님]`). step 삭제 **전에** assignee 정보를 먼저 읽어 넘긴다(2026-09) |
 | `validation-system` (Validation System 변경) | ❌ | 메일 없음 — `validation_system_changed` 이벤트를 완전히 제거했다(2026-09 정책 변경) |
-| `partial-shot` (Partial Shot 변경, 2026-09) | 🟡 | 값 변경 메일 없음 — validation-system 과 같은 정책. 단 합의한 O 가 대기중으로 돌아가면 O팀 `stage_arrival`(2026-11-30) |
+| `partial-shot` (Partial Shot 변경, 2026-09) | 🟡 | 값 변경 메일 없음 — validation-system 과 같은 정책. 단 합의한 O 가 대기중으로 돌아가거나 O 생략 회차에 O 단계가 생기면 O팀 `stage_arrival`(2026-11-30) |
 | VOC 등록 / 댓글 | ✅ | §2 참고 |
 | `direct-approve` (MASTER 이력 바로 등록) | ❌ | 실제 결재를 진행하지 않고 과거 완료 기록만 남기는 기능이라 2026-09 에도 범위에서 제외(코드 주석에 의도적 설계로 명시) |
 
