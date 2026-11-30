@@ -1109,6 +1109,42 @@ describe('hasInvolvedConfirmTarget', () => {
     expect(hasInvolvedConfirmTarget(steps, false)).toBe(false);
   });
 
+  // claude 수정 (2026-11-30): 관여 판정(담당자·처리자·was_involved)과 중단 대상(같은 구역 합의 단계 포함) 회귀 테스트
+  it('변경 감지 자동 반려처럼 담당자·처리자가 없는 반려 단계는 관여가 아니다', () => {
+    const steps = [
+      makeStep({ agent: 'P', action: 'rejected', acted_by_name: '변경 감지', zone_index: 2 }),
+      makeStep({ agent: 'J', zone_index: 2 }),
+    ];
+    expect(hasInvolvedConfirmTarget(steps, true)).toBe(false);
+  });
+
+  it('MASTER 가 담당자 없이 대신 합의한 단계(처리자 있음)는 관여다', () => {
+    const steps = [
+      makeStep({ agent: 'J', action: 'approved', acted_by_loginid: 'master', zone_index: 2 }),
+      makeStep({ agent: 'O', zone_index: 2 }),
+    ];
+    expect(hasInvolvedConfirmTarget(steps, true)).toBe(true);
+    expect(hasInvolvedConfirmTarget(steps, false)).toBe(true);
+  });
+
+  it('내용 변경으로 대기중이 된 J/O(was_involved)는 철회 대상이다', () => {
+    const steps = [makeStep({ agent: 'O', was_involved: true, zone_index: 2 })];
+    expect(hasInvolvedConfirmTarget(steps, true)).toBe(true);
+  });
+
+  it('중단은 같은 구역에서 이미 합의한 단계도 대상, 다른 구역 합의 단계는 아니다', () => {
+    const sameZone = [
+      makeStep({ agent: 'O', action: 'approved', assignee_loginid: 'o1', zone_index: 2 }),
+      makeStep({ agent: 'J', zone_index: 2 }),
+    ];
+    expect(hasInvolvedConfirmTarget(sameZone, false)).toBe(true);
+    const otherZone = [
+      makeStep({ agent: 'R', action: 'approved', assignee_loginid: 'r1', zone_index: 1 }),
+      makeStep({ agent: 'J', zone_index: 2 }),
+    ];
+    expect(hasInvolvedConfirmTarget(otherZone, false)).toBe(false);
+  });
+
   it('이전 회차에도 대기중이었던 팀은 대상이 아니다', () => {
     const steps = [
       makeStep({ agent: 'O', round: 1, zone_index: 2 }),
