@@ -33,7 +33,8 @@ const HOME_REQUESTS_FILTERS: HomeRequestsFilter[] = ['all', 'submitted', 'approv
 // [수정·재상신] 을 노출하는 문서 상태 — 결재현황과 동일(반려·임시저장)
 const EDIT_RESUBMIT_STATUSES: ReadonlyArray<RequestDocument['status']> = ['rejected', 'draft'];
 
-type HomeEditActionKey = 'edit_resubmit' | 'requester_resubmit' | 'resume';
+// claude 수정 (2026-11-30): 중단 문서 버튼 키 'resume' → 'resume_edit'('▶ 수정') — 편집 화면 이동만 하므로 결재현황 상세 모달과 같은 문구
+type HomeEditActionKey = 'edit_resubmit' | 'requester_resubmit' | 'resume_edit';
 
 /**
  * 홈 '나의 의뢰 현황'에서 이 문서에 보여줄 수정 계열 버튼 목록(결재현황 표·상세 모달과 같은 판정).
@@ -46,7 +47,7 @@ export function getHomeEditActions(doc: RequestDocument): HomeEditActionKey[] {
     actions.push('edit_resubmit');
   }
   if (doc.can_requester_resubmit) actions.push('requester_resubmit');
-  if (doc.can_resume) actions.push('resume');
+  if (doc.can_resume) actions.push('resume_edit');
   return actions;
 }
 

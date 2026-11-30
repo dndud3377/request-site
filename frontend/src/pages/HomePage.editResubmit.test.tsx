@@ -102,8 +102,9 @@ describe('getHomeEditActions — 결재현황과 같은 노출 조건', () => {
   test('PL 검토 단계 작성자 재상신 가능 → 수정 후 재상신(진행 중이라 수정·재상신은 없음)', () => {
     expect(getHomeEditActions(plStageDoc)).toEqual(['requester_resubmit']);
   });
-  test('중단 문서 재개 가능 → 수정 후 재개', () => {
-    expect(getHomeEditActions(pausedDoc)).toEqual(['resume']);
+  // claude 수정 (2026-11-30): 중단 문서 버튼 키·문구 '수정 후 재개'(resume) → '▶ 수정'(resume_edit)
+  test('중단 문서 재개 가능 → ▶ 수정', () => {
+    expect(getHomeEditActions(pausedDoc)).toEqual(['resume_edit']);
   });
   test('권한 없는 진행 중 문서 → 버튼 없음', () => {
     expect(getHomeEditActions(otherDoc)).toEqual([]);
@@ -130,7 +131,7 @@ describe('HomePage 나의 의뢰 현황 — 수정 계열 버튼', () => {
 
     expect(within(rowOf('REJ-PROC')).getByRole('button', { name: i18n.t('approval.edit_resubmit') })).toBeTruthy();
     expect(within(rowOf('PLS-PROC')).getByRole('button', { name: i18n.t('approval.requester_resubmit') })).toBeTruthy();
-    expect(within(rowOf('PAU-PROC')).getByRole('button', { name: i18n.t('approval.resume') })).toBeTruthy();
+    expect(within(rowOf('PAU-PROC')).getByRole('button', { name: i18n.t('approval.resume_edit') })).toBeTruthy();
     // 철회 요청 중인 반려 문서는 제품 칸 버튼 외에 버튼이 없다
     expect(within(rowOf('WDR-PROC')).getAllByRole('button')).toHaveLength(1);
     // 결재현황에 없던 [수정·재상신] 이 진행 중 문서에 잘못 뜨지 않는다
@@ -144,13 +145,13 @@ describe('HomePage 나의 의뢰 현황 — 수정 계열 버튼', () => {
     expect((await screen.findByTestId('request-probe')).textContent).toBe(String(rejectedDoc.id));
   });
 
-  test('상세 모달 footer [수정 후 재개] → 모달 닫고 /request 로 이동', async () => {
+  test('상세 모달 footer [▶ 수정] → 모달 닫고 /request 로 이동', async () => {
     renderHome();
     fireEvent.click(await screen.findByText('PAU-PROC'));
     const modalTitle = await screen.findByText(pausedDoc.title);
     const modal = modalTitle.closest('.modal');
     if (!(modal instanceof HTMLElement)) throw new Error('modal not found');
-    fireEvent.click(within(modal).getByRole('button', { name: i18n.t('approval.resume') }));
+    fireEvent.click(within(modal).getByRole('button', { name: i18n.t('approval.resume_edit') }));
     await waitFor(() => expect(screen.getByTestId('request-probe').textContent).toBe(String(pausedDoc.id)));
   });
 
@@ -162,6 +163,6 @@ describe('HomePage 나의 의뢰 현황 — 수정 계열 버튼', () => {
     if (!(modal instanceof HTMLElement)) throw new Error('modal not found');
     expect(within(modal).queryByRole('button', { name: i18n.t('approval.edit_resubmit') })).toBeNull();
     expect(within(modal).queryByRole('button', { name: i18n.t('approval.requester_resubmit') })).toBeNull();
-    expect(within(modal).queryByRole('button', { name: i18n.t('approval.resume') })).toBeNull();
+    expect(within(modal).queryByRole('button', { name: i18n.t('approval.resume_edit') })).toBeNull();
   });
 });

@@ -3477,9 +3477,10 @@ export default function ApprovalPage(): React.ReactElement {
                 </button>
               )}
               {/* 재개 (작성자·pause) */}
+              {/* claude 수정 (2026-11-30): 누르면 편집 화면으로 이동만 하므로 '▶ 수정 후 재개' → '▶ 수정'(approval.resume_edit). 실제 재개 버튼(RequestPage)은 approval.resume('재상신') */}
               {selected && selected.can_resume && (
                 <button className="btn btn-primary" onClick={() => handleResumeNav(selected)} disabled={processing}>
-                  {t('approval.resume')}
+                  {t('approval.resume_edit')}
                 </button>
               )}
               {/* claude 수정 (2026-11-09): 철회 요청 확인 대기 중에는 수정/재상신 숨김(서버도 400), 반려 문서 철회 버튼 노출 */}
