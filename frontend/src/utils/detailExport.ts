@@ -357,6 +357,8 @@ function addDetailInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: strin
   blocks.push({ kind: 'kv', label: t('request.partid_selection'), value: detail.partid_selection || '-' });
   blocks.push({ kind: 'kv', label: t('request.process_id'), value: detail.process_id || '-' });
   if (detail.customer_name) blocks.push({ kind: 'kv', label: t('request.customer_name'), value: detail.customer_name });
+  // claude 수정 (2026-11-30): 내보내기 '의뢰 상세(텍스트)' 시트에 '모델명' 추가
+  if (detail.model_name) blocks.push({ kind: 'kv', label: t('request.model_name'), value: detail.model_name });
   if (detail.customer_requirement) blocks.push({ kind: 'kv', label: t('request.customer_requirement'), value: detail.customer_requirement });
   if (detail.product_manager) blocks.push({ kind: 'kv', label: t('request.product_manager'), value: detail.product_manager });
   if (!isAdiCdChange) blocks.push({ kind: 'kv', label: t('request.mshot_change_cc_label'), value: fmtCcText(detail, t) });
