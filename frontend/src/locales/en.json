@@ -1079,6 +1079,8 @@
     "layer_filter_preview_col_title": "Request",
     "layer_filter_preview_col_status": "Status",
     "layer_filter_preview_col_rows": "Rows changed",
+    "layer_filter_preview_col_no": "Row No.",
+    "layer_filter_preview_expand_hint": "Click a request to see the rows that will change. ST and Request Criteria show the current values; saving changes them to ST 'X' and Request Criteria 'Not Proceeding'.",
     "agent_PL": "Review",
     "agent_SA": "Sales/Tech Support Agreer",
     "agent_R": "RFG",
