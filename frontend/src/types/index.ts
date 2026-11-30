@@ -693,6 +693,8 @@ export interface DetailFormState {
   process_selection: string;
   partid_selection: string;
   customer_name: string;
+  // claude 수정 (2026-11-30): 고객/업체명 옆 자유 입력 '모델명' 추가 — 상단 '제품 이름'(partid)과 별개 값
+  model_name: string;
   customer_requirement: string;
   product_manager: string;
 
