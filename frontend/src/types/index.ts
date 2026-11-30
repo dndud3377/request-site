@@ -551,9 +551,20 @@ export interface LayerFilterSaveResult extends LayerFilterSet {
   applied: LayerFilterApplied;
 }
 
+// claude 수정 (2026-11-30): 미리보기에 바뀌는 행의 바뀌기 전 값(rows)이 추가됐다 — 저장 전 직접 확인용
+/** 공유 필터 미리보기에서 바뀌는 행 하나 — no 는 표의 1부터 행 번호, 나머지는 바뀌기 **전** 값. */
+export interface LayerFilterPreviewRow {
+  no: number;
+  sp: string;
+  sd: string;
+  pp: string;
+  st: string;
+  new_or_copy: string;
+}
+
 /** 공유 필터를 저장하면 바뀔 진행 중 문서 미리보기(POST /layer-filter-sets/preview/). */
 export interface LayerFilterPreview extends LayerFilterApplied {
-  documents: { id: number; title: string; status: Status; row_count: number }[];
+  documents: { id: number; title: string; status: Status; row_count: number; rows: LayerFilterPreviewRow[] }[];
 }
 
 /** 키워드 하나 + 그 키워드에 지정된 색상. */
