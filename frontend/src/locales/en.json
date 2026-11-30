@@ -1417,7 +1417,7 @@
           "s1g4": { "title": "ADI CD Change", "desc": "Selecting 'ADI CD Change' under Request Purpose opens this table for entering before/after steps row by row." },
           "s1g5": { "title": "Flow Chart", "desc": "Enter the flow chart row by row, linking line, product, recipe, and progress layer." },
           "s1g6": { "title": "Backbone (BB) Combination Area", "desc": "Enter the reference line, product, and recipe used for Backbone (BB) combination." },
-          "s1g7": { "title": "Customer / Vendor", "desc": "Enter the customer (vendor) name and requirements." },
+          "s1g7": { "title": "Customer / Vendor", "desc": "Enter the customer (vendor) name, model name, and requirements." },
           "s2g1": { "title": "MAP Type", "desc": "Choose New, Borrow, Registered, or MAP Delete. The fields below change depending on your choice." },
           "s2g2": { "title": "Source Location (Borrow)", "desc": "Choosing 'Borrow' opens fields for specifying which line and product's MAP to copy from." },
           "s2g3": { "title": "REV Status", "desc": "If revision management is needed, choose YES and register the Layer and GDS version." },
