@@ -960,7 +960,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         O step 이 없는 회차(그 구역까지 가지 못했거나 이미 O 가 생략된 회차)는 건너뛴다.
         - 그 회차의 O 가 합의(approved)가 아니면(O 본인 반려·대기 중 다른 단계 반려) → 생략하지 않는다.
         - 합의였으면 그 회차의 반려 스냅샷(`RejectionSnapshot`)과 지금 내용을 비교해
-          Jayer·Oayer·MAP 정보(`RequestDocument.o_review_content_same`)가 모두 같을 때만 생략한다.
+          Oayer·MAP 정보·Partial Shot·TBV/TLV(`RequestDocument.o_review_content_same`, 2026-11-30 Jayer 제외)가
+          모두 같을 때만 생략한다.
         누가 반려했는지(고정 후결자 포함)는 보지 않는다 — O 본인 반려만 재합의 대상이다.
         """
         if document.is_only_map() or document.is_adi_cd_change():
@@ -1274,8 +1275,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     _WITHDRAW_PENDING_EDIT_ERROR = '철회 요청 확인 대기 중인 의뢰서는 수정·재상신할 수 없습니다. 철회가 거부·취소된 뒤 진행해 주세요.'
     # claude 수정 (2026-11-30): 중단 확인 대상이 되는 단계 상태 — 진행 중 + 이미 합의(같은 구역에서 관여한 팀)
     _PAUSE_TARGET_ACTIONS = ('pending', 'approved')
-    # claude 수정 (2026-11-30): 진행 중 Partial Shot 변경으로 합의한 O 가 대기중이 됐을 때의 안내
+    # claude 수정 (2026-11-30): 진행 중 Partial Shot 변경으로 합의한 O 가 대기중이 됐을 때(또는 O 생략 회차에 O 가 생겼을 때)의 안내
     _PARTIAL_SHOT_O_RESET_MESSAGE = '변경했습니다. O 단계가 다시 대기중으로 바뀌어 O팀의 재합의가 필요합니다.'
+    # claude 수정 (2026-11-30): O 생략 회차에 새로 만드는 O 단계의 기한 — 3구역 생성 시 O 기한(6영업일)과 같다
+    _O_STAGE_DUE_BUSINESS_DAYS = 6
 
     def _zone_index(self, document, agent):
         for i, zone in enumerate(document.pause_zones()):
@@ -2597,6 +2600,63 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             reset.append(step)
         return reset
 
+    # claude 수정 (2026-11-30): System R 이 판정에 쓰는 값 — MAP 정보(Step 2 전체) + 요청 목적·라인~조리법
+    _SYSTEM_R_INPUT_FIELDS = RequestDocument.MAP_INFO_FIELDS + RequestDocument.MAP_LOCK_STEP1_FIELDS
+
+    def _reset_system_r_if_map_changed(self, document, prev_data, round_no):
+        """이번 회차 System R(RS)이 합의했는데 판정 입력값(MAP 정보·요청 목적·라인~조리법)이 `prev_data` 와
+        달라졌으면 RS 를 대기로 되돌려 스케줄러가 다시 판정하게 한다. 되돌렸으면 그 단계, 아니면 None.
+
+        `prev_data` 가 None 이면(비교 기준 없음) 바뀐 것으로 본다. R 이 합의한 뒤엔 MAP 정보가 잠겨
+        (`map_info_locked`) 바뀔 수 없으므로 실제로는 R 합의 전에 중단된 문서에서만 일어난다(2026-11-30 사용자 결정).
+        """
+        step = ApprovalStep.objects.filter(
+            document=document, agent='RS', round=round_no, action='approved',
+        ).order_by('-id').first()
+        if not step:
+            return None
+        if prev_data is not None:
+            prev_detail = prev_data.get('detail') or {}
+            curr_detail = document.get_detail().get('detail') or {}
+            if all(
+                RequestDocument._empty_to_none(prev_detail.get(f)) == RequestDocument._empty_to_none(curr_detail.get(f))
+                for f in self._SYSTEM_R_INPUT_FIELDS
+            ):
+                return None
+        step.action = 'pending'
+        step.acted_at = None
+        step.comment = ''
+        step.acted_by = None
+        step.acted_by_name = ''
+        step.save(update_fields=['action', 'acted_at', 'comment', 'acted_by', 'acted_by_name'])
+        return step
+
+    # claude 수정 (2026-11-30): O 생략 회차(Case U)에 O-ayer 화면 내용이 바뀌면 O 단계를 새로 만든다(사용자 결정)
+    def _create_o_if_skipped_and_changed(self, document, prev_data, round_no, notify=True):
+        """이번 회차가 O 생략 회차(P 는 있는데 O 가 없음)이고 O-ayer 화면 내용(Oayer 표·Partial Shot·TBV/TLV)이
+        `prev_data` 와 달라졌으면 O 단계를 대기중으로 만든다. 만들었으면 그 단계, 아니면 None.
+
+        - `prev_data` 가 None 이면 바뀐 것으로 본다(진행 중 Partial Shot 변경 버튼은 값이 실제로 달라졌을 때만 부른다).
+        - 'MAP 삭제'는 O-ayer 화면을 쓰지 않으므로 대상이 아니다. 바뀐 뒤에도 O 표가 '자동 미진행' 키워드 행뿐이거나
+          0행이면(Case V) 종전처럼 만들지 않는다.
+        - `notify`: O팀 도착 메일. 재개는 재개 알림(구역 전체)에 이 단계가 함께 들어가므로 False 로 부른다.
+        """
+        if document.is_map_delete_edit() or not document.is_o_skipped(round_no):
+            return None
+        if prev_data is not None and RequestDocument.o_page_content_same(prev_data, document.get_detail()):
+            return None
+        if self._should_skip_layer_stage(document, 'O'):
+            return None
+        from .utils import calculate_business_due_date
+        import datetime
+        o_step = ApprovalStep.objects.create(
+            document=document, agent='O', action='pending', is_parallel=True, round=round_no,
+            due_date=calculate_business_due_date(datetime.date.today(), self._O_STAGE_DUE_BUSINESS_DAYS),
+        )
+        if notify:
+            mailer.enqueue_stage_arrival(document, 'O', o_step)
+        return o_step
+
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def resume(self, request, pk=None):
@@ -2605,8 +2665,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         claude 수정 (2026-11-30): 중단은 현재 상태를 그대로 둔 채 잠시 멈추는 것이다(사용자 결정) — 재개 시
         구역 전체를 다시 합의받도록 초기화하던 2026-09 동작과 재개 시 O 합의 유지 판정(Case U)을 없앴다.
         검토중·지정 담당자, 검토자(RV/PV/EV), 합의 상태 모두 중단 전 그대로 이어진다(회차도 그대로).
-        예외는 **합의한 J·O 의 화면 내용이 중단 중에 바뀐 경우**뿐이다 — 그 팀만 대기중으로 되돌려 다시
-        합의받는다(`_reset_jo_if_content_changed`). MAP 정보는 R 합의 뒤 잠겨 바뀌지 않으므로 R 은 해당 없다.
+        예외는 **중단 중에 내용이 바뀐 경우**뿐이다 — 합의한 J·O 는 자기 화면 내용이 바뀌면 대기중으로
+        (`_reset_jo_if_content_changed`), 합의한 System R 은 MAP 정보·라인~조리법이 바뀌면 대기로 되돌려 다시
+        판정하고(`_reset_system_r_if_map_changed`), O 생략 회차는 O-ayer 화면 내용이 바뀌면 O 단계를 만든다
+        (`_create_o_if_skipped_and_changed`). MAP 정보는 R 합의 뒤 잠겨 바뀌지 않으므로 R 은 해당 없다.
         문서 내용 수정은 사전에 /request 화면에서 update 된다.
         """
         document = self.get_object()
@@ -2624,7 +2686,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         # 중단 확정 시점 내용(content_snapshot)과 지금 내용을 비교해 합의한 J·O 중 내용이 바뀐 팀만 대기중으로.
         # 스냅샷이 없는(2026-11-04 기능 도입 전) 중단 건은 비교할 수 없으므로 바뀐 것으로 본다.
         snapshot_data = pr.get_content_snapshot() if (pr and pr.content_snapshot) else None
-        self._reset_jo_if_content_changed(document, snapshot_data, self._max_round(document))
+        resume_round = self._max_round(document)
+        self._reset_jo_if_content_changed(document, snapshot_data, resume_round)
+        # claude 수정 (2026-11-30): System R 재판정·O 생략 회차의 O 생성도 같은 스냅샷 비교로 처리한다
+        self._reset_system_r_if_map_changed(document, snapshot_data, resume_round)
+        self._create_o_if_skipped_and_changed(document, snapshot_data, resume_round, notify=False)
 
         # 멈춘 기간(중단 확정~재개)만큼 현재 pending 단계의 마감 기한을 미뤄, 중단 동안
         # 남은 기한이 깎이지 않게 한다(감사 #1). 달력일 기준으로 밀어 남은 여유를 보존한다.
@@ -2746,8 +2812,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """진행 중 문서의 Partial Shot 계측 필요 여부를 상신자 본인(또는 공유 그룹 멤버)이 변경한다.
 
         claude 수정 (2026-11-30): O 합의 이력 잠금(2026-11-05)을 없앴다(사용자 결정 — J/O 내용은 고칠 수 있다).
-        대신 이번 회차 O 가 합의한 상태에서 값이 바뀌면 O 를 대기중으로 되돌리고 O팀에 도착 메일을 보낸다
-        (MASTER 가 바꿔도 같다). 중단(pause) 중에 바뀐 값은 재개 시 내용 비교로 처리한다(`resume`).
+        대신 이번 회차 O 가 합의한 상태에서 값이 바뀌면 O 를 대기중으로 되돌리고, O 생략 회차(O 단계 없음)면
+        O 단계를 새로 만들어 O팀에 도착 메일을 보낸다(MASTER 가 바꿔도 같다). 중단(pause) 중에 바뀐 값은 재개 시 내용 비교로 처리한다(`resume`).
         값 변경 자체는 종전처럼 메일을 보내지 않는다(2026-09 정책).
         """
         document = self.get_object()
@@ -2784,12 +2850,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         # 진행 중이면 합의한 O 를 바로 대기중으로 되돌린다(비교 기준 없이 '바뀜' — 값이 실제로 달라진 경우만 여기 온다).
         if document.status == 'under_review':
-            reset = self._reset_jo_if_content_changed(
-                document, None, self._max_round(document), agents=('O',),
-            )
+            round_no = self._max_round(document)
+            reset = self._reset_jo_if_content_changed(document, None, round_no, agents=('O',))
             for step in reset:
                 mailer.enqueue_stage_arrival(document, 'O', step)
-            if reset:
+            # claude 수정 (2026-11-30): O 생략 회차(O 단계 없음)면 O 단계를 새로 만들어 O 가 보게 한다
+            created = self._create_o_if_skipped_and_changed(document, None, round_no)
+            if reset or created:
                 return Response({'message': self._PARTIAL_SHOT_O_RESET_MESSAGE, 'o_reset': True})
 
         return Response({'message': '변경했습니다.'})
