@@ -340,8 +340,10 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - 가이드 투어 샘플(`makeTourDetail`): `model_name: '샘플 모델'` — 투어(`/request?embed=tour`, `/approval?embed=tour`)에서도 칸·칩이 채워져 보인다.
 - **i18n(ko/en 동시 1개)**: `request.model_name` = '모델명' / 'Model Name'.
 - **가이드 기능 키**: 새로 추가하지 않음 — 같은 줄의 기존 `step1_customer_vendor` 배지(고객/업체명 라벨 옆)를 공유한다(사용자 결정, 규칙 L).
-- **바뀌지 않은 것(요청 범위 밖)**: 스텝 가이드 투어 문구 `guide.tour...s1g7`("고객사(업체)명과 요구 사항을 입력합니다."),
-  케이스 러너 payload(`scripts/approval_cases/payload.py`), 결재 알림 메일(원래 고객/업체명도 미포함), R 생략 판정 비교 필드(원래 고객/업체명도 비대상).
+- **후속(2026-11-30, 사용자 승인)**: 단계 가이드 투어 문구 `guide.tour.steps.request.step.groups.s1g7.desc`(ko/en)를
+  "고객사(업체)명, 모델명, 요구 사항을 입력합니다." / "Enter the customer (vendor) name, model name, and requirements." 로 바꿨다(제목은 그대로).
+  실제 앱에서 STEP1 '영상 가이드' → 8/8 단계에 새 문구가 나오는 것을 확인.
+- **바뀌지 않은 것(요청 범위 밖)**: 케이스 러너 payload(`scripts/approval_cases/payload.py`), 결재 알림 메일(원래 고객/업체명도 미포함), R 생략 판정 비교 필드(원래 고객/업체명도 비대상).
 - **검증 (2026-11-30, 원격 세션 — sqlite + `AUTH_MODE=dev` + dev 빌드 정적 서빙)**:
   - `npx tsc --noEmit` 0건(변경 전 0건), 프론트 75 suites / 853건 통과, 백엔드 `manage.py test api` 1122건 OK.
   - Playwright 실측(1440px): 세 칸 폭 338 / 338 / 675px. API 로 만든 임시저장 문서를 '수정' 모드로 열어 — 모델명 있는 문서는 값 표시,
