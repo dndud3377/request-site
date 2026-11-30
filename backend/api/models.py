@@ -419,9 +419,10 @@ class RequestDocument(models.Model):
         return (not has_r) and has_zone3
 
     # claude 수정 (2026-11-04): O 재합의 생략(Case U) 판정 — 비교 구간 정의와 회차 판정 추가
-    # O(OVL) 재합의 생략 판정에서 비교하는 표 — 이 둘과 MAP 정보(MAP_INFO_FIELDS)가 모두
+    # O(OVL) 재합의 생략 판정에서 비교하는 표 — 이 표와 MAP 정보·Partial Shot·TBV/TLV 가 모두
     # 그대로일 때만 O 가 이전에 마친 합의를 유지한다(R 생략의 비교 구간과는 별개 규칙).
-    O_REVIEW_ROW_KEYS = ('jayerRows', 'oayerRows')
+    # claude 수정 (2026-11-30): Jayer 제외 — O 관련 내용은 'Step 4 · O-ayer 정보' 화면만 본다(사용자 결정, 재개 규칙과 같은 기준)
+    O_REVIEW_ROW_KEYS = ('oayerRows',)
 
     # claude 수정 (2026-11-20): R·O 생략 판정이 표 "내용"만 비교하도록 내용과 무관한 행 키를 정의
     # 화면 전용 키 — sortOrder 는 표시 순서(2026-10-28 상신 시 SP 자동 정렬이 0,1,2… 로 다시 매긴다),
@@ -482,15 +483,16 @@ class RequestDocument(models.Model):
         """두 additional_notes(파싱된 dict)의 O-ayer 화면 내용(Oayer 표·Partial Shot·TBV/TLV)이 같은가."""
         return cls._page_content_same(prev_data, curr_data, cls.O_PAGE_ROW_KEYS, cls.O_PAGE_DETAIL_FIELDS)
 
-    # claude 수정 (2026-11-30): Partial Shot 잠금 해제에 맞춰 O-ayer 화면의 Partial Shot·TBV/TLV 도 비교에 넣는다
+    # claude 수정 (2026-11-30): O-ayer 화면의 Partial Shot·TBV/TLV 를 비교에 넣고 Jayer 는 뺀다(Partial Shot 잠금 폐지, 사용자 결정)
     @classmethod
     def o_review_content_same(cls, prev_data, curr_data):
         """두 additional_notes(파싱된 dict)의 O 검토 대상 구간이 같은가.
 
-        비교 구간 = `jayerRows` + `oayerRows` + 상세의 `MAP_INFO_REVIEWED_FIELDS`(MAP 정보 중 CC 적용 여부
+        비교 구간 = `oayerRows` + 상세의 `MAP_INFO_REVIEWED_FIELDS`(MAP 정보 중 CC 적용 여부
         `mshot_change_cc` 제외, 2026-11-27) + `O_PAGE_DETAIL_FIELDS`(Partial Shot·TBV/TLV, 2026-11-30 —
-        Partial Shot 잠금을 풀어 O 합의 뒤에도 바뀔 수 있게 됐다). 그 외 필드(의뢰 상세
-        line~process_id, Backbone 등)는 O 생략 판정에 영향을 주지 않는다. 표는
+        Partial Shot 잠금을 풀어 O 합의 뒤에도 바뀔 수 있게 됐다). `jayerRows` 는 2026-11-30 에 뺐다(J팀 내용 —
+        Jayer 만 바뀌면 O 를 다시 거치지 않는다). 그 외 필드(의뢰 상세 line~process_id, Backbone 등)는
+        O 생략 판정에 영향을 주지 않는다. 표는
         `layer_rows_content_same` 으로 내용만 비교한다(sortOrder·loaded·행 순서 무시).
         """
         prev_data = prev_data or {}
