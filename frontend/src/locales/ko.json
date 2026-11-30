@@ -333,6 +333,7 @@
     "invalid_number": "숫자를 입력해 주세요.",
     "request_purpose": "요청 목적",
     "customer_name": "고객/업체명",
+    "model_name": "모델명",
     "customer_requirement": "요구 사항",
     "production_date": "실제 생산 진행 날짜",
     "product_manager": "PRODUCT 담당자",
