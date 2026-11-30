@@ -700,6 +700,9 @@ class RequestDocument(models.Model):
     NUM_CHECK_PP_KEYWORD = 'pppp'
     NUM_CHECK_MAP_TYPE = 'NEW'
     NUM_CHECK_FIELDS = ('num_check', 'num_check_value', 'num_check_images')
+    # 프론트 NUM_CHECK_OVER / NUM_CHECK_MIN_IMAGES 와 같아야 한다('이상'이면 사진 최소 2장).
+    NUM_CHECK_OVER_WORD = '이상'
+    NUM_CHECK_MIN_IMAGES = 2
 
     @staticmethod
     def _infer_prodc_scope(detail):
@@ -759,15 +762,26 @@ class RequestDocument(models.Model):
                 return cls.NUM_CHECK_APPLIES
         return cls.NUM_CHECK_NONE
 
+    # claude 수정 (2026-11-30): '해당 있음' 저장본이 아직 덜 채워졌는가 — 판정 변화 뒤 값 선택 전에 임시저장된 문서용
+    @classmethod
+    def num_check_incomplete(cls, detail):
+        """'해당 있음'인데 숫자 확인 값이 비었거나, '이상'인데 사진이 최소 장수보다 적은가."""
+        value = (detail.get('num_check_value') or '').strip()
+        if not value:
+            return True
+        images = detail.get('num_check_images') or []
+        return value.split()[-1] == cls.NUM_CHECK_OVER_WORD and len(images) < cls.NUM_CHECK_MIN_IMAGES
+
     # claude 수정 (2026-11-30): MAP 잠금 예외 추가 — J/O 다시 불러오기로 PP 판정이 바뀐 경우 숫자 확인 변경 허용
     def _num_check_change_allowed(self, old_detail, new_detail, new_notes):
         """잠긴 문서에서 숫자 확인 3개 필드 변경을 허용하는가.
 
-        J/O 표의 PP 가 바뀌어(마스터 '최신값 다시 불러오기') 숫자 확인 판정이 저장본과 달라졌고,
-        새 해당 여부가 그 판정과 같을 때만 허용한다.
-        - '해당 없음'으로 바뀐 경우: 값·사진이 비어 있어야 한다(화면이 자동으로 비운다).
-        - '해당 있음'으로 바뀐 경우: 값·사진을 새로 입력할 수 있다.
-        숫자 확인 도입 전 문서(저장본에 num_check 키 없음)는 판정하지 않으므로 허용하지 않는다.
+        새 해당 여부가 같은 요청의 J/O 표 PP 로 계산한 판정(`expected_num_check`)과 같아야 하고,
+        - '해당 없음'이 된 경우: 저장본이 '해당 있음'이었고(PPPP 가 빠짐) 값·사진이 비어 있어야 한다.
+        - '해당 있음'이 된 경우: 저장본이 '해당 있음'이 아니었거나(PPPP 가 생김), '해당 있음'이지만 아직
+          덜 채워진 상태(`num_check_incomplete` — 값을 고르기 전에 임시저장·자동저장된 경우)여야 한다.
+        판정이 그대로이고 저장본이 다 채워진 '해당 있음'이면 지금처럼 잠근다.
+        숫자 확인 도입 전 문서(저장본에 num_check 키 없음)는 화면이 판정하지 않으므로 허용하지 않는다.
         """
         if not isinstance(new_notes, dict):
             return False
@@ -776,11 +790,16 @@ class RequestDocument(models.Model):
         expected = self.expected_num_check(
             new_detail.get('map_type'), new_notes.get('jayerRows'), new_notes.get('oayerRows'),
         )
-        if old_detail.get('num_check') == expected or new_detail.get('num_check') != expected:
+        if new_detail.get('num_check') != expected:
             return False
+        old_num_check = old_detail.get('num_check')
         if expected == self.NUM_CHECK_NONE:
+            if old_num_check != self.NUM_CHECK_APPLIES:
+                return False
             return not new_detail.get('num_check_value') and not new_detail.get('num_check_images')
-        return True
+        if old_num_check != self.NUM_CHECK_APPLIES:
+            return True
+        return self.num_check_incomplete(old_detail)
 
     # claude 수정 (2026-11-27): 잠금 대상에서 CC 적용 여부(mshot_change_cc) 제외 — MAP_INFO_REVIEWED_FIELDS 로 비교
     def changed_map_info_fields(self, new_detail, new_notes=None):
