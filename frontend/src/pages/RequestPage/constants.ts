@@ -431,6 +431,8 @@ export const INITIAL_DETAIL: DetailFormState = {
   process_selection: '',
   partid_selection: '',
   customer_name: '',
+  // claude 수정 (2026-11-30): 고객/업체명 옆 자유 입력 '모델명' 초기값
+  model_name: '',
   customer_requirement: '',
   product_manager: '',
   other_purpose: [],
@@ -665,6 +667,8 @@ export const makeTourDetail = (): DetailFormState => ({
   partid_selection: 'PART_1000',
   process_id: 'PROC_X1',
   customer_name: '샘플 고객사',
+  // claude 수정 (2026-11-30): 투어에서도 새 '모델명' 칸·칩이 채워져 보이도록 샘플 값 추가
+  model_name: '샘플 모델',
   customer_requirement: '신규 라인 제품 소개 지도 제작 요청',
   product_manager: '샘플 담당자',
   map_type: 'NEW',
