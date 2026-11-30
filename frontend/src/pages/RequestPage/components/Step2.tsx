@@ -37,6 +37,10 @@ interface Step2Props {
   onValidationSystemChange: (value: ValidationSystemValue) => void;
   /** claude 수정 (2026-10-20): 참조 요청서 '없음' 변경전/변경후 표가 켜져 있어 st 를 표가 정하는가 — st 칸·st 일괄 버튼·필터 적용을 잠근다 */
   stLocked: boolean;
+  /** claude 수정 (2026-11-30): '최신값 다시 불러오기' 버튼 클릭(확인 모달을 연다) — 넘기지 않으면 버튼을 그리지 않는다(가이드 투어) */
+  onReloadLatest?: () => void;
+  /** 라인·조리법이 없어 다시 불러올 수 없는가 */
+  reloadLatestDisabled?: boolean;
 }
 
 const ST_OPTIONS = ['O', 'O (D)', 'X'];
@@ -64,6 +68,8 @@ const Step2: React.FC<Step2Props> = ({
   vsNotApplicable,
   onValidationSystemChange,
   stLocked,
+  onReloadLatest,
+  reloadLatestDisabled = false,
 }) => {
   const { t } = useTranslation();
   // claude 수정 (2026-10-20): 잠긴 버튼·칸은 마우스 이벤트를 받지 않게 해 감싼 요소의 툴팁이 뜨게 한다.
@@ -97,6 +103,19 @@ const Step2: React.FC<Step2Props> = ({
           <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>
             {t('request.active_total_count', { active: jayerRows.filter(r => !isRowInactive(r.st)).length, total: jayerRows.length })}
           </span>
+          {/* claude 수정 (2026-11-30): 마스터 DB 최신값으로 이 표를 다시 불러온다(변경 감지 자동 반려 문서 수정용) */}
+          {onReloadLatest && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="reload-latest-jayer"
+              disabled={reloadLatestDisabled}
+              title={t('request.reload_latest_hint')}
+              onClick={onReloadLatest}
+            >
+              ↻ {t('request.reload_latest')}
+            </button>
+          )}
         </span>
       </div>
       {/* 일괄 설정 툴바 */}

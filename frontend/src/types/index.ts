@@ -252,6 +252,13 @@ export interface RoundSubmitter {
   submitted_at: string;
 }
 
+// claude 수정 (2026-11-30): 숫자 확인 잠금 예외 기준값(백엔드 RequestDocument.num_check_baseline 응답)
+export interface NumCheckBaseline {
+  num_check: string;
+  num_check_value: string;
+  num_check_images: string[];
+}
+
 export interface RequestDocument {
   id: number;
   title: string;
@@ -293,6 +300,8 @@ export interface RequestDocument {
   post_approver_fixed_name?: string | null;    // 고정 후결자(.env) 표시 이름 — RA 단계 생성 전 결재 경로 탭 미리보기용
   // claude 수정 (2026-11-05): 요청자 기준 값으로 변경 — MASTER 는 항상 false(MAP 정보 잠금 예외)
   map_info_locked?: boolean;                   // R(+RV)/고정 후결자 합의 이력이 있는 문서 — 편집 화면 MAP 정보·요청 목적·라인~조리법 read-only
+  // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값 — 잠긴 문서의 숫자 확인 칸 잠금 판정 기준(없으면 null)
+  num_check_baseline?: NumCheckBaseline | null;
   // claude 수정 (2026-11-05): O 합의 이력(지난 회차 포함)이 있으면 Partial Shot 잠금 — MASTER 는 항상 false(상세 응답)
   partial_shot_locked?: boolean;
   review_items?: ReviewItem[];                 // J-ayer 검토 항목 (상세 응답)

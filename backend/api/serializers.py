@@ -352,6 +352,7 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
     notifier_mails = serializers.SerializerMethodField()
     layer_drift_auto_rejected = serializers.SerializerMethodField()
     extra_layer_snapshot = serializers.SerializerMethodField()
+    num_check_baseline = serializers.SerializerMethodField()
 
     class Meta:
         model = RequestDocument
@@ -367,7 +368,7 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
             'shared_group', 'shared_group_name', 'review_items', 'layer_drift_detected',
             'layer_drift_auto_rejected', 'is_overseas', 'sales_agreer_none_reasons',
             'requires_sales_agreer', 'can_act_as_requester', 'is_shared_with_me', 'round_submitters',
-            'extra_layer_snapshot',
+            'extra_layer_snapshot', 'num_check_baseline',
         ]
         # shared_group 은 전체 저장(PUT/PATCH)에 값이 빠져 초기화되는 일이 없도록 read-only 로 두고,
         # 변경은 전용 액션 POST documents/{id}/set-shared-group/ 으로만 한다.
@@ -400,6 +401,17 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
         except (TypeError, ValueError):
             return []
         return rows if isinstance(rows, list) else []
+
+    # claude 수정 (2026-11-30): 편집 화면이 서버와 같은 기준으로 숫자 확인 칸 잠금을 판정하도록 기준값을 내려준다
+    def get_num_check_baseline(self, obj):
+        """R 이 마지막으로 합의한 회차의 숫자 확인 3개 값(`RequestDocument.num_check_baseline`) — 없으면 null.
+
+        MAP 정보가 잠긴 문서에서만 의미가 있으므로 잠기지 않은 문서는 조회하지 않고 null 을 돌려준다.
+        목록 응답(RequestDocumentListSerializer)에는 싣지 않는다.
+        """
+        if not doc_permissions.map_info_locked(obj, self._perm_user()):
+            return None
+        return obj.num_check_baseline()
 
     def get_notifier_mails(self, obj):
         """통보처(detail.notifiers) loginid → mail 매핑. 결재 경로 탭에서 이름 옆 이메일 표시용."""
