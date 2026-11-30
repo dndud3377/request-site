@@ -40,16 +40,23 @@ const ZONE_MAIN_AGENTS: AgentType[] = ['R', 'P', 'J', 'O', 'E', 'RA'];
 /** 후결자 — 자동 지정이어도 항상 확인 대상(2026-11-22 사용자 결정) */
 const POST_APPROVER_AGENT: AgentType = 'RA';
 
-/** 그 단계에 팀이 관여했는가 — 담당자 없는 대기중(pending)만 관여하지 않은 것으로 본다 */
-const wasStepInvolved = (s: ApprovalStepFrontend): boolean => !(s.action === 'pending' && !s.assignee_loginid);
+// claude 수정 (2026-11-30): 관여 판정을 서버 `_step_was_involved` 와 같게 — 담당자·처리자·관여 이력 중 하나라도 있어야 관여
+/**
+ * 그 단계에 사람이 판정·관여한 흔적이 있는가 — 담당자(검토중·지정) / 처리자(MASTER·팀원 대신 처리) /
+ * `was_involved`(합의 뒤 내용 변경으로 대기중이 된 J/O). 변경 감지 자동 반려처럼 사람이 처리하지 않은 단계는 관여가 아니다.
+ */
+const wasStepInvolved = (s: ApprovalStepFrontend): boolean =>
+  !!s.assignee_loginid || !!s.acted_by_loginid || !!s.was_involved;
+/** 중단 확인 대상이 되는 단계 상태 — 진행 중 + 이미 합의(백엔드 `_PAUSE_TARGET_ACTIONS`) */
+const PAUSE_TARGET_ACTIONS: ApprovalStepFrontend['action'][] = ['pending', 'approved'];
 
 /** 1구역 agent — 백엔드 `RequestDocument.PAUSE_ZONE_1_AGENTS` 와 같다 */
 const ZONE_1_AGENTS: AgentType[] = ['PL', 'SA'];
 
 /**
  * 진행 중 문서의 철회(`forWithdraw=true`)·중단(`false`) 요청 시 확인할 팀이 하나라도 있는가.
- * - 중단(2026-11-23, 백엔드 `request_pause`): 현재 회차 pending 단계(System R 제외) 중 담당자가 있는(검토중·지정) 단계만.
- *   이전 회차 관여 여부는 보지 않는다.
+ * - 중단(2026-11-30, 백엔드 `_pause_target_steps`): 지금 진행 중인 단계가 속한 구역의 현재 회차 단계(System R 제외) 중
+ *   관여한 진행 중·합의 단계. 이전 회차 관여 여부는 보지 않는다.
  * - 철회(백엔드 `_involved_pending_steps`): 현재 회차 pending 단계(System R 제외) 중
  *   담당자가 있거나 RA 이거나, 같은 팀이 이전 회차에 관여한 단계
  * - 철회는 추가로(백엔드 `_in_progress_withdraw_target_steps`, 2026-11-22 — 이 문서에 한 번이라도 관여한 팀 전부):
@@ -61,13 +68,21 @@ export const hasInvolvedConfirmTarget = (steps: ApprovalStepFrontend[], forWithd
   const pending = steps.filter(
     (s) => (s.round ?? 1) === maxRound && s.action === 'pending' && s.agent !== SYSTEM_R_AGENT
   );
-  // claude 수정 (2026-11-23): 중단은 지금 검토중·지정된(담당자 있는) 단계만 확인 대상
-  if (!forWithdraw) return pending.some((s) => !!s.assignee_loginid);
+  // claude 수정 (2026-11-30): 중단은 이번 회차·이번 구역에서 관여한 단계(진행 중 + 이미 합의)가 확인 대상
+  if (!forWithdraw) {
+    const zones = new Set(pending.map((s) => s.zone_index ?? null));
+    const pendingAgents = new Set(pending.map((s) => s.agent));
+    return steps.some((s) => (s.round ?? 1) === maxRound
+      && s.agent !== SYSTEM_R_AGENT
+      && PAUSE_TARGET_ACTIONS.includes(s.action)
+      && (s.zone_index != null ? zones.has(s.zone_index) : pendingAgents.has(s.agent))
+      && wasStepInvolved(s));
+  }
   const priorInvolvedAgents = new Set(
     steps.filter((s) => (s.round ?? 1) < maxRound && wasStepInvolved(s)).map((s) => s.agent)
   );
   const hasCurrent = pending.some(
-    (s) => !!s.assignee_loginid || s.agent === POST_APPROVER_AGENT || priorInvolvedAgents.has(s.agent)
+    (s) => wasStepInvolved(s) || s.agent === POST_APPROVER_AGENT || priorInvolvedAgents.has(s.agent)
   );
   if (hasCurrent) return true;
 
