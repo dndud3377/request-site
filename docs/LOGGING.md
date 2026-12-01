@@ -117,6 +117,45 @@ grep -hE "rt=([2-9]|[0-9]{2,})\." logs/nginx/access-*.log
 3. `.env` 는 바꾸지 않는다. `LOG_DIR` 은 `docker-compose.yml` 의 `environment` 에 있다.
 - `logs/` 의 `*.log` 는 `.gitignore`(`*.log`)로 커밋되지 않는다.
 
+## 4.5 예상 용량 (2026-11-30 실측 기반)
+
+30일이 지난 파일은 매일 지워지므로 아래 크기 이상으로는 늘지 않는다.
+
+**한 건당 크기** (로컬 gunicorn `--workers 2 --threads 10`·APScheduler 를 실제로 돌려 측정):
+
+| 발생원 | 크기 | 비고 |
+|---|---|---|
+| API 요청 1건 → `app` | 268B | 인증 로그 3줄(`[Auth] Cookie token exists` / `Token payload username` / `User found`) — 로그인 사용자 GET 100건 측정 |
+| 쓰기 요청 1건 → `request` | 95B | PATCH 100건 측정 |
+| 4xx 응답 → `app` | +86B | `django.request` 경고 1줄(`Not Found:` 등) |
+| 요청 1건 → `nginx/access` | API 278B / 정적 파일 256B | Chrome User-Agent 길이 기준 계산 |
+| 스케줄러 잡 1회 실행 → `app` | 420B | APScheduler `Running job …` + `… executed successfully` 2줄 |
+
+**스케줄러(사용자 수와 무관): 하루 약 1.6MB**
+- 잡 실행 기록 약 0.8MB: 메일 큐 1분 주기 1440회 + 10분 주기 잡 3개 432회 + 일일 잡 6회
+- 동기화 결과 줄 약 0.8MB: RTDB 동기화 1회 약 45줄, DCQ 동기화 1회 약 13줄 — **코드 경로를 세어 낸 추정치**(RTDB·DCQ 에 연결할 수 없어 실측하지 못했다)
+
+**전체** (가정: 쓰기 요청 10%, 정적 파일 요청 = API 요청의 30%):
+
+| 하루 API 요청 | 하루 | 30일 보관(31개 파일) |
+|---|---|---|
+| 5,000건 | 4.7MB | 약 150MB |
+| 20,000건 | 14MB | 약 440MB |
+| 50,000건 | 33MB | 약 1.0GB |
+
+- 인증 로그 3줄이 앱 로그의 대부분이다. 이 줄을 DEBUG 로 낮추면 전체가 약 40% 줄어든다(미결정).
+- MASTER 가 권한관리 화면(30초 폴링)을 9시간 켜 두면 탭 하나당 하루 약 0.6MB 가 더해진다.
+
+**운영 서버에서 실제 값 확인** — 컨테이너가 24시간 이상 떠 있을 때(재배포 직후면 그 이후분만 나온다):
+```bash
+docker logs --since 24h request_nginx 2>&1 | grep -c '/api/'   # 하루 API 요청 수 → 위 표에서 가까운 줄
+docker logs --since 24h request_nginx 2>&1 | wc -c
+docker logs --since 24h request_backend 2>&1 | wc -c
+docker logs --since 24h request_scheduler 2>&1 | wc -c
+```
+세 값의 합이 하루 용량에 가깝다(파일 형식은 줄마다 PID·로거 이름이 붙어 약 10% 더 크다). ×31 이 30일치다.
+배포 후에는 `du -sh logs logs/nginx` 로 바로 확인한다.
+
 ## 5. 남지 않는 것 (알려진 한계)
 
 - **gunicorn 자체 로그**(워커 타임아웃 `WORKER TIMEOUT`, 워커 재시작 등)는 Django 로깅을 거치지 않는다.
