@@ -39,11 +39,11 @@
 
 | 필드 | 의미 |
 |------|------|
-| `agent` | `PL`(검토) / `SA`(영업·기술지원 합의자, 2026-08) / `R` / `RV`(검토자) / `P` / `PV`(검토자, 2026-07) / `J` / `O` / `E` / `EV`(검토자, 2026-07) / `RA`(후결자) |
+| `agent` | `PL`(검토) / `SA`(영업·기술지원 합의자, 2026-08) / `R` / `RV`(검토자) / `RS`(System R, 2026-11-13) / `P` / `PV`(검토자, 2026-07) / `J` / `O` / `E` / `EV`(검토자, 2026-07) / `RA`(R 후결자 — 고정 후결자) / `PA`(제품 후결자 — 작성자가 지정한 후결자, 2026-12-01 분리, 아래 **Case N-2**) |
 | `action` | `pending`(대기) / `approved`(합의) / `rejected`(반려) / `skip`(건너뜀, EV 전용) |
 | `assignee` / `assignee_name` | 담당자 |
 | `round` | **상신 회차**(재상신 시 +1). 화면은 항상 max(round)만 표시 |
-| `is_parallel` | 병렬 단계 여부(O/E/RA/SA에 사용) |
+| `is_parallel` | 병렬 단계 여부(O/E/RA/PA/SA에 사용) |
 | `due_date` | 완료 예정일(영업일 계산) |
 | `acted_at` / `comment` | 처리 시각 / 의견 |
 | `review_started_at` | 대기중→검토중 전환 시각(2026-10-05). 검토중 클릭·R 지정·결재 경로 변경으로 새로 추가된 PL 때 기록, 검토중 취소·합의한 J/O 의 내용 변경 되돌림(2026-11-30) 때 비움(재개는 더 이상 건드리지 않는다). 상세는 문서 끝 "요청서 상세 모달 — 검토중 시각 표시 + CC 적용 여부 이동" 절 |
@@ -128,7 +128,7 @@
 draft ──(상신)──▶ PL 검토 ──(합의)──▶ R ──(합의)──▶ ┌─ P[검토중,+검토자PV] ─────────────────┐
                      │                              ├─ J[검토중] ───────────────────────────┤
                      │                              ├─ O, E[검토중,+검토자EV] ─────────────┤─▶ 모두 합의 시 approved
-                     │                              └─ RA(후결자) ─────────────────────────┘
+                     │                              └─ RA(R 후결자) + PA(제품 후결자) ──────┘
                      └─(반려)─▶ rejected ──(재상신, round+1)──▶ PL 검토 …
 
 어느 단계든 반려 → rejected
@@ -141,7 +141,8 @@ draft ──(상신)──▶ PL 검토 ──(합의)──▶ R ──(합의)
                                                   (E·후결자(RA) 없음 — R 은 2구역 다음 3구역 단독 관문, 2026-09)
 ```
 
-핵심: **PL → R → (P[→검토자 PV]) ∥ (J) ∥ (O, E[→검토자 EV]) ∥ (RA)**. R 합의 후 네 경로가 **병렬** 진행된다.
+핵심: **PL → R → (P[→검토자 PV]) ∥ (J) ∥ (O, E[→검토자 EV]) ∥ (RA ∥ PA)**. R 합의 후 네 경로가 **병렬** 진행된다.
+후결자는 2026-12-01 부터 **R 후결자(RA, 고정)** 와 **제품 후결자(PA, 작성자 지정)** 두 agent 로 나뉜다(Case N-2).
 
 > **(2026-11-13) 2구역 = R(→RV) ∥ System R(RS)**: 일반·Only MAP 경로는 PL 전원 합의 시 R 과 함께 시스템 검증 단계
 > **System R** 이 생기고, **R(+RV)과 RS 가 모두 합의해야** 3구역(Only MAP 은 RA)이 열린다. RS 는 MAP 이름 동기화(10분, 2026-11-16 이전 1시간)마다
@@ -900,6 +901,41 @@ RFG(R) 단계를 **담당자(1명) → 검토자(0~1명) → 후결자(병렬)**
 - **검토자 지정 라벨 제거**: 지정하기 시 검토자 드롭다운 위 '검토자' 라벨 span 삭제(드롭다운 자체가 '검토자 없음' placeholder 로 구분).
 - **검토중(J/O/E) 팀 공동 합의**: 검토중으로 **선점(assignee 존재)** 되면 **같은 팀(역할↔agent) 누구나 합의/반려** 가능(`_can_act_on_step`/`canUserAgree`). 선점 전에는 먼저 검토중 필요. 검토중 버튼은 선점 즉시 숨김(`canUserClaim`=assignee 있으면 false). `approve_step`/`reject_step`에서 J를 assignee 필터 밖으로(회차당 단일), **RA(후결자)만** assignee 필터 유지. ⚠️ 표시되는 담당자명은 **선점자**(검토를 시작한 사람)이며, 다른 팀원이 합의해도 이름은 선점자로 남는다(감사기록은 `acted_at`/comment).
 - **결재경로 검토자 통합**: 상세 '결재 경로' 탭에서 검토자(RV) **별도 행 제거** → **R단계 행에 회차별 `합의자(R) + 검토자(RV, 지정 시)`** 함께 표시(`StepDisplayInfo.roleLabel`, i18n `approval.role_agreer`).
+
+### Case N-2 — 후결자 분리: R 후결자(RA) / 제품 후결자(PA) (2026-12-01)
+
+**배경(사용자 의도)**: 고정 후결자는 RFG 팀 사람이지만, 작성자가 지정하는 추가 후결자는 RFG 팀이 아닌 PL 이다.
+소속이 다른 두 사람을 같은 `RA` 로 묶으면 안 된다 — agent 코드로 분리했다. **결재 흐름(3구역 병렬·최종 승인 조건)은 그대로다.**
+
+| 구분 | agent | 누가 | 화면·메일 라벨 |
+|---|---|---|---|
+| R 후결자 | `RA` | 고정 후결자 1명(`settings.POST_APPROVER_LOGINID`, RFG 팀) | `R 후결자` / `R Post-approver` |
+| 제품 후결자 | `PA` | 작성자가 상신 시·진행 중 지정한 PL(`detail.post_approvers`) | `제품 후결자` / `Product Post-approver` |
+
+- **구역**: 둘 다 3구역 병렬(`pause_zones()` — 일반 `(P, PV, J, O, E, EV, RA, PA)`, Only MAP `(RA, PA)`). MAP 삭제·ADI CD 변경에는 둘 다 없다.
+- **생성**(`_advance_to_parallel`): 2구역 완료 시 `mailer.post_approver_users` 순서대로 만들고 agent 는 `mailer.post_approver_agent(user)` —
+  고정 loginid 면 `RA`, 그 외 `PA`. 기한은 둘 다 R 합의일 +6영업일.
+- **최종 승인**: 기존 'RA 전원' 조건이 'RA + PA 전원'으로 바뀌었다(Only MAP 종단도 RA + PA 전원).
+- **추가/제거**(`add-post-approver`/`remove-post-approver`)·**결재 경로 변경**(`post_approver_loginids`)은 **PA 만** 다룬다.
+  RA(고정)는 추가·제거·지정 대상이 아니다(기존과 동일). Only MAP 총원 가드는 RA+PA 로 센다.
+  C가문·연구소 제품의 "최소 1명" 가드는 PA 로 센다.
+- **고정 후결자 판정**: loginid 비교(`step.assignee.loginid == POST_APPROVER_LOGINID`)를 쓰던 곳을 전부 `agent == 'RA'` 로 바꿨다 —
+  MAP 정보 잠금(`has_map_info_approval`)·숫자 확인 기준(`num_check_baseline`)·R 재생성(`_should_skip_r_stage`: RA 반려 → R 다시, PA 반려 → 내용 비교)·
+  메일 제목(`[후결 요청]` 은 RA 만, PA 는 다른 단계와 같은 `[이름님] [결재 요청]`). 메일 제목 문구는 바꾸지 않았다(사용자 결정).
+- **철회 '이전 회차 도달 구역' 확인 권한**(`_can_confirm_extra_zone`, 사용자 결정): RA 는 **고정 후결자 본인만**
+  (`mailer.fixed_post_approver_users`), PA 는 **이 문서의 현재 제품 후결자 누구나**(`mailer.product_post_approver_users`).
+  예전엔 RA 단계를 고정+추가 후결자 누구나 확인할 수 있었다. 진행 중 단계 확인(`_can_confirm_pause`)은 기존대로 담당자 본인.
+- **메일 수신자**: 반려 잔여 결재선의 개인 수신자는 RA·PA 를 각자 합의 여부로 따로 판정한다(`_remaining_stage_individual_emails`).
+  철회 완료 개인 수신자·팀 메일 제외 목록에 PA 추가. 메일 '결재 경로' 카드는 `R 후결자`·`제품 후결자` 두 행이며, 제품 후결자를 지정하지 않은 문서는 PA 행이 '해당없음'.
+- **화면**: 결재현황 그리드 칸(`RA_FIXED`=R 후결자, `RA_EXTRA`=제품 후결자)과 반려 단계 라벨이 loginid 비교 대신 agent 로 판정한다.
+  상세 '결재 경로' 탭은 3구역에 `R 후결자`·`제품 후결자` 두 행(제품 후결자 미지정 = 해당없음). 하단 후결자 관리 칩은 RA=🔒 잠금(태그 `R 후결자`), PA=× 제거 가능.
+  상신 화면 입력 라벨·결재 경로 변경 모달 섹션 이름은 `제품 후결자`.
+- **기존 데이터**: 마이그레이션 `0070`(choices) + `0071`(데이터). `0071` 은 실행 시점의 `POST_APPROVER_LOGINID` 기준으로
+  ApprovalStep(agent='RA', 담당자≠고정) → `PA`, RejectionSnapshot.rejected_agent(반려자≠고정) → `PA`,
+  Rejection/WithdrawSnapshot 의 결재 단계 JSON(assignee_loginid≠고정) → `PA`, 철회 확인 기록(`confirmed_by`/`confirmations`)의 agent 를 맞춘다.
+  담당자가 비어 있는(탈퇴 등) RA 단계는 누구였는지 알 수 없어 `RA` 로 둔다. 고정 후결자는 바뀐 적이 없다(사용자 확인 2026-12-01).
+  `POST_APPROVER_LOGINID` 가 비어 있으면 아무것도 바꾸지 않는다. 되돌리면 PA 를 모두 RA 로 돌린다.
+- **테스트**: `api/tests.py` `PostApproverSplitTest`(생성·최종 승인·본인 처리·구역·철회 확인 권한·MAP 잠금), `PostApproverSplitMigrationTest`(정방향·역방향·고정 미설정).
 
 ### Case O — 요청 목적 'MAP 삭제': 2구역(P·J·O) → 3구역(R) 경로 (2026-08 도입, 2026-09 R 분리)
 
