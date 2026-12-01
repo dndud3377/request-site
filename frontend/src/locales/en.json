@@ -773,6 +773,8 @@
     "tbvtlv_entries_label": "Added Items",
     "tbvtlv_warn_title": "Input Check",
     "tbvtlv_warn_body": "Thickness / Note fields are not filled in. Are you sure you want to proceed without entering them?",
+    "tbvtlv_select_sd_first": "Select an SD first to enter the note.",
+    "tbvtlv_pending_clear": "There is no SD left to add. Please clear the note values you are writing.",
     "tbvtlv_pending_add": "The TBV/TLV note you are writing has not been added yet. Select an SD and click '+ Add'.",
     "tbvtlv_warn_proceed": "Proceed",
     "bb_overwrite_confirm": "Existing Backbone data found. Do you want to overwrite it?",
