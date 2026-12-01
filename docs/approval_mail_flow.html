@@ -1,0 +1,1059 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>결재 경로·메일 순서도</title>
+<!--
+  claude 수정 (2026-12-01): 문서 유형 × 결재 액션별 결재 경로와 메일 발송을 실제 코드 기준 순서도로 정리(사용자 요청 — 의도대로 구현됐는지 직접 확인용)
+  기준 코드: backend/api/views.py · models.py · mailer.py · system_r.py (2026-12-01, 브랜치 claude/wizardly-mccarthy-4ygngv)
+  외부 라이브러리·네트워크 없이 이 파일 하나로 열린다.
+-->
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1f2430; --sub: #4b5563; --muted: #8a93a3;
+    --border: #dde1e8; --line: #b8c0cc;
+    --step: #ffffff; --step-b: #c9d1dc;
+    --dia: #fff7e6; --dia-b: #e0a43a; --dia-t: #8a5300;
+    --mail: #eaf2ff; --mail-b: #4f86e8; --mail-t: #1d4ea8;
+    --nomail: #f1f3f5; --nomail-t: #6b7280;
+    --ok: #e6f6ee; --ok-b: #2f9e66; --ok-t: #17663f;
+    --bad: #fdecec; --bad-b: #d94848; --bad-t: #9b2020;
+    --warn-b: #d94848;
+    --z1: #7c5cd6; --z1-s: #f3efff;
+    --z2: #138a8a; --z2-s: #e8f7f7;
+    --z3: #d0731c; --z3-s: #fff2e6;
+    --goto: #f4f0ff; --goto-t: #5b3fb5;
+    --tab: #e9edf3; --tab-on: #1f2430; --tab-on-t: #ffffff;
+    --code: #eef1f5;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #14171c; --card: #1c2027; --text: #e6e9ee; --sub: #b4bcc8; --muted: #8590a0;
+      --border: #2e3440; --line: #4a5361;
+      --step: #222731; --step-b: #3a4250;
+      --dia: #2e2616; --dia-b: #b98428; --dia-t: #f2c46d;
+      --mail: #16253f; --mail-b: #4f86e8; --mail-t: #9cc0ff;
+      --nomail: #242830; --nomail-t: #98a1ae;
+      --ok: #15291f; --ok-b: #2f9e66; --ok-t: #7fd6a8;
+      --bad: #2f1818; --bad-b: #d94848; --bad-t: #ff9c9c;
+      --z1: #a68cf0; --z1-s: #221c38;
+      --z2: #3cc2c2; --z2-s: #132a2a;
+      --z3: #f0a050; --z3-s: #2e2114;
+      --goto: #231d38; --goto-t: #c2b1ff;
+      --tab: #262b34; --tab-on: #e6e9ee; --tab-on-t: #14171c;
+      --code: #262b34;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14171c; --card: #1c2027; --text: #e6e9ee; --sub: #b4bcc8; --muted: #8590a0;
+    --border: #2e3440; --line: #4a5361;
+    --step: #222731; --step-b: #3a4250;
+    --dia: #2e2616; --dia-b: #b98428; --dia-t: #f2c46d;
+    --mail: #16253f; --mail-b: #4f86e8; --mail-t: #9cc0ff;
+    --nomail: #242830; --nomail-t: #98a1ae;
+    --ok: #15291f; --ok-b: #2f9e66; --ok-t: #7fd6a8;
+    --bad: #2f1818; --bad-b: #d94848; --bad-t: #ff9c9c;
+    --z1: #a68cf0; --z1-s: #221c38;
+    --z2: #3cc2c2; --z2-s: #132a2a;
+    --z3: #f0a050; --z3-s: #2e2114;
+    --goto: #231d38; --goto-t: #c2b1ff;
+    --tab: #262b34; --tab-on: #e6e9ee; --tab-on-t: #14171c;
+    --code: #262b34;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 20px 16px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 28px 0 10px; }
+  h3 { font-size: 15px; margin: 18px 0 8px; }
+  p { margin: 6px 0; }
+  .lead { color: var(--sub); margin-bottom: 14px; }
+  code, .ref { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+  code { background: var(--code); padding: 1px 5px; border-radius: 4px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .muted { color: var(--muted); }
+
+  /* 탭 */
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 16px; position: sticky; top: 0; z-index: 5;
+          background: var(--bg); padding: 8px 0; }
+  .tabs button, .subtabs button {
+    border: 1px solid var(--border); background: var(--tab); color: var(--text);
+    padding: 7px 12px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px;
+  }
+  .tabs button[aria-selected="true"], .subtabs button[aria-selected="true"] {
+    background: var(--tab-on); color: var(--tab-on-t); border-color: var(--tab-on);
+  }
+  .subtabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 14px; }
+  .panel[hidden] { display: none; }
+
+  /* 범례 */
+  .legend { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; font-size: 12px; color: var(--sub); }
+  .legend span.sw { display: inline-block; width: 16px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; border: 1px solid; }
+
+  /* 순서도 */
+  .flow { display: flex; flex-direction: column; align-items: stretch; }
+  .fn { position: relative; padding-top: 18px; }
+  .fn:first-child { padding-top: 0; }
+  .fn::before {
+    content: ""; position: absolute; left: 22px; top: 2px; height: 14px; border-left: 2px solid var(--line);
+  }
+  .fn:first-child::before { display: none; }
+  .fn::after {
+    content: ""; position: absolute; left: 17px; top: 10px; border: 6px solid transparent; border-top-color: var(--line);
+  }
+  .fn:first-child::after { display: none; }
+  .fn.attach { padding-top: 6px; }
+  .fn.attach::before, .fn.attach::after { display: none; }
+
+  .box { border: 1px solid var(--step-b); background: var(--step); border-radius: 8px; padding: 8px 10px; }
+  .box .t { font-weight: 600; }
+  .box .s { color: var(--sub); font-size: 12.5px; margin-top: 2px; }
+  .box .ref { color: var(--muted); font-size: 11px; margin-top: 3px; display: block; }
+  .start { border-radius: 999px; background: var(--tab); border-color: var(--border); }
+
+  .dia { border: 1.5px solid var(--dia-b); background: var(--dia); color: var(--dia-t); border-radius: 8px;
+         padding: 8px 10px 8px 30px; position: relative; font-weight: 600; }
+  .dia::before { content: "◆"; position: absolute; left: 10px; top: 8px; color: var(--dia-b); }
+  .dia .s { font-weight: 400; color: var(--sub); font-size: 12.5px; margin-top: 2px; }
+  .dia .ref { color: var(--muted); font-size: 11px; font-weight: 400; display: block; margin-top: 3px; }
+
+  .branches-scroll { overflow-x: auto; padding-bottom: 4px; }
+  .branches { display: grid; gap: 10px; margin-top: 10px; }
+  .br { border-left: 2px dashed var(--dia-b); padding: 0 0 4px 10px; min-width: 160px; }
+  .bl { display: inline-block; font-size: 12px; font-weight: 700; color: var(--dia-t); background: var(--dia);
+        border: 1px solid var(--dia-b); border-radius: 999px; padding: 1px 9px; margin-bottom: 8px; }
+
+  .par { border: 1.5px solid var(--line); border-radius: 10px; padding: 8px 10px 10px; background: color-mix(in srgb, var(--card) 70%, var(--bg)); }
+  .ph { font-weight: 700; font-size: 13px; margin-bottom: 2px; }
+  .ph .s { font-weight: 400; color: var(--sub); font-size: 12px; }
+  .lanes { display: grid; gap: 10px; margin-top: 8px; }
+  .lane { border: 1px solid var(--border); border-radius: 8px; padding: 8px; background: var(--card); min-width: 180px; }
+  .lh { font-weight: 700; font-size: 13px; margin-bottom: 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+
+  .mail { border: 1px solid var(--mail-b); background: var(--mail); border-radius: 8px; padding: 7px 10px 7px 32px; position: relative; }
+  .mail::before { content: "✉"; position: absolute; left: 10px; top: 6px; color: var(--mail-b); font-size: 15px; }
+  .mail .ev { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11.5px; color: var(--mail-t); font-weight: 700; }
+  .mail .to { font-weight: 600; margin-top: 1px; }
+  .mail .sj { font-size: 12.5px; color: var(--sub); }
+  .mail .ref { color: var(--muted); font-size: 11px; display: block; margin-top: 2px; }
+
+  .nomail { border: 1px dashed var(--line); background: var(--nomail); color: var(--nomail-t); border-radius: 8px; padding: 6px 10px 6px 32px; position: relative; font-size: 12.5px; }
+  .nomail::before { content: "✉"; position: absolute; left: 10px; top: 4px; font-size: 15px; text-decoration: line-through; opacity: .6; }
+
+  .end { border-radius: 999px; padding: 7px 14px; font-weight: 700; display: inline-block; border: 1.5px solid; }
+  .end.ok { background: var(--ok); border-color: var(--ok-b); color: var(--ok-t); }
+  .end.bad { background: var(--bad); border-color: var(--bad-b); color: var(--bad-t); }
+  .end.neu { background: var(--tab); border-color: var(--line); color: var(--text); }
+  .goto { background: var(--goto); color: var(--goto-t); border-radius: 8px; padding: 6px 10px; font-size: 12.5px; font-weight: 600; border: 1px solid color-mix(in srgb, var(--goto-t) 35%, transparent); }
+  .warn { border: 1.5px dashed var(--warn-b); background: var(--bad); color: var(--bad-t); border-radius: 8px; padding: 7px 10px; font-size: 12.5px; }
+  .warn b { color: var(--bad-t); }
+  .note { font-size: 12.5px; color: var(--sub); border-left: 3px solid var(--line); padding: 2px 0 2px 8px; }
+
+  .zone { border-radius: 8px; padding: 6px 10px; font-weight: 700; font-size: 13px; border: 1px solid; }
+  .zone.z1 { color: var(--z1); background: var(--z1-s); border-color: var(--z1); }
+  .zone.z2 { color: var(--z2); background: var(--z2-s); border-color: var(--z2); }
+  .zone.z3 { color: var(--z3); background: var(--z3-s); border-color: var(--z3); }
+  .zone .s { font-weight: 400; color: var(--sub); font-size: 12px; }
+
+  /* 표 */
+  .tbl-scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: var(--card); font-size: 13px; }
+  th, td { border: 1px solid var(--border); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--tab); font-weight: 700; white-space: nowrap; }
+  td.c { text-align: center; }
+  .pill { display: inline-block; border-radius: 6px; padding: 0 6px; font-size: 12px; font-weight: 700; border: 1px solid; margin: 1px 2px 1px 0; }
+  .pill.z1 { color: var(--z1); background: var(--z1-s); }
+  .pill.z2 { color: var(--z2); background: var(--z2-s); }
+  .pill.z3 { color: var(--z3); background: var(--z3-s); }
+  .pill.no { color: var(--muted); background: var(--nomail); border-style: dashed; }
+
+  details.act { background: var(--card); border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; }
+  details.act > summary { cursor: pointer; padding: 10px 14px; font-weight: 700; list-style: none; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  details.act > summary::-webkit-details-marker { display: none; }
+  details.act > summary::before { content: "▸"; color: var(--muted); }
+  details.act[open] > summary::before { content: "▾"; }
+  details.act > summary .ep { font-family: ui-monospace, Menlo, Consolas, monospace; font-weight: 400; font-size: 12px; color: var(--muted); }
+  details.act > summary .mc { margin-left: auto; font-weight: 400; font-size: 12px; color: var(--mail-t); }
+  details.act .body { padding: 0 14px 14px; }
+  .grp { font-size: 13px; font-weight: 700; color: var(--sub); margin: 20px 0 4px; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  .toolbar button { border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 8px; padding: 5px 10px; cursor: pointer; font: inherit; font-size: 12.5px; }
+
+  .finding { border: 1px solid var(--border); border-left: 4px solid var(--warn-b); background: var(--card); border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+  .finding.doc { border-left-color: var(--dia-b); }
+  .finding h4 { margin: 0 0 6px; font-size: 14px; }
+  .finding .lbl { font-weight: 700; color: var(--sub); }
+  pre.out { background: var(--code); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font-size: 12px; margin: 6px 0; white-space: pre; }
+  .tag { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 4px; padding: 0 6px; margin-right: 6px; vertical-align: 1px; }
+  .tag.bug { background: var(--bad); color: var(--bad-t); border: 1px solid var(--bad-b); }
+  .tag.doc { background: var(--dia); color: var(--dia-t); border: 1px solid var(--dia-b); }
+  .theme-btn { float: right; border: 1px solid var(--border); background: var(--card); color: var(--text); border-radius: 8px; padding: 4px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+  @media (max-width: 640px) {
+    h1 { font-size: 19px; }
+    .theme-btn { float: none; margin-bottom: 8px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <button class="theme-btn" id="themeBtn" type="button">밝게/어둡게</button>
+  <h1>결재 경로 · 메일 발송 순서도</h1>
+  <p class="lead">문서 유형별·결재 액션별로 <b>실제 코드가 어떻게 동작하는지</b>를 순서도로 옮겼습니다.
+    기준: <code>backend/api/views.py</code> · <code>models.py</code> · <code>mailer.py</code> · <code>system_r.py</code> (2026-12-01).
+    각 상자 아래 회색 글씨가 근거 코드 위치입니다. 문서(docs)와 코드가 다른 곳, 재현 테스트로 확인한 문제는
+    <b>⚠ 확인 필요</b> 탭에 따로 모았습니다(코드는 고치지 않았습니다).</p>
+
+  <div class="card legend">
+    <span><span class="sw" style="background:var(--step);border-color:var(--step-b)"></span>처리</span>
+    <span><span class="sw" style="background:var(--dia);border-color:var(--dia-b)"></span>◆ 판정(분기)</span>
+    <span><span class="sw" style="background:var(--mail);border-color:var(--mail-b)"></span>✉ 메일 발송 (이벤트명 · 수신자 · 제목)</span>
+    <span><span class="sw" style="background:var(--nomail);border-color:var(--line);border-style:dashed"></span>메일 없음</span>
+    <span><span class="sw" style="background:var(--ok);border-color:var(--ok-b)"></span>승인</span>
+    <span><span class="sw" style="background:var(--bad);border-color:var(--bad-b)"></span>반려·삭제</span>
+    <span><span class="sw" style="background:var(--goto);border-color:var(--goto-t)"></span>→ 다른 흐름으로</span>
+    <span><span class="sw" style="background:var(--bad);border-color:var(--warn-b);border-style:dashed"></span>⚠ 확인 필요</span>
+  </div>
+  <p class="muted" style="font-size:12px;margin-top:6px">모든 의뢰서 메일은 발송 직전에 <b>라인별 수신 설정 필터 → MAIL_REDIRECT_TO</b>를 거칩니다
+    ('메일 공통 처리' 탭). 순서도의 수신자는 그 필터 <b>전</b> 대상입니다.</p>
+
+  <nav class="tabs" role="tablist" id="mainTabs"></nav>
+  <main id="panels"></main>
+</div>
+
+<script>
+/* ------------------------------------------------------------------ *
+ * 순서도 노드 생성기 — 데이터만 바꾸면 그림이 바뀐다.
+ * ------------------------------------------------------------------ */
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const S = (t, s, ref) => ({ k: 'step', t, s, ref });
+const START = (t, s, ref) => ({ k: 'start', t, s, ref });
+const M = (ev, to, sj, ref) => ({ k: 'mail', ev, to, sj, ref });
+const MA = (ev, to, sj, ref) => ({ k: 'mail', ev, to, sj, ref, attach: true });
+const NM = (t) => ({ k: 'nomail', t: t || '메일 없음' });
+const NMA = (t) => ({ k: 'nomail', t: t || '메일 없음', attach: true });
+const IF = (t, br, s, ref) => ({ k: 'if', t, br, s, ref });
+const PAR = (t, lanes, s) => ({ k: 'par', t, lanes, s });
+const END = (t, tone) => ({ k: 'end', t, tone: tone || 'ok' });
+const GO = (t) => ({ k: 'goto', t });
+const W = (t) => ({ k: 'warn', t });
+const NOTE = (t) => ({ k: 'note', t });
+const Z = (n, t, s) => ({ k: 'zone', n, t, s });
+
+function refHtml(ref) { return ref ? `<span class="ref">${esc(ref)}</span>` : ''; }
+function nodeHtml(n) {
+  switch (n.k) {
+    case 'start':
+      return `<div class="box start"><div class="t">${esc(n.t)}</div>${n.s ? `<div class="s">${n.s}</div>` : ''}${refHtml(n.ref)}</div>`;
+    case 'step':
+      return `<div class="box"><div class="t">${n.t}</div>${n.s ? `<div class="s">${n.s}</div>` : ''}${refHtml(n.ref)}</div>`;
+    case 'mail':
+      return `<div class="mail"><span class="ev">${esc(n.ev)}</span><div class="to">${n.to}</div>${n.sj ? `<div class="sj">제목: ${esc(n.sj)}</div>` : ''}${refHtml(n.ref)}</div>`;
+    case 'nomail':
+      return `<div class="nomail">${n.t}</div>`;
+    case 'end':
+      return `<div><span class="end ${n.tone}">${n.t}</span></div>`;
+    case 'goto':
+      return `<div class="goto">→ ${n.t}</div>`;
+    case 'warn':
+      return `<div class="warn">⚠ ${n.t}</div>`;
+    case 'note':
+      return `<div class="note">${n.t}</div>`;
+    case 'zone':
+      return `<div class="zone z${n.n}">${esc(n.t)}${n.s ? ` <span class="s">${n.s}</span>` : ''}</div>`;
+    case 'if': {
+      const cols = n.br.length;
+      const brs = n.br.map(([label, nodes]) =>
+        `<div class="br"><span class="bl">${label}</span>${flowHtml(nodes)}</div>`).join('');
+      return `<div class="dia">${n.t}${n.s ? `<div class="s">${n.s}</div>` : ''}${refHtml(n.ref)}</div>
+        <div class="branches-scroll"><div class="branches" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr))">${brs}</div></div>`;
+    }
+    case 'par': {
+      const cols = n.lanes.length;
+      const lanes = n.lanes.map(([h, nodes]) => `<div class="lane"><div class="lh">${h}</div>${flowHtml(nodes)}</div>`).join('');
+      return `<div class="par"><div class="ph">⇉ ${n.t}${n.s ? ` <span class="s">${n.s}</span>` : ''}</div>
+        <div class="branches-scroll"><div class="lanes" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))">${lanes}</div></div></div>`;
+    }
+    default: return '';
+  }
+}
+function flowHtml(nodes) {
+  return `<div class="flow">${(nodes || []).map((n) => `<div class="fn${n.attach ? ' attach' : ''}">${nodeHtml(n)}</div>`).join('')}</div>`;
+}
+
+/* ------------------------------------------------------------------ *
+ * 공통 조각
+ * ------------------------------------------------------------------ */
+const SUBJ_REQ = '[이름님] [결재 요청] {제목}';
+const SUBJ_TEAM = '[결재 요청] {제목}';
+const mailPLs = () => MA('stage_arrival', '지정 PL <b>각자</b> 1통씩', SUBJ_REQ, 'views.py:861 · mailer.py:494');
+const mailSAs = () => MA('stage_arrival', 'SA(영업/기술지원 합의자) <b>각자</b> 1통씩 — 지정했을 때만', SUBJ_REQ, 'views.py:714');
+const mailSubmitted = () => MA('notify_submitted', '통보처 + \'상신 받기\' 켠 TE_P + 작성자 + 공유 그룹 멤버 — <b>합쳐서 1통</b>(중복 1번만)', '[상신 통보] {제목}', 'mailer.py:1502');
+const mailApproved = () => [
+  MA('approved', '이번 회차 결재 참여자 전원(담당자 + 대신 처리한 처리자) + 작성자 + 공유 그룹 멤버 — 1통', '[승인 완료] {제목}', 'views.py:1982 · mailer.py:765'),
+  MA('notify_approved', '통보처 + 작성자 + 공유 그룹 멤버 — 1통 (작성자는 위와 합쳐 2통 받음)', '[결재 완료 통보] {제목}', 'views.py:1983 · mailer.py:1518'),
+];
+const zone1Flow = (purposeNote) => [
+  Z(1, '1구역 — PL 검토 ∥ SA 합의', purposeNote || ''),
+  PAR('병렬 — 지정 PL 전원 AND SA 전원이 합의해야 다음 구역', [
+    ['PL (지정 PL 각자)', [S('합의 <code>peer-approve</code> 또는 수정 후 상신 <code>peer-submit</code>', '', 'views.py:3288 · 3393'), NMA('각자 합의 때는 메일 없음 — 마지막 합의 순간에만 다음 단계 메일')]],
+    ['SA (지정했을 때만)', [S('합의 <code>sales-agree</code>', '예외 구역 값을 기본값과 다르게 바꾼 문서는 SA 지정 또는 미지정 사유가 필수', 'views.py:3341 · 693'), NMA('각자 합의 때는 메일 없음')]],
+  ]),
+  NOTE('PL·SA 중 한 명이라도 반려하면 그 즉시 문서 반려 → \'결재 액션별\' 탭의 [PL·SA 반려]'),
+];
+
+/* ------------------------------------------------------------------ *
+ * 1) 한눈에 보기
+ * ------------------------------------------------------------------ */
+const typeDecision = [
+  START('상신된 의뢰서', '판정 값: <code>detail.request_purpose</code>, <code>detail.other_purpose</code>'),
+  IF('요청 목적(request_purpose)은?', [
+    ['\'Only MAP\'', [S('Only MAP 경로', '<code>is_only_map()</code>', 'models.py:235'), GO('Only MAP 탭')]],
+    ['\'MAP 삭제\'', [S('MAP 삭제 경로', '<code>is_map_delete_edit()</code>', 'models.py:244'), GO('MAP 삭제 탭')]],
+    ['\'ADI CD 변경\'', [S('ADI CD 변경 경로', '<code>is_adi_cd_change()</code>', 'models.py:255'), GO('ADI CD 변경 탭')]],
+    ['그 외', [
+      IF('기타 목적(other_purpose)이 \'Overlay만 변경\'(구 값 \'Overlay 변경\' 포함) <b>단 하나</b>인가?', [
+        ['예', [S('일반 + Overlay만 변경 단독', '<code>skip_j_stage()</code> = <code>skip_r_stage()</code> — R·J 없음', 'models.py:352 · 372'), GO('Overlay만 변경 탭')]],
+        ['아니오 (함께 고른 목적 있음 포함)', [S('일반 경로'), GO('일반 탭')]],
+      ]),
+    ]],
+  ], '판정 순서는 PL 전원 합의 시점의 <code>_open_stage_after_pl</code> 와 같다', 'views.py:3223'),
+];
+
+const overviewHtml = () => `
+  <h2>문서 유형 판정</h2>
+  <div class="card">${flowHtml(typeDecision)}</div>
+  <h2>문서 유형별 구역 구성 (코드 기준)</h2>
+  <div class="tbl-scroll"><table>
+    <tr><th>문서 유형</th><th>1구역</th><th>2구역</th><th>3구역</th><th>승인 조건</th><th>근거</th></tr>
+    <tr><td><b>일반</b></td><td><span class="pill z1">PL</span><span class="pill z1">SA</span></td>
+      <td><span class="pill z2">R(→RV)</span><span class="pill z2">RS</span></td>
+      <td><span class="pill z3">P(→PV)</span><span class="pill z3">J</span><span class="pill z3">O</span><span class="pill z3">E(→EV)</span><span class="pill z3">RA</span></td>
+      <td>P+PV 전원 · J(생략 시 통과) · O(생략 시 통과) · E+EV 전원(있을 때) · RA 전원</td><td class="ref">views.py:1942–1963</td></tr>
+    <tr><td><b>Only MAP</b></td><td><span class="pill z1">PL</span><span class="pill z1">SA</span></td>
+      <td><span class="pill z2">R(→RV)</span><span class="pill z2">RS</span></td>
+      <td><span class="pill z3">RA</span> 만</td>
+      <td>RA 전원 (후결자 0명이면 2구역 합의 자체를 400으로 막음)</td><td class="ref">views.py:1799 · 1935 · 3138</td></tr>
+    <tr><td><b>MAP 삭제</b></td><td><span class="pill z1">PL</span><span class="pill z1">SA</span></td>
+      <td><span class="pill z3">P(→PV)</span><span class="pill z3">J</span><span class="pill z3">O</span> <span class="muted">(코드상 2구역)</span></td>
+      <td><span class="pill z2">R(→RV)</span> <span class="muted">(RS 없음)</span></td>
+      <td>R+RV 전원 (E·RA 없음 — 고정 후결자도 없음)</td><td class="ref">views.py:1881–1898 · 3011–3077</td></tr>
+    <tr><td><b>ADI CD 변경</b></td><td><span class="pill z1">PL</span><span class="pill z1">SA</span></td>
+      <td><span class="pill no">없음</span></td>
+      <td><span class="pill z3">P(→PV)</span><span class="pill z3">J</span></td>
+      <td>P+PV 전원 · J (R·O·E·RA 없음)</td><td class="ref">views.py:1938 · 3079–3118</td></tr>
+    <tr><td><b>일반 + Overlay만 변경 단독</b></td><td><span class="pill z1">PL</span><span class="pill z1">SA</span></td>
+      <td><span class="pill no">없음</span></td>
+      <td><span class="pill z3">P(→PV)</span><span class="pill z3">O</span><span class="pill z3">E(→EV)</span><span class="pill z3">RA</span></td>
+      <td>일반과 같고 J는 항상 통과로 봄</td><td class="ref">views.py:1947 · 3245</td></tr>
+  </table></div>
+  <p class="muted" style="font-size:12px">· <b>SA</b>: 코드는 문서 유형으로 SA를 막지 않습니다(<code>detail.sales_agreers</code>가 있으면 어느 유형이든 생성).
+    CLAUDE.md 표는 Only MAP·MAP 삭제·ADI CD의 1구역을 'PL'로만 적고 있습니다 — 화면에서 이 유형에 SA 입력이 나타나는지는 확인하지 못했습니다(⚠ 탭 D-4).<br>
+    · 구역 번호는 CLAUDE.md 표 기준입니다. MAP 삭제는 CLAUDE.md에서 'P·J·O·R 모두 3구역'으로 부르지만, 코드(<code>pause_zones</code>)는 P·J·O를 두 번째, R을 세 번째 묶음으로 나눠 순서대로 진행합니다.</p>
+
+  <h2>회차가 바뀔 때 단계가 빠지는 규칙</h2>
+  <div class="tbl-scroll"><table>
+    <tr><th>규칙</th><th>적용 유형</th><th>언제 판정</th><th>조건</th><th>결과</th><th>근거</th></tr>
+    <tr><td>R 생략 (Case T)</td><td>일반 (Overlay 단독 포함)</td><td>재상신·의뢰자 재상신 시 판정 → PL 전원 합의 시 적용</td>
+      <td>최근 반려 단계가 P·J·O·E 또는 추가 후결자 <b>이고</b> MAP 정보·Jayer·라인~process_id가 반려 때와 같음<br>(R 반려·고정 후결자 반려·PL/SA 반려는 생략 안 함)</td>
+      <td>2구역(R·RS) 없이 3구역 바로 생성</td><td class="ref">views.py:873 · 1040 · 3241</td></tr>
+    <tr><td>O 재합의 생략 (Case U)</td><td>일반 · Overlay 단독 · MAP 삭제</td><td>O를 만들 시점</td>
+      <td>O가 있었던 직전 회차에서 O가 <b>합의</b>였고, 그 회차 반려 스냅샷과 Oayer·MAP 정보·Partial Shot·TBV/TLV가 같음</td>
+      <td>O 단계·O 도착 메일 없음, O는 완료로 간주</td><td class="ref">views.py:953 · 1953</td></tr>
+    <tr><td>J/O 표 내용으로 생략 (Case V)</td><td>일반 · Overlay 단독</td><td>3구역 생성 시점</td>
+      <td>저장된 J(O) 표가 전부 '자동 미진행' 키워드 행이거나 0행 <b>이고</b> 마스터 DB 재조회 결과도 같음 (조회 실패 시 생략 안 함)</td>
+      <td>J(O) 단계·도착 메일 없음, 완료로 간주</td><td class="ref">views.py:920 · 3145 · 3158</td></tr>
+    <tr><td>E 생성</td><td>일반 · Overlay 단독</td><td>3구역 생성 시점</td>
+      <td>활성(st≠X) J-layer 행의 pp에 'plel'(대소문자 무관)이 하나라도 있음</td>
+      <td>없으면 E·EV 없음</td><td class="ref">models.py:382 · views.py:3168</td></tr>
+  </table></div>
+`;
+
+/* ------------------------------------------------------------------ *
+ * 2) 문서 유형별 전체 흐름
+ * ------------------------------------------------------------------ */
+const submitHead = () => [
+  START('상신 (submit) / 재상신 (resubmit · requester-resubmit)', '검증 통과 → 상태 \'검토중\' → 이번 회차 PL·SA 단계 생성', 'views.py:782 · 986 · 1101'),
+  mailPLs(), mailSAs(), mailSubmitted(),
+];
+
+const lanesP = () => ['P (PHPSI) — 4영업일', [
+  MA('stage_arrival', 'TE_P 팀 전원', SUBJ_TEAM, 'mailer.py:507'),
+  S('검토중 선점 <code>claim-step</code>', '선점·선점 취소는 메일 없음', 'views.py:2293'),
+  S('담당자 합의 (+ 검토자 PV 선택 지정)', 'PV는 같은 요청으로 생성', 'views.py:1841 · 2160'),
+  MA('stage_arrival', '지정한 PV <b>각자</b> (지정했을 때만)', SUBJ_REQ),
+  S('PV 전원 합의 → P 완료'),
+  MA('notify_p_completed', 'TE_O 1통 + TE_J 1통 (팀별 분리. J가 결재선에 없으면 TE_O만)', '[P 단계 완료 통보] {제목}', 'views.py:2999 · mailer.py:1530'),
+]];
+const lanesJ = (canSkipByPurpose) => ['J (JOB) — 6영업일', [
+  IF('J를 만드는가?', [
+    ['만듦', [MA('stage_arrival', 'TE_J 팀 전원', SUBJ_TEAM), S('검토 항목 채움 (fill_from_master)')]],
+    ['안 만듦', [S(canSkipByPurpose ? 'Overlay만 변경 단독 · 또는 Case V(J 표 전부 키워드/0행)' : 'Case V(J 표 전부 키워드/0행)', '최종 판정에서 J는 완료로 간주')]],
+  ], '', 'views.py:3158'),
+  S('검토중 선점 → 합의', '같은 팀이면 선점자 아닌 사람도 합의 가능'),
+]];
+const lanesO = () => ['O (OVL) — 6영업일', [
+  IF('O를 만드는가?', [
+    ['만듦', [MA('stage_arrival', 'TE_O 팀 전원', SUBJ_TEAM)]],
+    ['안 만듦', [S('Case U(재합의 생략) · 또는 Case V(O 표 전부 키워드/0행)', '최종 판정에서 O는 완료로 간주')]],
+  ], '', 'views.py:3145'),
+  S('검토중 선점 → 합의'),
+]];
+const lanesE = () => ['E (MASK) — 6영업일', [
+  IF('J-layer pp에 plel 있음?', [
+    ['예', [
+      MA('stage_arrival', 'TE_E 팀 전원', SUBJ_TEAM),
+      S('검토중 선점 → 합의 시 <b>EV 1명 이상 필수</b>', '없으면 400 (쓰기 전에 검사)', 'views.py:1819'),
+      MA('stage_arrival', '지정한 EV <b>각자</b>', SUBJ_REQ),
+      S('EV 전원 합의 → E 완료'),
+    ]],
+    ['아니오', [S('E·EV 만들지 않음')]],
+  ], '', 'views.py:3168'),
+]];
+const lanesRA = () => ['RA (후결자) — 6영업일', [
+  S('고정 후결자 1명 + 추가 후결자(detail.post_approvers)', '고정 = <code>POST_APPROVER_LOGINID</code>', 'mailer.py:457'),
+  MA('stage_arrival', '고정 후결자', '[후결 요청] {제목}'),
+  MA('stage_arrival', '추가 후결자 <b>각자</b>', SUBJ_REQ),
+  S('후결자 전원 각자 합의'),
+]];
+
+const zone3General = (overlay) => [
+  Z(3, '3구역 — 병렬', overlay ? 'R 없이 PL(+SA) 전원 합의 순간 생성 · 기한 기준일 = 마지막 PL/SA 합의일' : '2구역 마지막 합의 순간 생성 · 기한 기준일 = 그 합의일'),
+  S('<code>_advance_to_parallel</code> — 아래 단계를 한 번에 생성', '', 'views.py:3120'),
+  PAR(overlay ? '병렬 — J 없음' : '병렬 — 모두 끝나야 승인', overlay
+    ? [lanesP(), lanesO(), lanesE(), lanesRA()]
+    : [lanesP(), lanesJ(false), lanesO(), lanesE(), lanesRA()]),
+  IF('J 또는 O가 합의되는 순간: J·O 모두 완료(생략 포함) <b>그리고</b> 이번 회차 2구역 완료?', [
+    ['예', [MA('notify_rjo_completed', 'TE_P 팀 전원', '[R/J/O 완료 통보] {제목}', 'views.py:1972 · mailer.py:1552')]],
+    ['아니오', [NMA(overlay ? 'R이 없어 2구역 완료가 항상 거짓 → <b>보내지 않음</b>' : '메일 없음 (R 생략 회차·J와 O 모두 생략 회차도 여기)')]],
+  ]),
+  IF('합의 순간 최종 판정: P(+PV) · J · O · E(+EV) · RA 모두 완료?', [
+    ['예', [END('승인 (approved)'), ...mailApproved()]],
+    ['아니오', [S('검토중 유지'), NMA()]],
+  ], 'P·PV·J·O·E·EV·RA 중 누가 합의해도 이 판정을 돈다', 'views.py:1916–1983'),
+];
+
+const zone2Standard = () => [
+  Z(2, '2구역 — R(→RV) ∥ System R'),
+  S('R 단계 + System R(RS) 단계 생성', 'RS는 담당자 없음 · 도착 메일 없음', 'views.py:3249–3259'),
+  MA('stage_arrival', 'TE_R 팀 전원 (담당자 미지정 상태)', SUBJ_TEAM),
+  PAR('병렬 — R(+RV)와 RS가 모두 합의해야 다음 구역', [
+    ['R — 사람', [
+      S('담당자 지정 <code>assign-step</code>', '검토자 RV를 함께 고를 수 있음(TE_R)', 'views.py:2052'),
+      MA('stage_arrival', '지정된 R 담당자 1명', SUBJ_REQ),
+      NMA('RV는 이 시점엔 메일 없음'),
+      S('R 담당자 합의'),
+      IF('RV 지정됨?', [
+        ['예', [MA('stage_arrival', 'RV 1명', SUBJ_REQ, 'views.py:1907'), S('RV 합의 → R 완료')]],
+        ['아니오', [S('R 완료')]],
+      ]),
+    ]],
+    ['RS — System R (자동)', [
+      S('MAP 이름 동기화(10분 주기) 직후 판정', '검토중 아님·철회/중단 확인 대기 중이면 건너뜀', 'scheduler.py:811 · system_r.py:335'),
+      IF('판정 결과', [
+        ['합의', [S('RS 합의')]],
+        ['보류 (AAA5·AAA6 불일치)', [S('RS 대기 유지 + 보류 의견'),
+          MA('system_r_hold', 'R 담당자 + RV (R 미지정이면 TE_R 팀 전원) · <b>RS 단계당 1번만</b>', '[System R 확인 필요] {제목}', 'system_r.py:318 · mailer.py:1461'),
+          S('다음 주기에 다시 판정')]],
+        ['반려 (AAA4 등 불일치)', [END('문서 반려', 'bad'), GO('반려 메일 — 제목 [반려] [System R] {제목}')]],
+        ['판정 불가', [S('MAP 이름 행·값 없음 → 다음 주기')]],
+      ]),
+      NOTE('MASTER는 결재 화면에서 RS를 직접 합의·반려할 수 있음'),
+    ]],
+  ]),
+  W('R 합의가 끝나고 RS만 대기(보류 포함)인 동안에는 의뢰자가 <b>철회·중단 요청을 할 수 없음</b> (400 \'진행 중인 결재 단계가 없습니다\') — 재현 확인, ⚠ 탭 F-3'),
+];
+
+const typeFlows = {
+  general: {
+    label: '일반',
+    nodes: [
+      ...submitHead(),
+      ...zone1Flow(),
+      IF('마지막 PL/SA 합의 순간: 이번 회차가 R 생략 회차(Case T)인가?', [
+        ['예 — 재상신 때 생략 판정됨', [S('2구역(R·RS) 만들지 않음 → <b>아래 2구역을 건너뛰고</b> 3구역으로', 'r_skip_round 1회용 플래그 소진'), NMA('TE_R 메일 없음 · 반려 메일 수신자에서도 TE_R 제외')]],
+        ['아니오 (기본)', [S('아래 2구역으로')]],
+      ], '', 'views.py:3241'),
+      ...zone2Standard(),
+      ...zone3General(false),
+    ],
+  },
+  onlymap: {
+    label: 'Only MAP',
+    nodes: [
+      ...submitHead(),
+      ...zone1Flow(),
+      S('PL·SA 전원 합의 → 2구역 생성 (Case T R 생략은 Only MAP에 적용 안 됨)', '', 'views.py:889'),
+      ...zone2Standard(),
+      IF('2구역 마지막 합의(R/RV/RS) 시점: 후결자가 1명 이상인가?', [
+        ['아니오', [END('400 — 합의 자체를 막음', 'bad'), NMA()]],
+        ['예', [
+          Z(3, '3구역 — RA만'),
+          S('RA(고정 + 추가) 생성 — P·J·O·E는 만들지 않음', '', 'views.py:3138 · 3176'),
+          MA('stage_arrival', '고정 후결자', '[후결 요청] {제목}'),
+          MA('stage_arrival', '추가 후결자 각자', SUBJ_REQ),
+          IF('RA 합의 순간: RA 전원 합의?', [
+            ['예', [END('승인 (approved)'), ...mailApproved()]],
+            ['아니오', [NMA()]],
+          ], '', 'views.py:1935'),
+        ]],
+      ], '', 'views.py:1799'),
+      NOTE('P·J·O가 없으므로 notify_p_completed·notify_rjo_completed는 발생하지 않음'),
+    ],
+  },
+  mapdelete: {
+    label: 'MAP 삭제',
+    nodes: [
+      ...submitHead(),
+      ...zone1Flow(),
+      Z(3, '2번째 묶음 — P(→PV) ∥ J ∥ O', '코드 pause_zones 기준 2번째 구역'),
+      S('PL·SA 전원 합의 순간 P·J·O 동시 생성 (기한 모두 6영업일)', 'O는 Case U면 생략 · Case V(표 내용 생략)는 적용 안 됨', 'views.py:3011'),
+      MA('stage_arrival', 'TE_P 팀 전원 / TE_J 팀 전원 / TE_O 팀 전원 — <b>각 1통</b>', SUBJ_TEAM),
+      PAR('병렬 — 셋 다 끝나야 R 생성', [
+        ['P', [S('선점 → 합의 (+PV)'), MA('stage_arrival', 'PV 각자 (지정 시)', SUBJ_REQ), S('P(+PV) 완료'),
+          MA('notify_p_completed', 'TE_O 1통 + TE_J 1통', '[P 단계 완료 통보] {제목}', 'views.py:1893')]],
+        ['J', [S('선점 → 합의')]],
+        ['O', [S('선점 → 합의', 'Case U로 생략됐으면 완료로 간주', 'views.py:3049')]],
+      ]),
+      Z(2, '마지막 묶음 — R(→RV) 단독', 'System R(RS) 없음'),
+      S('P·J·O 마지막 합의 순간 R 생성', '', 'views.py:3062'),
+      MA('stage_arrival', 'TE_R 팀 전원', SUBJ_TEAM),
+      S('R 담당자 지정 (RV 선택)', '', 'views.py:2052'),
+      MA('stage_arrival', 'R 담당자 1명', SUBJ_REQ),
+      S('R 합의'),
+      IF('RV 지정됨?', [
+        ['예', [MA('stage_arrival', 'RV 1명', SUBJ_REQ, 'views.py:1889'), S('RV 합의')]],
+        ['아니오', [S('—')]],
+      ]),
+      END('승인 (approved) — E·RA 없음'),
+      ...mailApproved(),
+      NOTE('notify_rjo_completed는 이 경로에 없음(별도 분기)'),
+    ],
+  },
+  adicd: {
+    label: 'ADI CD 변경',
+    nodes: [
+      ...submitHead(),
+      ...zone1Flow(),
+      Z(3, '3구역 — P(→PV) ∥ J', '2구역 없음 · R·O·E·RA 없음'),
+      S('PL·SA 전원 합의 순간 P·J 동시 생성 (기한 6영업일)', '', 'views.py:3079'),
+      MA('stage_arrival', 'TE_P 팀 전원 / TE_J 팀 전원 — <b>각 1통</b>', SUBJ_TEAM),
+      PAR('병렬 — 둘 다 끝나야 승인', [
+        ['P', [S('선점 → 합의 (+PV)'), MA('stage_arrival', 'PV 각자 (지정 시)', SUBJ_REQ), S('P(+PV) 완료'),
+          MA('notify_p_completed', 'TE_O 1통 + TE_J 1통', '[P 단계 완료 통보] {제목}', 'views.py:1923'),
+          W('O 단계가 없는 문서인데 <b>TE_O에게도 P 완료 통보</b>가 감 — 재현 확인, ⚠ 탭 F-5')]],
+        ['J', [S('선점 → 합의')]],
+      ]),
+      IF('합의 순간: P(+PV)·J 모두 완료?', [
+        ['예', [END('승인 (approved)'), ...mailApproved()]],
+        ['아니오', [NMA()]],
+      ], '', 'views.py:1938 · 3103'),
+    ],
+  },
+  overlay: {
+    label: 'Overlay만 변경 단독',
+    nodes: [
+      ...submitHead(),
+      ...zone1Flow('기타 목적이 \'Overlay만 변경\' 하나뿐'),
+      S('PL·SA 전원 합의 순간 — R·RS 만들지 않고 곧바로 3구역', 'TE_R 도착 메일 없음 · 반려 메일 수신자에서도 TE_R 제외', 'views.py:3245 · mailer.py:174'),
+      NOTE('이미 R step이 생성돼 있던(배포 전) 회차는 R을 그대로 거침'),
+      ...zone3General(true),
+    ],
+  },
+};
+
+/* ------------------------------------------------------------------ *
+ * 3) 결재 액션별
+ * ------------------------------------------------------------------ */
+const validations = '중복 상신(최초 상신만) · 지정 PL(같은 지역 PL, 본인 불가) · Bb 매핑 · 참조 요청서 st · 자동 미진행 키워드 행 · 레이어 필터 행 · 후결자 필수(C가문·연구소) · 예외 구역 기본값 · SA 필수/사유';
+const openNext = () => IF('이번 회차 PL 전원 AND SA 전원 합의 완료?', [
+  ['아니오', [S('검토중 유지'), NMA()]],
+  ['예', [IF('문서 유형?', [
+    ['MAP 삭제', [S('P·J·O 생성 (O는 Case U면 생략)'), MA('stage_arrival', 'TE_P / TE_J / TE_O 팀 — 각 1통', SUBJ_TEAM)]],
+    ['ADI CD 변경', [S('P·J 생성'), MA('stage_arrival', 'TE_P / TE_J 팀 — 각 1통', SUBJ_TEAM)]],
+    ['일반 · Overlay 단독<br>(R 생략 회차 / Overlay 단독)', [S('3구역 바로 생성'), MA('stage_arrival', 'TE_P · TE_J · TE_O · TE_E 팀 각 1통(생성된 단계만) + 후결자 각자', '팀: [결재 요청] / 고정 후결자: [후결 요청]')]],
+    ['일반 · Only MAP (기본)', [S('R + RS 생성'), MA('stage_arrival', 'TE_R 팀 전원', SUBJ_TEAM), NMA('RS는 메일 없음')]],
+  ], '', 'views.py:3223')]],
+], '', 'views.py:3278');
+
+const rejectMailFlow = (who) => [
+  END('문서 반려 (rejected)', 'bad'),
+  S('반려 이력 스냅샷 적재 (이력 조회 \'반려\' 탭)', '', 'rejection_snapshots.create_from_reject'),
+  ...who,
+];
+
+const actions = [
+  { grp: '상신', items: [
+    { id: 'submit', name: '최초 상신', ep: 'POST submit/', mc: '✉ PL·SA 각자 + 상신 통보', nodes: [
+      START('임시저장 문서', '권한: 작성자 · 공유 그룹 멤버 · MASTER', 'views.py:782'),
+      IF('검증 통과?', [
+        ['실패', [END('400', 'bad'), NMA('DB 변경 없음 · 메일 없음')]],
+        ['통과', [S('지역(국내/해외) 확정 → 상태 \'검토중\' · 1회차 PL·SA 단계 생성'), mailPLs(), mailSAs(), mailSubmitted()]],
+      ], validations),
+    ]},
+    { id: 'resubmit', name: '반려 후 재상신', ep: 'POST resubmit/', mc: '✉ 상신과 같음', nodes: [
+      START('반려 문서', '권한: 의뢰자 · 지정 PL · 공유 그룹 멤버 · MASTER / 철회 확인 대기 중이면 400', 'views.py:986'),
+      IF('검증 통과? (중복 상신 검사는 없음)', [
+        ['실패', [END('400', 'bad'), NMA()]],
+        ['통과', [
+          IF('R 생략 판정 (일반 경로만)', [
+            ['최근 반려 = R · 고정 후결자 · PL · SA', [S('생략 안 함')]],
+            ['최근 반려 = P·J·O·E · 추가 후결자', [IF('MAP 정보·Jayer 내용·라인~process_id가 반려 때와 같음?', [
+              ['같음', [S('새 회차에 r_skip_round 기록', 'PL 전원 합의 때 R 없이 3구역')]],
+              ['다름', [S('생략 안 함')]],
+            ], 'CC 적용 여부는 비교 제외 · Jayer는 순서·sortOrder 무시', 'views.py:873')]],
+          ]),
+          S('새 회차(max+1) PL·SA 생성 · 검토 항목 확인 상태 초기화 · 이전 회차는 이력 보존', '', 'views.py:1042'),
+          mailPLs(), mailSAs(), mailSubmitted(),
+        ]],
+      ], validations.replace('중복 상신(최초 상신만) · ', '')),
+    ]},
+    { id: 'reqresubmit', name: '의뢰자 재상신 (PL 검토 중 수정)', ep: 'POST requester-resubmit/', mc: '✉ 상신과 같음', nodes: [
+      START('검토중 문서 — 아직 PL 단계(다음 단계 미생성)', '권한: 의뢰자 · 공유 그룹 멤버', 'views.py:1101'),
+      S('검증 · R 생략 판정 — 재상신과 같음'),
+      S('새 회차 PL·SA 생성 — 이전 회차 합의는 무효(이력)'),
+      mailPLs(), mailSAs(), mailSubmitted(),
+    ]},
+  ]},
+  { grp: '1구역 (PL·SA)', items: [
+    { id: 'plagree', name: 'PL 합의 · SA 합의 · PL 수정 후 상신', ep: 'POST peer-approve/ · sales-agree/ · peer-submit/', mc: '✉ 마지막 합의일 때만', nodes: [
+      START('본인 PL/SA 단계 합의', 'MASTER는 step_id로 대신 처리 · 수정 후 상신은 의견 앞에 [수정 후 상신]', 'views.py:3261'),
+      openNext(),
+    ]},
+    { id: 'plreject', name: 'PL 반려 · SA 반려', ep: 'POST peer-reject/ · sales-reject/', mc: '✉ 반려 (수신자 다름)', nodes: [
+      START('본인 PL/SA 단계 반려', '', 'views.py:3309 · 3362'),
+      ...rejectMailFlow([
+        IF('누가 반려했나?', [
+          ['PL', [MA('rejected', '작성자 + 공유 그룹 + 이번 회차 기합의자 + <b>아직 결정 안 한 다른 지정 PL</b> — 1통', '[반려] {제목}', 'mailer.py:700'),
+            NMA('팀 메일 없음 · <b>대기 중인 SA는 받지 못함</b>')]],
+          ['SA', [MA('rejected', '개인 1통: 작성자 + 공유 그룹 + 기합의자 + <b>(고정) 후결자</b> + 다른 SA', '[반려] {제목}', 'mailer.py:707'),
+            MA('rejected', '+ 팀별 각 1통: <b>TE_R · TE_P · TE_J · TE_O · (TE_E)</b> — 아직 시작도 안 한 팀', '[반려] {제목}'),
+            NMA('<b>대기 중인 다른 지정 PL은 받지 못함</b>')]],
+        ]),
+        W('같은 1구역인데 PL 반려와 SA 반려의 수신자가 크게 다름 — 재현 확인, ⚠ 탭 F-4'),
+      ]),
+    ]},
+    { id: 'route', name: '결재 경로 변경', ep: 'POST change-route/', mc: '✉ 추가·제외된 사람', nodes: [
+      START('PL·SA·후결자·통보처 변경', '권한: 의뢰자 · 공유 그룹 · MASTER / PL·SA는 PL 단계가 끝나기 전에만', 'views.py:3567'),
+      IF('무엇을 바꿨나?', [
+        ['PL · SA', [S('추가된 사람 단계 생성 · 제외된 사람 단계 삭제', '변경 후 대기 PL/SA가 0명이 되면 400'),
+          MA('stage_arrival', '새로 추가된 PL·SA 각자', SUBJ_REQ),
+          MA('route_member_removed', '제외된 PL·SA 각자', '[결재선 제외] …')]],
+        ['후결자 (RA 단계 생성 후)', [S('RA 단계 추가·삭제 (고정 후결자 제외)'),
+          MA('stage_arrival', '추가된 후결자 각자', SUBJ_REQ),
+          MA('post_approver_removed', '제외된 후결자 각자', '[후결자 제외] …'),
+          W('대기 후결자를 빼서 남은 단계가 모두 끝난 상태가 되면 승인 판정이 다시 돌지 않을 수 있음 — 같은 구조의 remove-post-approver는 재현 확인(F-2), 이 경로는 <b>확인하지 못함</b>')]],
+        ['후결자 (R 합의 전) · 통보처', [S('detail 값만 갱신'), NMA()]],
+      ]),
+    ]},
+  ]},
+  { grp: '2구역 (R·RV·System R)', items: [
+    { id: 'assign', name: 'R 담당자 지정 (+RV)', ep: 'POST assign-step/ (agent=R)', mc: '✉ R 담당자', nodes: [
+      START('R 대기 단계', '권한: TE_R · MASTER (P·J·O·E는 검토중 방식이라 403)', 'views.py:2052'),
+      S('담당자 저장 · 검토중 시각 기록'),
+      MA('stage_arrival', '지정된 R 담당자 1명', SUBJ_REQ, 'views.py:2099'),
+      S('기존 RV 삭제 → RV 고르면 새로 생성 (메일 없음)'),
+      W('담당자 = 검토자로 보내면 <b>400인데 담당자 저장·도착 메일·기존 RV 삭제는 그대로 남음</b> — 재현 확인, ⚠ 탭 F-1'),
+    ]},
+    { id: 'ragree', name: 'R · RV 합의', ep: 'POST approve-step/ (agent=R|RV)', mc: '✉ RV 또는 다음 구역', nodes: [
+      START('R/RV 합의', 'RV는 R 합의 후에만', 'views.py:1783'),
+      IF('문서 유형?', [
+        ['MAP 삭제', [IF('R 합의 + RV 있음?', [['예', [MA('stage_arrival', 'RV 1명', SUBJ_REQ)]], ['아니오', [S('—')]]]),
+          IF('R(+RV) 완료?', [['예', [END('승인'), ...mailApproved()]], ['아니오', [NMA()]]], '', 'views.py:1890')]],
+        ['일반 · Only MAP', [
+          IF('R 합의이고 RV 대기 중?', [
+            ['예', [MA('stage_arrival', 'RV 1명', SUBJ_REQ, 'views.py:1907'), S('검토중 유지')]],
+            ['아니오', [IF('R(+RV) AND RS 모두 합의?', [
+              ['예', [GO('3구역 생성 (일반: P·J·O·E·RA 팀/개인 메일 · Only MAP: 후결자 메일)')]],
+              ['아니오 (RS 대기)', [S('검토중 유지'), NMA('RS 판정 후 그 시점에 3구역 생성')]],
+            ], '', 'views.py:2989')]],
+          ]),
+        ]],
+      ]),
+    ]},
+    { id: 'systemr', name: 'System R 자동 판정', ep: 'scheduler → system_r.judge_pending()', mc: '✉ 보류·반려', nodes: [
+      START('10분마다 MAP 이름 동기화 직후', '현재 회차 RS가 대기인 검토중 문서만', 'scheduler.py:811'),
+      IF('철회·중단 요청 확인 대기 중?', [
+        ['예', [S('건너뜀'), NMA()]],
+        ['아니오', [IF('판정', [
+          ['합의', [S('RS 합의'), GO('R(+RV)도 끝났으면 3구역 생성')]],
+          ['보류', [S('RS 대기 + 보류 의견'), MA('system_r_hold', 'R 담당자 + RV (없으면 TE_R 팀) · RS 단계당 1번', '[System R 확인 필요] {제목}')]],
+          ['반려', [END('문서 반려', 'bad'), MA('rejected', '반려 메일 규칙과 같음 (아래 \'단계 반려\')', '[반려] [System R] {제목}')]],
+          ['판정 불가', [S('다음 주기'), NMA()]],
+        ], '', 'system_r.py:249')]],
+      ]),
+    ]},
+  ]},
+  { grp: '3구역 (P·J·O·E·RA)', items: [
+    { id: 'claim', name: '검토중 선점 · 취소', ep: 'POST claim-step/ · unclaim-step/', mc: '메일 없음', nodes: [
+      START('J·O·E·P 대기 단계', '먼저 누른 1명이 담당자 · 취소는 선점자 본인/MASTER', 'views.py:2293 · 2337'),
+      NM('선점·취소 모두 메일 없음 (잦은 클릭이라 범위 제외 — 2026-09 결정)'),
+    ]},
+    { id: 'pagree', name: 'P · PV 합의', ep: 'POST approve-step/ (agent=P|PV)', mc: '✉ PV / P 완료 통보', nodes: [
+      START('P 담당자 합의 (+ reviewer_loginids)', '같은 팀이면 선점자 아니어도 가능 · PV는 P 합의 후에만', 'views.py:1841'),
+      IF('PV를 함께 지정?', [['예', [MA('stage_arrival', 'PV 각자', SUBJ_REQ)]], ['아니오', [S('—')]]]),
+      IF('P + PV 전원 완료?', [
+        ['예', [MA('notify_p_completed', 'TE_O 1통 + TE_J 1통 (J가 결재선에 없으면 TE_O만)', '[P 단계 완료 통보] {제목}')]],
+        ['아니오', [NMA()]],
+      ], '', 'views.py:2999'),
+      GO('최종 승인 판정 (아래 \'J·O·E·EV·RA 합의\'와 같은 판정)'),
+    ]},
+    { id: 'eagree', name: 'E · EV 합의 / EV 추가·제거', ep: 'POST approve-step/ (agent=E|EV) · add-ev-reviewer/ · remove-ev-reviewer/', mc: '✉ EV 각자', nodes: [
+      START('E 담당자 합의', 'EV 1명 이상 필수 (없으면 400)', 'views.py:1819'),
+      MA('stage_arrival', '지정한 EV 각자', SUBJ_REQ),
+      S('EV 추가 (TE_E·MASTER, E 합의 후)', '', 'views.py:2189'),
+      MA('stage_arrival', '추가된 EV 1명', SUBJ_REQ),
+      S('EV 제거 (대기 EV만, 최소 1명 유지)', '', 'views.py:2244'),
+      NMA('EV 제거는 메일 없음'),
+      GO('최종 승인 판정'),
+    ]},
+    { id: 'final', name: 'J · O · E · EV · RA 합의 (최종 판정)', ep: 'POST approve-step/', mc: '✉ 완료 시에만', nodes: [
+      START('병렬 단계 합의', 'RA·PV·EV는 본인 단계만(MASTER 예외)', 'views.py:1916'),
+      IF('문서 유형별 승인 조건', [
+        ['Only MAP', [S('RA 전원')]],
+        ['ADI CD 변경', [S('P(+PV) · J')]],
+        ['일반 · Overlay 단독', [S('P(+PV) · J(없으면 통과) · O(생략이면 통과) · E(+EV, 있을 때) · RA 전원')]],
+      ]),
+      IF('(일반) J/O 합의 순간 J·O·2구역 모두 완료?', [
+        ['예', [MA('notify_rjo_completed', 'TE_P 팀 전원', '[R/J/O 완료 통보] {제목}')]],
+        ['아니오', [NMA()]],
+      ], '', 'views.py:1972'),
+      IF('승인 조건 충족?', [
+        ['예', [END('승인 (approved)'), ...mailApproved()]],
+        ['아니오', [S('검토중 유지'), NMA('개별 합의는 메일 없음')]],
+      ]),
+    ]},
+    { id: 'pa', name: '후결자 추가 · 제거', ep: 'POST add-post-approver/ · remove-post-approver/', mc: '✉ 추가·제거된 본인', nodes: [
+      START('검토중 문서', '권한: 의뢰자 · 공유 그룹 · MASTER / 철회·중단 확인 대기 중이면 막힘', 'views.py:3871 · 3933'),
+      IF('추가 / 제거', [
+        ['추가', [S('RA 단계 생성 (고정 후결자 중복 불가 · 형제 RA 없으면 R 합의 후에만)'), MA('stage_arrival', '추가된 후결자 1명', SUBJ_REQ)]],
+        ['제거', [S('대기 RA만 · 고정 후결자 불가 · Only MAP은 최소 1명 · C가문/연구소는 추가 후결자 최소 1명'),
+          MA('post_approver_removed', '제거된 후결자 본인', '[이름님] [후결자 제외] …'),
+          W('남은 단계가 모두 끝난 상태에서 마지막 대기 후결자를 빼면 <b>승인 판정이 돌지 않아 \'검토중\'에 영구 정지</b>(대기 단계 0개) — 재현 확인, ⚠ 탭 F-2')]],
+      ]),
+    ]},
+  ]},
+  { grp: '반려', items: [
+    { id: 'reject', name: '단계 반려 (PL·SA 외 전부)', ep: 'POST reject-step/ · System R · 변경 감지 자동 반려', mc: '✉ 개인 1통 + 남은 팀별', nodes: [
+      START('R·RV·RS·P·PV·J·O·E·EV·RA 중 하나가 반려', '', 'views.py:1992'),
+      ...rejectMailFlow([
+        MA('rejected', '<b>개인 1통</b>: 작성자 + 공유 그룹 + 이번 회차 기합의자(담당자+처리자) + 아직 합의 안 한 후결자·SA (반려자 본인 제외)', '[반려] {제목}', 'mailer.py:667'),
+        MA('rejected', '<b>팀별 각 1통</b>: 결재선 중 아직 합의 안 한 단계의 팀 — 아직 <b>생성 안 된 미래 단계 포함</b> (반려자·이미 개인 메일 받은 사람 제외)', '[반려] {제목}', 'mailer.py:602'),
+        IF('반려 종류에 따른 제목', [
+          ['사람이 반려', [S('[반려] {제목}')]],
+          ['System R', [S('[반려] [System R] {제목}')]],
+          ['마스터 DB 변경 감지', [S('[반려] [자동반려] {제목}', '반려자 본인 제외 규칙 미적용 — 그 단계 담당자도 받음')]],
+        ]),
+        NOTE('결재선 = 문서 유형별 목록(<code>route_agents_for</code>) — R 생략 회차·Overlay 단독은 R 제외, Case U/V 회차는 O·J 제외, E는 plel일 때만'),
+      ]),
+    ]},
+  ]},
+  { grp: '철회 · 삭제', items: [
+    { id: 'withdraw', name: '철회 요청', ep: 'POST withdraw/', mc: '✉ 상태별', nodes: [
+      START('철회 버튼', '권한 검사 후', 'views.py:1456'),
+      IF('누가 · 어떤 상태?', [
+        ['MASTER (모든 상태)', [END('즉시 삭제', 'bad'), NMA('메일 없음 (이력만 남김)')]],
+        ['임시저장', [END('즉시 삭제', 'bad'), MA('withdraw_completed', '개인 1통 + 진행된 팀별 (임시저장은 보통 대상 없음)', '[철회 완료] …')]],
+        ['승인 완료', [END('403 — MASTER만', 'bad')]],
+        ['중단(pause)', [END('400 — 재개 후 철회', 'bad')]],
+        ['검토중', [IF('대기 단계(RS 제외)가 있나?', [
+          ['없음', [END('400', 'bad'), W('RS만 대기인 동안 철회 불가 — F-3')]],
+          ['있음', [IF('확인 대상 = 이 문서에 관여한 팀 전부', [
+            ['0팀', [END('즉시 삭제', 'bad'), MA('withdraw_completed', '지정 PL + 통보처 + RA·SA + 작성자 (1통) + 진행된 팀별 각 1통', '[철회 완료] …')]],
+            ['1팀 이상', [S('철회 요청 생성 · 결재 동결'), MA('withdraw_requested', '확인 대상 중 담당자 있는 개인 1통 + 담당자 없는 팀별 각 1통', '[철회 요청] …', 'mailer.py:1564')]],
+          ], '진행 중 관여 단계 + 최신 회차 PL·SA + 어느 회차든 관여한 2·3구역 팀', 'views.py:1356')]],
+        ])]],
+        ['반려', [S('확인 대상 = 최신 회차 PL·SA + 어느 회차든 관여한 2·3구역 팀', '', 'views.py:1386'),
+          MA('withdraw_requested', '개인 1통 + 팀별 각 1통', '[철회 요청] …')]],
+      ]),
+    ]},
+    { id: 'withdrawconfirm', name: '철회 확인 · 거부 · 취소', ep: 'POST confirm-withdraw/ · reject-withdraw/ · cancel-withdraw/', mc: '✉', nodes: [
+      START('철회 요청 진행 중'),
+      IF('동작', [
+        ['확인', [IF('대상 전원 확인?', [
+          ['예', [END('문서 삭제', 'bad'), MA('withdraw_completed', '지정 PL + 통보처 + RA·SA + 작성자 (개인 1통) + 진행된 팀별 각 1통', '[철회 완료] …', 'mailer.py:933')]],
+          ['아니오', [NMA('부분 확인은 메일 없음')]],
+        ])]],
+        ['거부', [S('요청 무효 (반려 문서는 반려 상태 유지)'), MA('withdraw_rejected', '철회 요청자 + 작성자 — 1통', '[철회 거부] …')]],
+        ['요청 취소', [S('요청자 본인·MASTER'), MA('withdraw_cancelled', '요청 메일 받았던 대상과 같음 (개인 1통 + 팀별)', '[철회 요청 취소] …'), S('동결 해제 → 변경 감지 자동 반려 즉시 재판정')]],
+      ], '', 'views.py:1568 · 1631 · 1676'),
+    ]},
+    { id: 'delete', name: '삭제', ep: 'POST delete/', mc: '✉ 철회 완료와 같은 대상', nodes: [
+      START('삭제', '승인 완료본은 MASTER만', 'views.py:1713'),
+      MA('document_deleted', '철회 완료와 같은 수신자 (개인 1통 + 진행된 팀별)', '[삭제] …'),
+      END('문서 삭제 (이력 남김)', 'bad'),
+    ]},
+  ]},
+  { grp: '중단 (PAUSE)', items: [
+    { id: 'pause', name: '중단 요청', ep: 'POST request-pause/', mc: '✉', nodes: [
+      START('검토중 문서', '사유 필수 · 철회 확인 대기 중이면 400', 'views.py:2378'),
+      IF('대기 단계(RS 제외)가 있나?', [
+        ['없음', [END('400', 'bad'), W('RS만 대기인 동안 중단 요청 불가 — F-3')]],
+        ['있음', [IF('확인 대상 = 지금 진행 구역에서 이번 회차에 관여한 단계(진행 중 + 이미 합의)', [
+          ['0개', [END('즉시 중단(pause)', 'neu'), MA('pause_confirmed', '작성자 + RA·SA (개인 1통) + 진행된 팀별 각 1통', '[중단 확정] …')]],
+          ['1개 이상', [S('중단 요청 생성 · 결재 동결'), MA('pause_requested', '진행 구역 전체(합의자 포함): 담당자 있으면 개인 1통 + 없으면 팀별 각 1통', '[중단 요청] …', 'mailer.py:1634')]],
+        ], '', 'views.py:2454')]],
+      ]),
+    ]},
+    { id: 'pauseconfirm', name: '중단 확인 · 거부 · 요청 취소', ep: 'POST confirm-pause/ · reject-pause/ · cancel-pause/', mc: '✉ (취소는 없음)', nodes: [
+      START('중단 요청 진행 중'),
+      IF('동작', [
+        ['확인', [IF('대상 전원 확인?', [
+          ['예', [END('중단(pause)', 'neu'), MA('pause_confirmed', '작성자 + RA·SA (개인 1통) + 진행된 팀별 각 1통', '[중단 확정] …', 'mailer.py:979')]],
+          ['아니오', [NMA('부분 확인은 메일 없음')]],
+        ])]],
+        ['거부', [S('요청 무효 · 결재 계속'), MA('pause_rejected', '중단 요청자 + 작성자 — 1통', '[중단 거부] …')]],
+        ['요청 취소', [S('작성자 · 공유 그룹 · MASTER'), NM('메일 없음 (재개 메일과 성격이 겹친다는 2026-09 결정)')]],
+      ], '', 'views.py:2471 · 2526 · 2728'),
+    ]},
+    { id: 'resume', name: '재개', ep: 'POST resume/', mc: '✉ 구역 전체', nodes: [
+      START('중단 문서', '권한: can_resume', 'views.py:2662'),
+      S('중단 중 내용이 바뀐 것만 되돌림', '합의한 J·O → 자기 화면 내용이 바뀌었으면 대기중 · 합의한 RS → MAP 정보 바뀌었으면 재판정 · O 생략 회차 → O 화면 바뀌었으면 O 생성'),
+      S('대기 단계 기한을 중단 기간만큼 연장 · 상태 \'검토중\''),
+      MA('pause_resumed', '재개 시점 대기 단계가 속한 구역 전체: 담당자 개인 1통 + 담당자 없는 팀별 각 1통', '[결재 재개] …', 'mailer.py:1678'),
+      NOTE('재개로 새로 생긴 O 단계는 별도 도착 메일 없이 위 재개 메일에 포함'),
+    ]},
+  ]},
+  { grp: '진행 중 값 변경 · 기타', items: [
+    { id: 'partial', name: 'Partial Shot 변경', ep: 'POST partial-shot/', mc: '✉ O 되돌림 시에만', nodes: [
+      START('검토중·중단 문서', '권한: 의뢰자 · 공유 그룹 · MASTER', 'views.py:2811'),
+      NM('값 변경 자체는 메일 없음'),
+      IF('검토중이고 (합의한 O가 있음 또는 O 생략 회차)?', [
+        ['예', [S('합의한 O → 대기중 / O 생략 회차 → O 생성'), MA('stage_arrival', 'TE_O 팀 전원', SUBJ_TEAM)]],
+        ['아니오', [S('중단 중이면 재개 때 내용 비교로 처리')]],
+      ]),
+    ]},
+    { id: 'vs', name: 'Validation System 변경', ep: 'POST validation-system/', mc: '메일 없음', nodes: [
+      START('E 단계 완료 전까지', '', 'views.py:2750'),
+      NM('메일 없음 (2026-09 이벤트 제거)'),
+    ]},
+    { id: 'direct', name: '이력 바로 등록 (MASTER)', ep: 'POST direct-approve/', mc: '메일 없음', nodes: [
+      START('과거 완료 기록만 등록', '실제 결재 진행 없음', 'views.py:1195'),
+      END('승인 (approved)'),
+      NM('메일 없음 (의도적)'),
+    ]},
+  ]},
+];
+
+/* ------------------------------------------------------------------ *
+ * 4) 메일 이벤트 사전
+ * ------------------------------------------------------------------ */
+const eventRows = [
+  ['stage_arrival', '[이름님] [결재 요청] / [결재 요청] / [후결 요청]', '단계 도착 · 담당자 지정 · 검토자 지정 · 경로 변경 추가 · 후결자 추가', 'PL·SA·RV·PV·EV·RA: 그 사람 1명 / R·J·P: 담당자 있으면 1명, 없으면 팀 전원 / O·E: 팀 전원 / RS: 없음', '1통씩'],
+  ['notify_submitted', '[상신 통보]', '상신·재상신·의뢰자 재상신', '통보처 + 상신 받기 TE_P + 작성자 + 공유 그룹', '합쳐서 1통'],
+  ['rejected', '[반려] / [반려] [System R] / [반려] [자동반려]', '모든 반려', 'PL 반려: 개인만 / 그 외: 개인 1통 + 남은 결재선 팀별', '개인 1 + 팀별 N'],
+  ['approved', '[승인 완료]', '최종 승인', '이번 회차 참여자(담당자+처리자) + 작성자 + 공유 그룹', '1통'],
+  ['notify_approved', '[결재 완료 통보]', '최종 승인', '통보처 + 작성자 + 공유 그룹', '1통'],
+  ['notify_p_completed', '[P 단계 완료 통보]', 'P(+PV) 완료', 'TE_O, TE_J (J가 결재선에 없으면 TE_O만)', '팀별'],
+  ['notify_rjo_completed', '[R/J/O 완료 통보]', '일반: J/O 합의 시점에 R(+RV, RS)·J·O 모두 완료', 'TE_P 팀 전원', '1통'],
+  ['system_r_hold', '[System R 확인 필요]', 'System R 보류 (RS 단계당 1번)', 'R 담당자 + RV (R 미지정이면 TE_R 팀)', '1통'],
+  ['withdraw_requested', '[철회 요청]', '철회 요청 (확인 대상 1개 이상)', '확인 대상: 담당자 개인 / 미배정 팀', '개인 1 + 팀별'],
+  ['withdraw_completed', '[철회 완료]', '철회 확정(삭제) · 확인 대상 0 · 임시저장 철회', '지정 PL + 통보처 + RA·SA + 작성자 / 진행된 팀', '개인 1 + 팀별'],
+  ['withdraw_rejected', '[철회 거부]', '철회 거부', '요청자 + 작성자', '1통'],
+  ['withdraw_cancelled', '[철회 요청 취소]', '철회 요청 취소', '요청 메일 받은 대상과 같음', '개인 1 + 팀별'],
+  ['document_deleted', '[삭제]', '삭제 API', '철회 완료와 같음', '개인 1 + 팀별'],
+  ['pause_requested', '[중단 요청]', '중단 요청 (확인 대상 1개 이상)', '진행 구역 전체 (담당자 개인 / 미배정 팀)', '개인 1 + 팀별'],
+  ['pause_confirmed', '[중단 확정]', '중단 확정 · 확인 대상 0', '작성자 + RA·SA / 진행된 팀', '개인 1 + 팀별'],
+  ['pause_rejected', '[중단 거부]', '중단 거부', '요청자 + 작성자', '1통'],
+  ['pause_resumed', '[결재 재개]', '재개', '재개 시점 대기 단계 구역 전체', '개인 1 + 팀별'],
+  ['route_member_removed', '[이름님] [결재선 제외]', '경로 변경으로 PL·SA 제외', '제외된 본인', '1통'],
+  ['post_approver_removed', '[이름님] [후결자 제외]', '후결자 제거 · 경로 변경으로 후결자 제외', '제외된 본인', '1통'],
+];
+const noMailRows = [
+  ['검토중 선점·취소', 'claim-step / unclaim-step'],
+  ['개별 합의(완료 아님)', 'PL·SA·P·J·O·E·EV·RA — 단계를 넘기지 않는 합의'],
+  ['RV 지정 순간', 'assign-step (R 담당자가 합의할 때 RV에게 감)'],
+  ['System R 단계 생성', 'RS 도착 메일 없음'],
+  ['EV 제거', 'remove-ev-reviewer'],
+  ['중단 요청 취소', 'cancel-pause'],
+  ['Validation System 변경', 'validation-system'],
+  ['이력 바로 등록', 'direct-approve'],
+  ['MASTER 철회', 'withdraw (MASTER) — 즉시 삭제, 이력만'],
+  ['R 합의 전 후결자·통보처 변경', 'change-route'],
+];
+const eventsHtml = () => `
+  <h2>메일 이벤트 전체 목록</h2>
+  <p class="muted">제목의 {제목}은 의뢰서 제목. 'xx 1 + 팀별' = 개인 수신자를 묶은 1통 + 팀(TE_R/P/J/O/E)마다 따로 1통 — 서로 다른 팀을 한 통에 섞지 않음(mailer.py:104 원칙).</p>
+  <div class="tbl-scroll"><table>
+    <tr><th>이벤트</th><th>제목 머리</th><th>언제</th><th>수신자</th><th>몇 통</th></tr>
+    ${eventRows.map((r) => `<tr><td><code>${r[0]}</code></td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td></tr>`).join('')}
+  </table></div>
+  <h2>메일이 나가지 않는 동작</h2>
+  <div class="tbl-scroll"><table>
+    <tr><th>동작</th><th>API / 비고</th></tr>
+    ${noMailRows.map((r) => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td></tr>`).join('')}
+  </table></div>
+`;
+
+/* ------------------------------------------------------------------ *
+ * 5) 메일 공통 처리
+ * ------------------------------------------------------------------ */
+const commonMailFlow = [
+  START('결재 액션이 enqueue_* 호출', '각 액션의 트랜잭션 안'),
+  S('수신자 계산 (resolve_*)', '이벤트별 규칙 — \'메일 이벤트\' 탭', 'mailer.py:494–996'),
+  IF('수신자 계정이 라인 수신 설정 대상인가?', [
+    ['TE_R/P/J/O/E·MASTER 이고 \'전체 받기\' 꺼짐', [IF('의뢰서 라인(detail.line)이 내가 고른 라인에 있음?', [
+      ['있음', [S('유지')]],
+      ['없음', [S('제외', '같은 주소를 쓰는 다른 사람이 받아야 하면 유지')]],
+    ])]],
+    ['그 외 (PL·NONE·전체 받기·로컬 계정 없는 통보처)', [S('그대로 유지')]],
+  ], '의뢰서에 라인 값이 없으면 필터 자체를 건너뜀', 'mailer.py:366'),
+  IF('필터 후 수신자가 남았나?', [
+    ['0명', [NM('보내지 않음 (MAIL_REDIRECT_TO가 있어도)')]],
+    ['1명 이상', [IF('MAIL_REDIRECT_TO 설정됨? (개발환경 필수)', [
+      ['예', [S('수신자를 그 주소 하나로 교체')]],
+      ['아니오 (운영)', [S('빈 주소·중복 제거')]],
+    ], '', 'mailer.py:401')]],
+  ]),
+  S('MailNotification 행 적재 (제목·본문 HTML 생성 — 결재 경로 카드 포함)', '', 'mailer.py:1399'),
+  IF('한 액션에서 여러 통(개인 + 팀별)인가?', [
+    ['예 (반려·철회·중단·P 완료 통보 등)', [S('커밋 후 스레드 1개가 순서대로 하나씩 발송', '', 'mailer.py:1433')]],
+    ['아니오', [S('커밋 후 즉시 1회 발송 시도')]],
+  ]),
+  IF('DXHUB 발송 성공?', [
+    ['성공', [END('발송 완료')]],
+    ['실패', [S('pending 유지 → process_mail_queue(1분 주기)가 재시도', '', 'scheduler.py · mailer.py:2250')]],
+  ]),
+];
+
+/* ------------------------------------------------------------------ *
+ * 6) 확인 필요
+ * ------------------------------------------------------------------ */
+const findingsHtml = () => `
+  <h2>⚠ 확인 필요 — 코드 동작이 의도와 다를 수 있는 곳</h2>
+  <p class="lead">순서도를 그리면서 발견한 것들입니다. <b>코드는 한 줄도 고치지 않았습니다.</b> F-1~F-5는 프로젝트 밖 재현 테스트
+    (<code>/tmp/e2e/stubs/verify_flow.py</code>, <code>verify_sa_reject.py</code>, <code>verify_adi_p.py</code>, sqlite 메모리 DB)로 실제 동작을 확인했고, D-*는 문서와 코드의 차이입니다.</p>
+
+  <div class="finding"><h4><span class="tag bug">F-1 재현 확인</span>R 담당자 지정이 400으로 실패해도 일부 저장·메일 적재가 남음</h4>
+    <p><span class="lbl">위치</span> <code>backend/api/views.py:2094–2108</code> (<code>assign_step</code>)</p>
+    <p><span class="lbl">근거</span> 담당자 저장(2096)·R 도착 메일 적재(2099)·기존 RV 삭제(2103) <b>이후에</b> '담당자와 검토자는 서로 달라야 합니다' 검사(2107)를 해서 400을 돌려준다. <code>@transaction.atomic</code>은 예외일 때만 되돌리므로 400 응답이어도 앞의 쓰기가 커밋된다.</p>
+    <pre class="out">[A] status=400 body={'error': '담당자와 검토자는 서로 달라야 합니다.'}
+[A] R.assignee=r1 review_started_at=True stage_arrival 메일 2->3</pre>
+    <p><span class="lbl">영향</span> 화면에는 실패로 보이는데 R 담당자에게 지정 메일이 가고, 담당자가 지정된 상태로 남는다. 기존 RV가 있었다면 사라진다.</p>
+  </div>
+
+  <div class="finding"><h4><span class="tag bug">F-2 재현 확인</span>마지막 대기 후결자를 제거하면 문서가 '검토중'에 영구 정지</h4>
+    <p><span class="lbl">위치</span> <code>backend/api/views.py:3984–3990</code> (<code>remove_post_approver</code>)</p>
+    <p><span class="lbl">근거</span> 최종 승인 판정은 <code>approve_step</code> 안에서만 돈다. P·J·O·고정 후결자가 모두 합의하고 추가 후결자 1명만 남은 상태에서 그 사람을 제거하면 대기 단계가 0개가 되는데 아무도 판정을 돌리지 않는다.</p>
+    <pre class="out">[B] 추가 후결자만 남은 상태: status=under_review
+[B] remove-post-approver 200 → status=under_review, 남은 pending=[], approved 메일=0</pre>
+    <p><span class="lbl">영향</span> 합의할 단계가 없어 아무도 문서를 진행시킬 수 없고, 승인 메일도 나가지 않는다. 결재 경로 변경(<code>change-route</code>)으로 후결자를 빼는 경로도 같은 구조로 보이지만 <b>확인하지 못했다</b>.</p>
+  </div>
+
+  <div class="finding"><h4><span class="tag bug">F-3 재현 확인</span>System R만 대기 중이면 의뢰자가 철회·중단 요청을 못 함</h4>
+    <p><span class="lbl">위치</span> <code>backend/api/views.py:1530–1537</code> (<code>withdraw</code>), <code>2402–2406</code> (<code>request_pause</code>)</p>
+    <p><span class="lbl">근거</span> 두 곳 모두 대기 단계에서 RS를 뺀 뒤 0개면 400을 준다. R(+RV)이 먼저 합의하고 RS가 대기(보류 포함)이면 이 상태가 된다.</p>
+    <pre class="out">[C] R 합의 200 → status=under_review, pending=['RS']
+[C] withdraw → 400 {'error': '진행 중인 결재 단계가 없습니다.'}
+[C] request-pause → 400 {'error': '진행 중인 결재 단계가 없습니다.'}</pre>
+    <p><span class="lbl">영향</span> System R이 AAA5·AAA6 불일치로 보류하면 의뢰자는 MAP 정보를 고치려고 중단하거나 철회할 방법이 없다. MASTER가 RS를 직접 합의·반려하거나 MAP 데이터가 바뀔 때까지 기다려야 한다. 의도인지 확인 필요.</p>
+  </div>
+
+  <div class="finding"><h4><span class="tag bug">F-4 재현 확인</span>같은 1구역인데 PL 반려와 SA 반려의 메일 수신자가 다름</h4>
+    <p><span class="lbl">위치</span> <code>backend/api/mailer.py:700–720</code> (<code>resolve_reject_recipients</code>)</p>
+    <p><span class="lbl">근거</span> 반려 단계가 'PL'이면 남은 지정 PL만 추가하고, 그 외(SA 포함)는 '아직 합의 안 한 결재선 전체'를 넣는다. 지정 PL 2명 + SA 1명으로 상신한 뒤 각각 반려:</p>
+    <pre class="out">[peer-reject] → ['req@c.com', 'pl2@c.com']                         (대기 중 SA는 못 받음)
+[sales-reject] → ['req@c.com', 'fixedpa@c.com'] / ['r1@c.com'] / ['p1@c.com'] / ['j1@c.com'] / ['o1@c.com']
+                                                                   (대기 중 PL 2명은 못 받음, 아직 시작 안 한 R·P·J·O 팀과 고정 후결자는 받음)</pre>
+    <p><span class="lbl">영향</span> SA가 반려하면 문서를 본 적도 없는 TE_R·TE_P·TE_J·TE_O 팀 전원과 고정 후결자에게 반려 메일이 가고, 정작 같이 검토 중이던 PL은 반려 사실을 메일로 받지 못한다. <code>docs/MAIL.md</code> §3.1 표에는 SA 행이 없다.</p>
+  </div>
+
+  <div class="finding"><h4><span class="tag bug">F-5 재현 확인</span>ADI CD 변경 문서인데 TE_O에게 P 완료 통보가 감</h4>
+    <p><span class="lbl">위치</span> <code>backend/api/mailer.py:1544</code> (<code>enqueue_notify_p_completed</code>)</p>
+    <p><span class="lbl">근거</span> 결재선에 J가 있으면 <code>('O','J')</code> 두 팀에 보내고, O 존재 여부는 보지 않는다. ADI CD 변경 결재선(<code>ROUTE_AGENTS_ADI_CD</code> = SA·P·PV·J)에는 J가 있어 TE_O에게도 간다.</p>
+    <pre class="out">[ADI] 생성 단계: ['J', 'P', 'PL']
+[ADI] notify_p_completed → ['o1@c.com']
+[ADI] notify_p_completed → ['j1@c.com']</pre>
+    <p><span class="lbl">영향</span> O 단계가 없는(= O팀이 할 일이 없는) 문서마다 TE_O 팀 전원이 참고 메일을 받는다. <code>docs/MAIL.md</code>는 'Overlay만 변경 단독은 TE_O만'만 다루고 ADI CD는 언급이 없다. 같은 이유로 Case U(O 재합의 생략) 회차에도 TE_O에게 갈 것으로 보이지만 <b>확인하지 못했다</b>.</p>
+  </div>
+
+  <h2>문서 ↔ 코드 차이</h2>
+  <div class="finding doc"><h4><span class="tag doc">D-1</span>J 도착 메일 수신자</h4>
+    <p><code>docs/MAIL.md</code> §3 표: "J — 미지정(도착 시점)이면 <b>고정 주소</b>" ↔ 코드 <code>mailer.py:510–516</code>: <b>TE_J 팀 전원</b> (같은 문서 §4 표와 mailer 주석은 팀 전원으로 맞게 적혀 있음).</p></div>
+  <div class="finding doc"><h4><span class="tag doc">D-2</span>Only MAP 승인 시점</h4>
+    <p><code>docs/APPROVAL.md</code> §2 예외 문단(166–169행)과 Case E(288–289행): "R 합의 시 곧바로 approved, R 합의 = 최종 승인" ↔ 코드 <code>views.py:3138 · 1935</code>: 2구역 완료 시 <b>RA를 만들고 RA 전원 합의 때 승인</b> (같은 문서 136행 그림과 CLAUDE.md 표는 코드와 일치).</p></div>
+  <div class="finding doc"><h4><span class="tag doc">D-3</span>R 합의 후 병렬 전환 조건</h4>
+    <p><code>docs/MAIL.md</code> §4 'approve-step agent=R' 행: "RV 없으면 병렬 전환되며 P·J·O·E·RA에게 동시 발송" ↔ 코드 <code>views.py:1910</code>: <b>System R(RS)도 합의돼야</b> 전환·발송. RS 대기면 R 합의는 메일 없음.</p></div>
+  <div class="finding doc"><h4><span class="tag doc">D-4</span>SA가 생기는 문서 유형</h4>
+    <p>CLAUDE.md 표: Only MAP·MAP 삭제·ADI CD 변경의 1구역은 'PL' ↔ 코드: 문서 유형으로 SA를 막지 않음(<code>views.py:658</code>, mailer 결재선 상수 모두 SA 포함). 화면에서 이 유형에 SA 입력이 보이는지는 확인하지 못했다.</p></div>
+`;
+
+/* ------------------------------------------------------------------ *
+ * 화면 구성
+ * ------------------------------------------------------------------ */
+const tabs = [
+  { id: 'overview', label: '한눈에 보기' },
+  { id: 'types', label: '문서 유형별 전체 흐름' },
+  { id: 'actions', label: '결재 액션별' },
+  { id: 'events', label: '메일 이벤트' },
+  { id: 'common', label: '메일 공통 처리' },
+  { id: 'findings', label: '⚠ 확인 필요 (9)' },
+];
+
+function typesHtml() {
+  const keys = Object.keys(typeFlows);
+  return `<div class="subtabs" role="tablist" id="typeTabs">${keys.map((k, i) =>
+    `<button type="button" role="tab" data-type="${k}" aria-selected="${i === 0}">${esc(typeFlows[k].label)}</button>`).join('')}</div>
+    ${keys.map((k, i) => `<section class="panel card" data-typepanel="${k}" ${i === 0 ? '' : 'hidden'}>
+      <h2 style="margin-top:0">${esc(typeFlows[k].label)} — 상신부터 승인까지</h2>${flowHtml(typeFlows[k].nodes)}</section>`).join('')}`;
+}
+function actionsHtml() {
+  return `<p class="lead">문서 유형에 따라 동작이 갈리는 곳은 순서도 안에서 ◆ 분기로 나눴습니다. 제목을 눌러 펼치세요.</p>
+    <div class="toolbar"><button type="button" id="openAll">모두 펼치기</button><button type="button" id="closeAll">모두 접기</button></div>
+    ${actions.map((g) => `<div class="grp">${esc(g.grp)}</div>${g.items.map((a) => `
+      <details class="act" id="act-${a.id}"><summary>${esc(a.name)} <span class="ep">${esc(a.ep)}</span><span class="mc">${esc(a.mc)}</span></summary>
+      <div class="body">${flowHtml(a.nodes)}</div></details>`).join('')}`).join('')}`;
+}
+
+function build() {
+  const nav = document.getElementById('mainTabs');
+  const panels = document.getElementById('panels');
+  nav.innerHTML = tabs.map((t, i) => `<button type="button" role="tab" data-tab="${t.id}" aria-selected="${i === 0}">${esc(t.label)}</button>`).join('');
+  const body = {
+    overview: overviewHtml(),
+    types: typesHtml(),
+    actions: actionsHtml(),
+    events: eventsHtml(),
+    common: `<h2>모든 의뢰서 메일이 거치는 공통 처리</h2><div class="card">${flowHtml(commonMailFlow)}</div>
+      <p class="muted" style="font-size:12px">VOC 메일은 라인 개념이 없어 라인 필터를 타지 않습니다(이 문서 범위 밖).</p>`,
+    findings: findingsHtml(),
+  };
+  panels.innerHTML = tabs.map((t, i) => `<section class="panel" data-panel="${t.id}" ${i === 0 ? '' : 'hidden'}>${body[t.id]}</section>`).join('');
+
+  nav.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-tab]');
+    if (!b) return;
+    nav.querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    panels.querySelectorAll('[data-panel]').forEach((p) => { p.hidden = p.dataset.panel !== b.dataset.tab; });
+    try { localStorage.setItem('amf-tab', b.dataset.tab); } catch (_) { /* 저장 불가 환경 */ }
+  });
+  const typeTabs = document.getElementById('typeTabs');
+  typeTabs.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-type]');
+    if (!b) return;
+    typeTabs.querySelectorAll('button').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    document.querySelectorAll('[data-typepanel]').forEach((p) => { p.hidden = p.dataset.typepanel !== b.dataset.type; });
+  });
+  document.getElementById('openAll').onclick = () => document.querySelectorAll('details.act').forEach((d) => { d.open = true; });
+  document.getElementById('closeAll').onclick = () => document.querySelectorAll('details.act').forEach((d) => { d.open = false; });
+
+  try {
+    const saved = localStorage.getItem('amf-tab');
+    const btn = saved && nav.querySelector(`button[data-tab="${saved}"]`);
+    if (btn) btn.click();
+  } catch (_) { /* 저장 불가 환경 */ }
+
+  document.getElementById('themeBtn').onclick = () => {
+    const root = document.documentElement;
+    const dark = root.dataset.theme ? root.dataset.theme === 'dark'
+      : window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = dark ? 'light' : 'dark';
+  };
+}
+build();
+</script>
+</body>
+</html>
