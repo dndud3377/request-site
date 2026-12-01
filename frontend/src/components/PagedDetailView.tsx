@@ -749,14 +749,16 @@ const fmtFinalEntries = (entries: any): string => {
   return entries.join(' | ');
 };
 
+// claude 수정 (2026-12-01): 비고 TARGET 도 이력 문자열에 포함한다(TARGET 만 바뀌어도 변경으로 보이게)
 const fmtTbvtlvEntries = (v: any): string => {
   if (!Array.isArray(v) || v.length === 0) return '';
   return v.map((e: any) => {
     const sds = (e?.sds ?? []).join(', ');
+    const target = e?.target ? ` TARGET:${e.target}` : '';
     const body = e?.noteRows?.length
       ? e.noteRows.map((r: any) => `(${r.x || '-'},${r.y || '-'}:${r.used || '-'})`).join(' ')
       : (e?.note || '');
-    return `[${sds}] ${body}`.trim();
+    return `[${sds}]${target} ${body}`.trim();
   }).join(' / ');
 };
 
@@ -782,13 +784,14 @@ const buildTbvtlvTable = (entries: any, t: TFunction): DiffTable | null => {
     const sds = (e?.sds ?? []).join(', ');
     if (e?.noteRows?.length) {
       e.noteRows.forEach((r: any, i: number) => {
-        rows.push([sds, String(i + 1), String(r?.x ?? ''), String(r?.y ?? ''), String(r?.used ?? '')]);
+        // claude 수정 (2026-12-01): TARGET 열 추가 — 미니 표는 칸 합치기가 없어 SD 묶음 첫 행에만 적는다. No 헤더는 i18n 키(ILS)
+        rows.push([sds, String(i + 1), String(r?.x ?? ''), String(r?.y ?? ''), i === 0 ? String(e?.target ?? '') : '', String(r?.used ?? '')]);
       });
     } else {
-      rows.push([e?.note ? `${sds} (${e.note})` : sds, '-', '-', '-', '-']);
+      rows.push([e?.note ? `${sds} (${e.note})` : sds, '-', '-', '-', '-', '-']);
     }
   }
-  return rows.length > 0 ? { headers: [t('request.tbvtlv_sd_select'), 'No', 'X', 'Y', t('request.tbvtlv_used')], rows } : null;
+  return rows.length > 0 ? { headers: [t('request.tbvtlv_sd_select'), t('request.tbvtlv_no'), 'X', 'Y', t('request.tbvtlv_target'), t('request.tbvtlv_used')], rows } : null;
 };
 
 /** 탭 목록에서 '기타' 탭을 찾는 식별자(전체 export 캡처용). */
@@ -3494,6 +3497,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_no')}</th>
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_x')}</th>
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_y')}</th>
+                                    {/* claude 수정 (2026-12-01): TARGET 열 — SD 묶음당 한 칸(rowSpan), 이전 저장분은 '—' */}
+                                    <th style={tbvDetailThStyle}>{t('request.tbvtlv_target')}</th>
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_used')}</th>
                                   </tr>
                                 </thead>
@@ -3503,6 +3508,9 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                                       <td style={{ ...tbvDetailTdStyle, color: 'var(--text-muted)', fontWeight: 600 }}>{i + 1}</td>
                                       <td style={tbvDetailTdStyle}>{row.x || '—'}</td>
                                       <td style={tbvDetailTdStyle}>{row.y || '—'}</td>
+                                      {i === 0 && (
+                                        <td style={{ ...tbvDetailTdStyle, verticalAlign: 'middle' }} rowSpan={entry.noteRows?.length}>{entry.target || '—'}</td>
+                                      )}
                                       <td style={tbvDetailTdStyle}>{row.used}</td>
                                     </tr>
                                   ))}
