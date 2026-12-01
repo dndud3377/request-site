@@ -7660,6 +7660,8 @@ O팀 요청. STEP4 'OVL 정보' 탭의 TBV/TLV **비고** 표를 바꿨다.
 - **SD 먼저 선택 (2026-12-01 추가)**: 'SD 선택 → 좌표 입력 → + 추가' 순서를 강제한다.
   - SD 를 고르지 않으면 비고 입력(X·Y·TARGET·사용 여부·행 삭제·'+ 행 추가')이 모두 잠기고,
     표 위에 `request.tbvtlv_select_sd_first` 안내가 보인다(남은 SD 가 없으면 안내는 숨긴다). 판정 `Step3.tsx` `tbvtlvNoteLocked`.
+  - 잠긴 X·Y·TARGET 입력칸·사용 여부 선택 상자는 앱 공용 잠금 모양(`.form-control:disabled`·`AutocompleteInput` 과 같은
+    배경 `var(--bg-secondary)`·투명도 0.6·커서 not-allowed)으로 보인다(`Step3.tsx` `tbvLockedInputStyle`). 버튼은 기존 `.btn:disabled`.
   - **다른 SD 로 바꿔 누르면** 선택만 바뀌고 작성 중 값은 유지된다(SD 가 여러 개일 때).
   - **선택된 SD 를 다시 눌러 끄면** 작성 중 값(행·TARGET·TARGET 오류)을 1행짜리 빈 표로 비운다(`resetTbvtlvDraft`).
   - **선택 중이던 SD 의 행이 비활성/삭제돼 선택이 자동으로 풀려도** 같이 비운다(`index.tsx` TBV/TLV 정리 effect) —
