@@ -47,10 +47,11 @@ const readDetailPeople = (doc: RequestDocument, key: 'post_approvers' | 'notifie
   }
 };
 
+// claude 수정 (2026-12-01): 후결자 분리 — 후결자 항목은 제품 후결자(PA) 단계에서 읽어 고정 후결자 제외 인자가 필요 없다
 /** 현재 회차 step 중 해당 agent 의 사람 목록. 합의를 마친 step 은 잠금. */
-const readStepMembers = (doc: RequestDocument, round: number, agent: 'PL' | 'SA' | 'RA', excludeLoginid = ''): RouteMember[] =>
+const readStepMembers = (doc: RequestDocument, round: number, agent: 'PL' | 'SA' | 'PA'): RouteMember[] =>
   (doc.approval_steps ?? [])
-    .filter((s) => s.agent === agent && (s.round ?? 1) === round && s.assignee_loginid && s.assignee_loginid !== excludeLoginid)
+    .filter((s) => s.agent === agent && (s.round ?? 1) === round && s.assignee_loginid)
     .map((s) => ({
       loginid: s.assignee_loginid as string,
       name: s.assignee_name || (s.assignee_loginid as string),
@@ -58,15 +59,15 @@ const readStepMembers = (doc: RequestDocument, round: number, agent: 'PL' | 'SA'
       status: 'keep' as MemberStatus,
     }));
 
+// claude 수정 (2026-12-01): 후결자 분리 — 후결 단계 생성 여부는 RA·PA 중 하나라도 있는지로, 목록은 PA 로 읽는다
 const buildInitialState = (doc: RequestDocument, round: number): { state: RouteState; raCreated: boolean } => {
-  const fixedLid = doc.post_approver_fixed_loginid ?? '';
-  const raCreated = (doc.approval_steps ?? []).some((s) => s.agent === 'RA' && (s.round ?? 1) === round);
+  const raCreated = (doc.approval_steps ?? []).some((s) => (s.agent === 'RA' || s.agent === 'PA') && (s.round ?? 1) === round);
   return {
     raCreated,
     state: {
       pl: readStepMembers(doc, round, 'PL'),
       sa: readStepMembers(doc, round, 'SA'),
-      ra: raCreated ? readStepMembers(doc, round, 'RA', fixedLid) : readDetailPeople(doc, 'post_approvers'),
+      ra: raCreated ? readStepMembers(doc, round, 'PA') : readDetailPeople(doc, 'post_approvers'),
       notifiers: readDetailPeople(doc, 'notifiers'),
     },
   };
