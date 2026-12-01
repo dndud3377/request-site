@@ -2368,8 +2368,15 @@ export default function RequestPage(): React.ReactElement {
       tbvtlv_entries: [],
       // MAP 삭제 는 후보가 '삭제' 하나뿐이라 자동 고정한다(2026-08).
       // 이유는 새로 입력해야 하므로 비운다. Only MAP 은 기존대로 손대지 않는다.
+      // claude 수정 (2026-12-01): 예외 구역도 '변경 없음'+기본값으로 되돌린다 — MAP 삭제 모드는 입력칸을 숨기므로
+      // 이전 목적에서 입력한 값이 남으면 사용자가 볼 수도 고칠 수도 없는 영업/기술지원 합의자 지정이 필수가 됐다.
       ...(purpose === MAP_DELETE_EDIT_PURPOSE
-        ? { map_type: MAP_TYPE_DELETE_REQ, map_change_reason: INITIAL_DETAIL.map_change_reason }
+        ? {
+            map_type: MAP_TYPE_DELETE_REQ,
+            map_change_reason: INITIAL_DETAIL.map_change_reason,
+            ea_change: EA_NO_CHANGE,
+            ea_value: eaDefaultValue(prev.only_prodc),
+          }
         : {}),
       // ADI CD 변경은 MAP 정보 자체가 필요 없다 — StepMap 이 아예 렌더되지 않으므로 진입 시
       // 한 번만 초기화하면 이후 사용자가 값을 바꿀 방법이 없다. 변경전/변경후 표는 빈 템플릿으로 시작.
