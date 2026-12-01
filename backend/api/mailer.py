@@ -15,9 +15,9 @@
 - PL 검토: 지정 PL 각각 1명(다중 지정 시 개별 발송)
 - R: 담당자 지정 시 그 1명(제목에 "[이름님]" 표시), 미지정(도착 시점)이면 TE_R 팀 전원
 - RV(검토자): 담당자 합의로 검토자 차례가 되는 시점에 그 1명(제목에 "[이름님]" 표시)
-- RA(후결자): 병렬 진행 시작 시 각 후결자에게 개별 발송
-  · 고정 후결자(settings.POST_APPROVER_LOGINID)는 "[후결 요청]" 제목 고정
-  · 그 외(C가문 추가 후결자)는 다른 단계와 동일하게 "[이름님] [결재 요청] {제목}" 형식
+- RA(R 후결자)·PA(제품 후결자): 병렬 진행 시작 시 각 후결자에게 개별 발송
+  · R 후결자(고정 후결자, settings.POST_APPROVER_LOGINID)는 "[후결 요청]" 제목 고정
+  · 제품 후결자(작성자가 지정한 PL)는 다른 단계와 동일하게 "[이름님] [결재 요청] {제목}" 형식
 - P: 담당자 지정 시 그 1명, 미지정 시 TE_P 권한 보유 전원
 - J: 담당자(claim) 지정 시 그 1명, 미지정(도착 시점)이면 고정 주소
 - O/E: 해당 역할(TE_O/TE_E) 팀 전원
@@ -115,9 +115,10 @@ REVIEWER_AGENTS = ('RV', 'PV', 'EV')
 
 # 반려 시 "잔여 결재선" 산출에 사용하는 결재선(라우팅) 단계 목록.
 # PL 은 별도 규칙(미합의 지정 PL 포함)을 따르므로 여기서 제외한다.
-# Only MAP 의뢰서는 P/O/E/J 없이 R 까지만 진행하고 후결자(RA)로 종단한다.
+# Only MAP 의뢰서는 P/O/E/J 없이 R 까지만 진행하고 후결자(R 후결자 RA·제품 후결자 PA)로 종단한다.
 # claude 수정 (2026-11-13): 2구역 System R(RS) 추가 — 일반·Only MAP 결재선에 R 과 병렬로 들어간다(팀이 없어 수신자는 없다)
-ROUTE_AGENTS_ONLY_MAP = ('SA', 'R', 'RV', 'RS', 'RA')
+# claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)를 R 후결자(RA)와 별도 단계로 결재선에 넣는다
+ROUTE_AGENTS_ONLY_MAP = ('SA', 'R', 'RV', 'RS', 'RA', 'PA')
 # 'MAP 삭제' 의뢰서는 PL 합의 후 2구역(P·J·O)을 병렬로 진행하고, 셋 다 합의하면
 # 3구역(R)이 열려 마지막으로 진행한다(R은 병렬 구성원이 아니라 2구역 다음 단독 관문).
 # E(MASK)·EV 와 후결자(RA)는 생성하지 않으므로 경로에서도 빠진다(고정 후결자도 없는 유일한 경로).
@@ -125,7 +126,7 @@ ROUTE_AGENTS_MAP_DELETE_EDIT = ('SA', 'P', 'PV', 'J', 'O', 'R', 'RV')
 # 'ADI CD 변경' 의뢰서는 PL 합의 후 R·O 없이 P·J 만 병렬로 진행한다.
 # E(MASK)·EV 와 후결자(RA)도 생성되지 않으므로 경로에서 빠진다.
 ROUTE_AGENTS_ADI_CD = ('SA', 'P', 'PV', 'J')
-ROUTE_AGENTS_DEFAULT = ('SA', 'R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA')
+ROUTE_AGENTS_DEFAULT = ('SA', 'R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
 # 기타 목적이 'Overlay 변경' 하나뿐인 의뢰서는 일반 경로에서 J 가 빠진다
 # (2구역 R·RV 도 빠지지만, R 이 이미 생성된 진행 중 회차가 있어 회차 기준으로 route_agents_for 가 뺀다).
 ROUTE_AGENTS_NO_J = tuple(a for a in ROUTE_AGENTS_DEFAULT if a != 'J')
@@ -176,7 +177,7 @@ def route_agents_for(document):
 # `_route_display_order()`가 이 유니버스를 `pause_zones()` 구역 순서로 재배열해 정한다 —
 # 예전엔 이 상수 순서를 그대로 썼는데, R 이 항상 P/J/O 보다 먼저라고 고정 가정해
 # 'MAP 삭제'(R 이 2구역이 아니라 P·J·O 다음 3구역)에서 R 이 실제보다 앞서 표시됐다(2026-09).
-ROUTE_DISPLAY_ORDER = ('PL', 'SA', 'R', 'RV', 'RS', 'RA', 'P', 'PV', 'J', 'O', 'E', 'EV')
+ROUTE_DISPLAY_ORDER = ('PL', 'SA', 'R', 'RV', 'RS', 'RA', 'PA', 'P', 'PV', 'J', 'O', 'E', 'EV')
 
 
 def _route_display_order(document):
@@ -243,7 +244,9 @@ AGENT_LABEL = {
     'O': 'O',
     'E': 'E',
     'EV': '검토자',
-    'RA': '후결자',
+    # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA, 고정)·제품 후결자(PA, 작성자 지정) 라벨
+    'RA': 'R 후결자',
+    'PA': '제품 후결자',
     'SA': '영업/기술지원 합의자',
     'RS': 'System R',
 }
@@ -254,13 +257,6 @@ ROUTE_MEMBER_LABEL = {
     'SA': '영업/기술지원 합의자',
 }
 
-# (2026-08) 후결자 행 라벨을 웹 그리드와 맞춘다. (2026-09) 고정 후결자 라벨을 'R'에서
-# 'RFG 후결'로 변경 — 실제 R(담당자) 행과 라벨이 같아져 세로 목록인 메일 카드에 'R'이
-# 두 줄 나오던 문제가 이 변경으로 함께 해소된다(웹 그리드도 동시에 'RFG'→'RFG 후결'로 변경).
-#  - 고정 후결자(settings.POST_APPROVER_LOGINID)는 RFG 팀 1명이라 단계명에 RFG 를 담아 표기한다.
-#  - PL 이 지정한 추가 후결자는 '추가후결자'.
-POST_APPROVER_FIXED_LABEL = 'RFG 후결'
-POST_APPROVER_EXTRA_LABEL = '추가후결자'
 
 # agent 가 없는 이벤트(반려/완료/통보)에서 KPI "결재 단계" 타일에 표시할 상태 문구
 EVENT_STATUS_LABEL = {
@@ -454,21 +450,24 @@ def _stage_team_emails(agent):
     return _team_emails(REVIEWER_TO_MAIN_AGENT.get(agent, agent))
 
 
-def post_approver_users(document):
-    """후결자(RA) User 목록 = 고정 1명(settings.POST_APPROVER_LOGINID)
-    + C가문(only_prodc=YES) 추가 후결자(detail.post_approvers). loginid 중복 제거.
-
-    후결자는 역할(role)로 판별되지 않으므로 팀 조회(_team_emails) 대신 이 함수를 쓴다.
-    결재 단계 생성(views)과 반려 수신자 산출(mailer)이 같은 규칙을 쓰도록 여기에 둔다.
-    """
-    users = []
-    seen = set()
+# claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA, 고정)와 제품 후결자(PA, 작성자 지정) 사용자 조회를 나눈다
+def fixed_post_approver_users():
+    """R 후결자(RA) User 목록 = 고정 후결자 1명(settings.POST_APPROVER_LOGINID, RFG 팀). 없으면 빈 목록."""
     fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
-    if fixed_lid:
-        u = UserProfile.objects.filter(loginid=fixed_lid).first()
-        if u:
-            users.append(u)
-            seen.add(u.loginid)
+    if not fixed_lid:
+        return []
+    u = UserProfile.objects.filter(loginid=fixed_lid).first()
+    return [u] if u else []
+
+
+def product_post_approver_users(document):
+    """제품 후결자(PA) User 목록 = 작성자가 지정한 후결자(detail.post_approvers, PL).
+
+    loginid 중복과 고정 후결자(R 후결자와 같은 사람)는 뺀다.
+    """
+    fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
+    users = []
+    seen = {fixed_lid} if fixed_lid else set()
     detail = document.get_detail().get('detail', {}) or {}
     for pa in (detail.get('post_approvers') or []):
         lid = str((pa or {}).get('loginid', '') or '').strip()
@@ -480,15 +479,20 @@ def post_approver_users(document):
     return users
 
 
-def _is_fixed_post_approver(step):
-    """RA 담당자가 고정 후결자(settings.POST_APPROVER_LOGINID)인지 여부.
+def post_approver_users(document):
+    """후결자 전체 User 목록 = R 후결자(고정 1명) + 제품 후결자(detail.post_approvers). loginid 중복 제거.
 
-    메일 제목 분기(고정 후결자만 "[후결 요청]" 고정 문구)에 쓰인다.
+    후결자는 역할(role)로 판별되지 않으므로 팀 조회(_team_emails) 대신 이 함수를 쓴다.
+    결재 단계 생성(views)과 반려 수신자 산출(mailer)이 같은 규칙을 쓰도록 여기에 둔다.
+    각 사용자의 단계 agent 는 `post_approver_agent` 로 정한다.
     """
-    if not step or not step.assignee:
-        return False
+    return fixed_post_approver_users() + product_post_approver_users(document)
+
+
+def post_approver_agent(user):
+    """후결자 사용자의 단계 agent — 고정 후결자면 'RA'(R 후결자), 그 외는 'PA'(제품 후결자)."""
     fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
-    return bool(fixed_lid) and step.assignee.loginid == fixed_lid
+    return 'RA' if fixed_lid and getattr(user, 'loginid', '') == fixed_lid else 'PA'
 
 
 def resolve_stage_recipients(document, agent, step=None):
@@ -516,13 +520,13 @@ def resolve_stage_recipients(document, agent, step=None):
             recipients = [step.assignee.mail]
         else:
             recipients = _team_emails(agent)
-    elif agent in ('RV', 'RA', 'PV', 'EV', 'SA'):
-        # RV/PV/EV(검토자)/RA(후결자)/SA(합의자): 항상 지정된 그 1명(호출 시점에 이미 assignee 확정)
+    elif agent in ('RV', 'RA', 'PA', 'PV', 'EV', 'SA'):
+        # RV/PV/EV(검토자)/RA·PA(후결자)/SA(합의자): 항상 지정된 그 1명(호출 시점에 이미 assignee 확정)
         recipients = []
         if step is not None and step.assignee and step.assignee.mail:
             recipients = [step.assignee.mail]
     else:
-        # 위에서 PL·R·J·P·O·E·RV·PV·EV·RA·SA 를 모두 다루므로 여기 오는 agent 는 없다.
+        # 위에서 PL·R·J·P·O·E·RV·PV·EV·RA·PA·SA 를 모두 다루므로 여기 오는 agent 는 없다.
         # 새 단계가 생겼는데 규칙을 안 넣은 경우 — 엉뚱한 곳으로 보내는 대신 발송하지 않는다.
         recipients = []
     return _apply_redirect(recipients, document)
@@ -608,7 +612,7 @@ def _remaining_stage_team_groups(document, max_round):
     병렬 단계(P·O·E·RA)가 서로 다른 속도로 진행돼도 누락 없이 잡히고,
     이미 일을 마친 팀에는 불필요한 팀 전체 메일이 나가지 않는다.
 
-    RA(후결자)·SA(합의자)는 팀이 아니라 지정된 개인이라 여기 포함하지 않는다
+    RA·PA(후결자)·SA(합의자)는 팀이 아니라 지정된 개인이라 여기 포함하지 않는다
     (`_remaining_stage_individual_emails` 가 따로 다룬다). 반환값은
     {팀 대표 agent('R'/'P'/'J'/'O'/'E'): [이메일, ...]} — 검토자(RV/PV/EV)는 담당자 팀으로
     환산돼 같은 그룹에 합쳐진다. 서로 다른 팀을 한 메일에 묶지 않기 위해, 호출부가 이
@@ -621,7 +625,7 @@ def _remaining_stage_team_groups(document, max_round):
 
     groups = {}
     for agent in route:
-        if agent in ('RA', 'SA'):
+        if agent in ('RA', 'PA', 'SA'):
             continue
         if agent in approved_agents:
             # 이미 끝난 단계는 팀 전체 발송 대상이 아니다(합의자 본인은 기합의자 규칙으로 포함).
@@ -641,7 +645,7 @@ def _remaining_stage_team_groups(document, max_round):
 
 
 def _remaining_stage_individual_emails(document, max_round):
-    """반려 시점에 아직 합의를 마치지 않은 결재선 단계 중 RA(후결자)·SA(합의자) 개인 수신자.
+    """반려 시점에 아직 합의를 마치지 않은 결재선 단계 중 RA·PA(후결자)·SA(합의자) 개인 수신자.
 
     이들은 팀이 아니라 지정된 개인이라 `_remaining_stage_team_groups` 의 팀별 분리 대상이
     아니고, "개인 수신자" 메일(작성자·기합의자 등)에 함께 포함된다.
@@ -650,9 +654,12 @@ def _remaining_stage_individual_emails(document, max_round):
     steps = ApprovalStep.objects.filter(document=document, round=max_round)
     approved_agents = set(steps.filter(action='approved').values_list('agent', flat=True))
 
+    # claude 수정 (2026-12-01): 후결자 분리 — R 후결자·제품 후결자를 각자 합의 여부로 따로 판정한다
     emails = []
     if 'RA' in route and 'RA' not in approved_agents:
-        emails.extend(u.mail for u in post_approver_users(document) if u.mail)
+        emails.extend(u.mail for u in fixed_post_approver_users() if u.mail)
+    if 'PA' in route and 'PA' not in approved_agents:
+        emails.extend(u.mail for u in product_post_approver_users(document) if u.mail)
     if 'SA' in route and 'SA' not in approved_agents:
         # 합의자는 팀이 아니라 지정된 개인이라, 실제 생성된 단계의 담당자만 대상이다
         # (지정하지 않았으면 단계가 없어 아무에게도 보내지 않는다).
@@ -897,14 +904,15 @@ def _reached_stage_team_groups(document):
     회차는 구분하지 않는다(반려 후 재상신된 문서에서 이전 회차에 결재했던 팀도 대상).
 
     검토자(RV/PV/EV)는 담당자와 같은 팀이므로 `_stage_team_emails` 가 환산해 같은 그룹에
-    합친다. PL·RA(후결자)·SA(합의자)는 팀 브로드캐스트 대상이 아니라 여기 포함하지 않는다
+    합친다. PL·RA·PA(후결자)·SA(합의자)는 팀 브로드캐스트 대상이 아니라 여기 포함하지 않는다
     (`_reached_stage_individual_emails`/`_designated_pl_emails` 가 따로 다룬다). 서로 다른
     팀을 한 메일에 묶지 않기 위해, 호출부가 이 그룹별로 각각 별도 메일을 보낸다.
     """
     groups = {}
     steps = ApprovalStep.objects.filter(document=document).select_related('assignee')
     for step in steps:
-        if step.agent in ('PL', 'RA', 'SA'):
+        # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 개인 지정이라 팀 메일 대상이 아니다
+        if step.agent in ('PL', 'RA', 'PA', 'SA'):
             continue
         team_key = REVIEWER_TO_MAIN_AGENT.get(step.agent, step.agent)
         group = groups.setdefault(team_key, [])
@@ -915,17 +923,18 @@ def _reached_stage_team_groups(document):
 
 
 def _reached_stage_individual_emails(document):
-    """**실제로 결재가 진행된** 단계 중 RA(후결자)·SA(합의자) 개인 담당자 이메일.
+    """**실제로 결재가 진행된** 단계 중 RA·PA(후결자)·SA(합의자) 개인 담당자 이메일.
 
     이들은 역할(팀)이 아니라 지정된 개인이므로 그 담당자 본인만 "개인 수신자" 묶음에 넣는다.
     """
+    # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 R 후결자(RA)와 같이 개인 수신자로 넣는다
     emails = []
     steps = ApprovalStep.objects.filter(document=document).select_related('assignee', 'acted_by')
     for step in steps:
-        if step.agent in ('RA', 'SA') and step.assignee and step.assignee.mail:
+        if step.agent in ('RA', 'PA', 'SA') and step.assignee and step.assignee.mail:
             emails.append(step.assignee.mail)
         # claude 수정 (2026-11-12): RA·SA 를 대신 처리한 처리자도 함께 받는다(담당자+처리자 둘 다)
-        if step.agent in ('RA', 'SA') and step.acted_by and step.acted_by.mail and step.acted_by.mail not in emails:
+        if step.agent in ('RA', 'PA', 'SA') and step.acted_by and step.acted_by.mail and step.acted_by.mail not in emails:
             emails.append(step.acted_by.mail)
     return emails
 
@@ -1090,6 +1099,10 @@ def _route_rows(document):
             if agent == 'SA':
                 rows.append((label, '', 'na', ''))
                 continue
+            # claude 수정 (2026-12-01): 제품 후결자(PA)는 지정했을 때만 생기므로, 지정한 사람이 없으면 '해당없음'
+            if agent == 'PA' and not product_post_approver_users(document):
+                rows.append((label, '', 'na', ''))
+                continue
             # 아직 도달하지 않은 단계(검토자는 지정됐을 때만 생기므로 예정 표시 대상이 아니다)
             if agent not in REVIEWER_AGENTS:
                 rows.append((label, '', 'waiting', ''))
@@ -1105,12 +1118,9 @@ def _route_rows(document):
                 status = 'reviewing'
             else:
                 status = 'waiting'
-            row_label = label
-            if agent == 'RA':
-                row_label = (POST_APPROVER_FIXED_LABEL if _is_fixed_post_approver(s)
-                             else POST_APPROVER_EXTRA_LABEL)
             # claude 수정 (2026-11-12): 처리한 단계는 실제 처리자 이름(대신 처리한 MASTER·팀원)을 보여 준다
-            rows.append((row_label, s.acted_by_name or s.assignee_name or '', status, s.comment or ''))
+            # claude 수정 (2026-12-01): 후결자 분리 — RA/PA 가 agent 로 나뉘어 행 라벨은 AGENT_LABEL 그대로 쓴다
+            rows.append((label, s.acted_by_name or s.assignee_name or '', status, s.comment or ''))
     return rows
 
 
@@ -1247,15 +1257,14 @@ def _render_hero_kpi_email(event_type, headline, document, kpi_tiles, note_value
 <![endif]-->'''
 
 
-def _build_message(event_type, document, agent=None, recipient_name=None, is_fixed_post_approver=False,
-                   note_override=None):
+# claude 수정 (2026-12-01): 후결자 분리 — '[후결 요청]' 제목은 agent='RA'(R 후결자)로 판정해 is_fixed_post_approver 인자를 없앰
+def _build_message(event_type, document, agent=None, recipient_name=None, note_override=None):
     """이벤트 유형별 제목/본문(HTML)을 생성한다.
 
     recipient_name 이 주어지면(개인 지정 메일) 제목 맨 앞에 "[{이름}님] "을 붙인다.
     note_override: '특이사항' 칸을 의뢰서 참고자료 대신 이 값으로 채운다(철회 사유 등).
-    is_fixed_post_approver: agent='RA'이고 그 담당자가 고정 후결자(settings.POST_APPROVER_LOGINID)일
-    때만 True — 이 경우에만 "[후결 요청]" 고정 제목을 쓰고, 그 외 RA(추가 후결자)는 다른 단계와
-    동일한 제목 규칙을 따른다.
+    agent='RA'(R 후결자 = 고정 후결자)일 때만 "[후결 요청]" 고정 제목을 쓰고, 제품 후결자(PA)는
+    다른 단계와 동일한 제목 규칙을 따른다(본문 헤드라인은 둘 다 '후결 요청').
     본문은 히어로 헤더 + KPI 카드형 템플릿(_render_hero_kpi_email)을 공통으로 사용하며,
     히어로/버튼/카드 테두리 색상은 event_type 별 EVENT_THEME 를 따른다.
     """
@@ -1266,11 +1275,11 @@ def _build_message(event_type, document, agent=None, recipient_name=None, is_fix
 
     if event_type == 'stage_arrival':
         label = AGENT_LABEL.get(agent, agent)
-        if agent == 'RA' and is_fixed_post_approver:
+        if agent == 'RA':
             subject = f'[후결 요청] {document.title}'
         else:
             subject = f'{name_prefix}[결재 요청] {document.title}'
-        headline = '후결 요청이 도착했습니다.' if agent == 'RA' else f'{label} 단계 결재가 도착했습니다.'
+        headline = '후결 요청이 도착했습니다.' if agent in ('RA', 'PA') else f'{label} 단계 결재가 도착했습니다.'
         stage_value = label
     # claude 수정 (2026-11-13): 숫자 확인 자동 반려 문구 → System R 반려 문구(검증 항목과 무관한 일반 문구)로 교체
     elif event_type == 'rejected':
@@ -1396,7 +1405,8 @@ def _build_message(event_type, document, agent=None, recipient_name=None, is_fix
 # --------------------------------------------------------------------------- #
 # 큐 적재 (enqueue) — 결재 트랜잭션 안에서 호출
 # --------------------------------------------------------------------------- #
-def _enqueue(document, event_type, recipients, agent=None, recipient_name=None, is_fixed_post_approver=False,
+# claude 수정 (2026-12-01): 후결자 분리 — is_fixed_post_approver 인자 제거(_build_message 가 agent 로 판정)
+def _enqueue(document, event_type, recipients, agent=None, recipient_name=None,
              note_override=None, dispatch=True):
     """수신자가 있을 때만 MailNotification 행을 적재한다.
 
@@ -1413,7 +1423,7 @@ def _enqueue(document, event_type, recipients, agent=None, recipient_name=None, 
         )
         return None
     subject, contents = _build_message(
-        event_type, document, agent, recipient_name, is_fixed_post_approver, note_override,
+        event_type, document, agent, recipient_name, note_override,
     )
     noti = MailNotification.objects.create(
         document=document,
@@ -1446,14 +1456,13 @@ def enqueue_stage_arrival(document, agent, step=None, recipient_name=None):
 
     recipient_name: 개인 지정(담당자/검토자) 메일일 때만 넘긴다 — 제목 맨 앞에 "[이름님]" 표시용.
     팀 전원 브로드캐스트(무배정 도착)에는 넘기지 않는다(수신자가 여럿이라 개인화 불가).
-    agent='RA'인 경우 step.assignee가 고정 후결자(settings.POST_APPROVER_LOGINID)인지 여기서
-    직접 판별해 제목 분기에 사용한다(호출부는 recipient_name만 넘기면 된다).
+    agent='RA'(R 후결자)면 제목이 '[후결 요청]' 으로 바뀐다(_build_message).
     """
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 판별을 agent='RA' 로 대신해 인자 전달을 없앰
     recipients = resolve_stage_recipients(document, agent, step)
-    is_fixed = agent == 'RA' and _is_fixed_post_approver(step)
     return _enqueue(
         document, 'stage_arrival', recipients,
-        agent=agent, recipient_name=recipient_name, is_fixed_post_approver=is_fixed,
+        agent=agent, recipient_name=recipient_name,
     )
 
 
