@@ -21,6 +21,8 @@ const tbvTdStyle: React.CSSProperties = {
 // claude 수정 (2026-12-01): TARGET 칸은 행 수와 무관하게 하나로 합친 칸(rowSpan) — 세로 가운데 정렬
 const tbvTargetTdStyle: React.CSSProperties = { ...tbvTdStyle, verticalAlign: 'middle' };
 const TBVTLV_TARGET_ERROR_KEY = 'tbvtlv_target';
+// claude 수정 (2026-12-01): 잠긴 비고 칸을 앱 공용 잠금 모양(.form-control:disabled·AutocompleteInput 과 같은 배경·흐림·커서)으로 보인다
+const tbvLockedInputStyle: React.CSSProperties = { backgroundColor: 'var(--bg-secondary)', opacity: 0.6, cursor: 'not-allowed' };
 
 interface Step3Props {
   oayerRows: OayerRow[];
@@ -506,7 +508,7 @@ const Step3: React.FC<Step3Props> = ({
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'x', e.target.value)}
                               onPaste={(e) => handleTbvtlvCoordPaste(e, idx, 'x')}
                               disabled={tbvtlvNoteLocked}
-                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             />
                           </td>
                           <td style={tbvTdStyle}>
@@ -515,7 +517,7 @@ const Step3: React.FC<Step3Props> = ({
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'y', e.target.value)}
                               onPaste={(e) => handleTbvtlvCoordPaste(e, idx, 'y')}
                               disabled={tbvtlvNoteLocked}
-                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             />
                           </td>
                           {idx === 0 && (
@@ -525,7 +527,7 @@ const Step3: React.FC<Step3Props> = ({
                                 value={tbvtlvTarget}
                                 onChange={(e) => handleTbvtlvTargetChange(e.target.value)}
                                 disabled={tbvtlvNoteLocked}
-                                style={{ width: 100, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                                style={{ width: 100, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                               />
                             </td>
                           )}
@@ -534,7 +536,7 @@ const Step3: React.FC<Step3Props> = ({
                               value={row.used}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'used', e.target.value as 'O' | 'X')}
                               disabled={tbvtlvNoteLocked}
-                              style={{ border: '1px solid var(--border)', borderRadius: 4, padding: '4px', fontSize: '0.8rem' }}
+                              style={{ border: '1px solid var(--border)', borderRadius: 4, padding: '4px', fontSize: '0.8rem', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             >
                               <option value="O">O</option>
                               <option value="X">X</option>
