@@ -5,6 +5,8 @@
  * - TARGET 이 비어 있으면 '+ 추가'가 막히고, 넣으면 SD 묶음 항목에 target 으로 저장된다.
  * - 비고(X·Y·TARGET)를 써 두고 '+ 추가'를 누르지 않은 채 '다음'을 누르면 STEP4 에 머물며 안내 토스트를 띄운다.
  *   작성 중인 값이 없으면(사용 여부·SD 선택만은 값이 아님) 그대로 넘어간다.
+ * - (2026-12-01 추가) SD 를 고르지 않으면 비고 입력(X·Y·TARGET·사용 여부·행 추가/삭제)이 잠긴다.
+ *   다른 SD 로 바꿔 누르면 작성 중 값이 유지되고, 선택된 SD 를 다시 눌러 끄거나 그 SD 행이 비활성이 돼 선택이 풀리면 비워진다.
  * 하네스(mock·픽스처·이동 헬퍼)는 spAutoSort.test.tsx 와 같다.
  */
 import React from 'react';
@@ -72,6 +74,7 @@ const FLOW_LOCATION = '라인4';
 const FLOW_PRODUCT = 'FLOW제품1';
 const FLOW_PROCESS_ID = 'FLOW_R1';
 const TBV_SD = 'TBV_SD';
+const TLV_SD = 'TLV_SD2';
 
 const fixtureDetail = {
   request_purpose: '신규',
@@ -169,6 +172,8 @@ const J_ROWS = [
 const O_ROWS = [
   { id: 'o1', updated: '20260801', sortOrder: 1, loaded: true, process_id: PROCESS_ID, sp: 'SP01', sd: TBV_SD, pp: 'PP01', layerid: 'L01', st: 'O', new_or_copy: '신규', product_name: PRODUCT, step: '10' },
   { id: 'o2', updated: '', sortOrder: 2, process_id: PROCESS_ID, sp: 'SP02', sd: 'SD02', pp: 'PP02', layerid: 'L02', st: 'O', new_or_copy: '신규', product_name: PRODUCT, step: '20' },
+  // 두 번째 TBV/TLV SD — SD 를 바꿔 누를 때 작성 중 값이 유지되는지 보기 위한 행
+  { id: 'o3', updated: '20260801', sortOrder: 3, loaded: true, process_id: PROCESS_ID, sp: 'SP03', sd: TLV_SD, pp: 'PP03', layerid: 'L03', st: 'O', new_or_copy: '신규', product_name: PRODUCT, step: '30' },
 ];
 const BB_ROWS = [
   { id: 'b1', sortOrder: 1, disabled: false, entryId: 'bbe1', sourceJayerRowId: 'j1', process_id: PROCESS_ID, ss: 'SP01', sd: 'SD01', bb_process_id: BB_PROCESS_ID, bb_name: `[${BB_LOCATION}] ${BB_PRODUCT}`, bb_layer: 'L01', bb_ss: '110', bb_step: 'STEP', remark: '' },
@@ -222,6 +227,7 @@ const TBVTLV_SECTION = '[data-tour="oayer-info-tbvtlv"]';
 const TARGET_INPUT = '[data-testid="tbvtlv-target-input"]';
 const PENDING_MSG = "작성 중인 TBV/TLV 비고가 아직 추가되지 않았습니다. SD를 선택하고 '+ 추가'를 눌러 주세요.";
 const TARGET_REQUIRED_MSG = 'TARGET을 입력해 주세요.';
+const SELECT_SD_FIRST = '[data-testid="tbvtlv-select-sd-first"]';
 
 const toastsOf = (kind: string) =>
   Array.from(document.querySelectorAll(`.toast-${kind}`)).map((el) => el.textContent ?? '').join('\n');
@@ -265,6 +271,14 @@ const noteHeaders = (section: HTMLElement) =>
 const noteXInputs = (section: HTMLElement) =>
   Array.from(section.querySelectorAll('table')[0].querySelectorAll('tbody tr')).map((tr) => tr.querySelectorAll('td')[1].querySelector('input') as HTMLInputElement);
 
+const noteControls = (section: HTMLElement) => {
+  const table = section.querySelectorAll('table')[0];
+  return [
+    ...Array.from(table.querySelectorAll('tbody input, tbody select, tbody button')),
+    buttonWith(section, '행 추가') as HTMLButtonElement,
+  ] as (HTMLInputElement | HTMLSelectElement | HTMLButtonElement)[];
+};
+
 describe('STEP4 TBV/TLV 비고 표 — ILS·TARGET·추가 누락 방지', () => {
   beforeEach(() => {
     mockState.optionsFor = optionsFor;
@@ -277,12 +291,64 @@ describe('STEP4 TBV/TLV 비고 표 — ILS·TARGET·추가 누락 방지', () =>
     const { section } = await renderAtOvlInfo();
     expect(noteHeaders(section)).toEqual(['ILS', 'X', 'Y', 'TARGET', '사용 여부', '']);
 
+    await click(buttonExact(TBV_SD), TBV_SD);
     await click(buttonWith(section, '행 추가'), '행 추가');
     await click(buttonWith(section, '행 추가'), '행 추가');
     await click(buttonWith(section, '행 추가'), '행 추가');
     const targets = section.querySelectorAll(TARGET_INPUT);
     expect(targets).toHaveLength(1);
     expect((targets[0].closest('td') as HTMLTableCellElement).rowSpan).toBe(4);
+  });
+
+  it('SD 를 고르지 않으면 비고 입력이 모두 잠기고 안내가 보이며, SD 를 고르면 풀린다', async () => {
+    mockState.doc = makeDoc([]);
+    const { section } = await renderAtOvlInfo();
+    expect(section.querySelector(SELECT_SD_FIRST)).not.toBeNull();
+    const locked = noteControls(section);
+    expect(locked.length).toBe(6); // X·Y·TARGET·사용 여부·삭제·행 추가
+    locked.forEach((el) => expect(el.disabled).toBe(true));
+
+    await click(buttonExact(TBV_SD), TBV_SD);
+    expect(section.querySelector(SELECT_SD_FIRST)).toBeNull();
+    // 행이 1개라 삭제 버튼은 눌러도 지워지지 않을 뿐 잠기지는 않는다
+    noteControls(section).forEach((el) => expect(el.disabled).toBe(false));
+  });
+
+  it('다른 SD 로 바꿔 누르면 작성 중 값이 유지되고, 선택된 SD 를 다시 눌러 끄면 비워진다', async () => {
+    mockState.doc = makeDoc([]);
+    const { section } = await renderAtOvlInfo();
+    await click(buttonExact(TBV_SD), TBV_SD);
+    await setValue(noteXInputs(section)[0], '7');
+    await setValue(section.querySelector(TARGET_INPUT), 'T-7');
+
+    await click(buttonExact(TLV_SD), TLV_SD);
+    expect(noteXInputs(section)[0].value).toBe('7');
+    expect((section.querySelector(TARGET_INPUT) as HTMLInputElement).value).toBe('T-7');
+
+    await click(buttonExact(TLV_SD), TLV_SD); // 선택 끄기
+    expect(noteXInputs(section)[0].value).toBe('');
+    expect((section.querySelector(TARGET_INPUT) as HTMLInputElement).value).toBe('');
+    expect(noteXInputs(section)[0].disabled).toBe(true);
+  });
+
+  it('선택 중이던 SD 의 행이 비활성(ST X)이 되어 선택이 풀리면 작성 중 값도 비워진다', async () => {
+    mockState.doc = makeDoc([]);
+    const { view, section } = await renderAtOvlInfo();
+    await click(buttonExact(TBV_SD), TBV_SD);
+    await setValue(noteXInputs(section)[0], '9');
+    await setValue(section.querySelector(TARGET_INPUT), 'T-9');
+
+    await click(buttonExact('OVL Layer 목록'), 'OVL Layer 목록');
+    const o1 = Array.from(view.container.querySelector(O_TABLE)!.querySelectorAll('tbody tr'))
+      .find((tr) => Array.from(tr.querySelectorAll('input')).some((i) => (i as HTMLInputElement).value === 'SP01')) as HTMLTableRowElement;
+    await setValue(o1.querySelectorAll('td')[7].querySelector('input'), 'X');
+    await click(buttonExact('OVL 정보'), 'OVL 정보');
+
+    const sec = view.container.querySelector(TBVTLV_SECTION) as HTMLElement;
+    expect(buttonExact(TBV_SD)).toBeUndefined();
+    expect(noteXInputs(sec)[0].value).toBe('');
+    expect((sec.querySelector(TARGET_INPUT) as HTMLInputElement).value).toBe('');
+    expect(noteXInputs(sec)[0].disabled).toBe(true);
   });
 
   it("TARGET 이 비면 '+ 추가'가 막히고, 넣으면 항목에 target 으로 저장된다", async () => {
@@ -299,8 +365,9 @@ describe('STEP4 TBV/TLV 비고 표 — ILS·TARGET·추가 누락 방지', () =>
     expect(section.textContent).not.toContain(TARGET_REQUIRED_MSG);
     await click(buttonExact('+ 추가'), '+ 추가');
     expect(section.textContent).toContain('추가된 항목');
-    // 추가 후 입력칸은 비워진다
+    // 추가 후 입력칸은 비워지고 다시 잠긴다(SD 선택이 풀린다)
     expect((section.querySelector(TARGET_INPUT) as HTMLInputElement).value).toBe('');
+    expect((section.querySelector(TARGET_INPUT) as HTMLInputElement).disabled).toBe(true);
 
     mockState.captured = null;
     await click(buttonWith(view.container, '💾'), '임시저장');
@@ -313,8 +380,9 @@ describe('STEP4 TBV/TLV 비고 표 — ILS·TARGET·추가 누락 방지', () =>
   });
 
   it("비고를 써 두고 추가하지 않은 채 '다음'을 누르면 STEP4 에 머물고 안내 토스트를 띄운다", async () => {
-    mockState.doc = makeDoc([SAVED_ENTRY]);
+    mockState.doc = makeDoc([]);
     const { view, section } = await renderAtOvlInfo();
+    await click(buttonExact(TBV_SD), TBV_SD);
     await setValue(noteXInputs(section)[0], '5');
     // 표 탭에서 눌러도 막히고 정보 탭으로 돌아오는지 본다
     await click(buttonExact('OVL Layer 목록'), 'OVL Layer 목록');
@@ -323,21 +391,22 @@ describe('STEP4 TBV/TLV 비고 표 — ILS·TARGET·추가 누락 방지', () =>
     await click(buttonWith(view.container, '다음'), '다음');
     expect(toastsOf('error')).toContain(PENDING_MSG);
     expect(view.container.querySelector(TBVTLV_SECTION)).not.toBeNull();
-    expect(buttonExact('+ 추가')).toBeDefined();
   });
 
   it('TARGET 만 써 두어도 막는다', async () => {
-    mockState.doc = makeDoc([SAVED_ENTRY]);
+    mockState.doc = makeDoc([]);
     const { view, section } = await renderAtOvlInfo();
+    await click(buttonExact(TBV_SD), TBV_SD);
     await setValue(section.querySelector(TARGET_INPUT), 'T-ONLY');
     await click(buttonWith(view.container, '다음'), '다음');
     expect(toastsOf('error')).toContain(PENDING_MSG);
     expect(view.container.querySelector(TBVTLV_SECTION)).not.toBeNull();
   });
 
-  it("작성 중인 값이 없으면(사용 여부만 바꿈) '다음'으로 넘어간다", async () => {
+  it("작성 중인 값이 없으면(SD 만 선택하고 사용 여부만 바꿈) '다음'으로 넘어간다", async () => {
     mockState.doc = makeDoc([SAVED_ENTRY]);
     const { view, section } = await renderAtOvlInfo();
+    await click(buttonExact(TLV_SD), TLV_SD);
     const usedSelect = section.querySelector('table tbody select') as HTMLSelectElement;
     await act(async () => { fireEvent.change(usedSelect, { target: { value: 'X' } }); });
     await flush(3);
