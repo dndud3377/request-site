@@ -50,7 +50,7 @@ export const canUserUnclaim = (user: { role: UserRoleWithNull; username: string 
 // - MASTER: 항상 가능
 // - J/O/E/P(검토중): 누군가 검토중으로 선점(assignee 존재)하면 같은 팀(역할↔agent) 누구나 합의/반려
 // - PL 역할(국내 PL·해외 PL_GL 공통): agent='PL' 단계에서 본인이 assignee일 때 (검토 처리)
-// - 나머지(R·RV·PV·EV·RA): 담당자로 지정된 본인
+// - 나머지(R·RV·PV·EV·RA·PA): 담당자로 지정된 본인
 export const canUserAgree = (user: { role: UserRoleWithNull; username: string } | MockUser, step: ApprovalStepFrontend): boolean => {
   if (user.role === 'MASTER') return true;
   if (step.action !== 'pending') return false;
