@@ -810,7 +810,8 @@ export interface DetailFormState {
   partial_shot_changed_at?: string;
   tbvtlv_thickness: string;
   // note: 과거(문자열 자유 입력) 저장분과의 하위 호환 표시용 — 신규 작성은 noteRows(X/Y 좌표 표)만 채운다.
-  tbvtlv_entries: Array<{ sds: string[]; note?: string; noteRows?: TbvtlvNoteRow[] }>;
+  // claude 수정 (2026-12-01): O팀 요청 — 비고 표에 SD 묶음당 값 하나인 TARGET(필수) 추가. 이전 저장분엔 없어 optional.
+  tbvtlv_entries: Array<{ sds: string[]; note?: string; noteRows?: TbvtlvNoteRow[]; target?: string }>;
 
   // 통보처: 결재 권한 없이 상신·결재완료 시 메일만 받는 인원(loginid로 발송 시점에 이메일 조회)
   notifiers: NotifierRef[];
