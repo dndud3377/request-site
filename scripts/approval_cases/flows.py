@@ -311,11 +311,20 @@ def complete_e(ctx, doc_id):
     approve_step(ctx.actor('TE_E', 1), doc_id, 'EV')
 
 
+# claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA) 단계를 함께 다룬다
+POST_APPROVER_AGENTS = ('RA', 'PA')
+
+
+def post_approver_steps(doc, action=None):
+    """현재 회차 후결자 단계 — R 후결자(RA, 고정) + 제품 후결자(PA, 작성자 지정)."""
+    return [s for agent in POST_APPROVER_AGENTS for s in steps(doc, agent=agent, action=action)]
+
+
 def complete_ra(ctx, doc_id, actor=None):
-    """후결자(RA) 전원 합의. 고정 후결자는 TE_R 계정이라 그 사람으로 처리한다."""
+    """후결자(RA·PA) 전원 합의. R 후결자(고정)는 TE_R 계정이라 각 담당자 본인으로 처리한다."""
     doc = fetch(ctx.actor('PL', 0), doc_id)
-    for step in steps(doc, agent='RA', action='pending'):
-        approve_step(_actor_for_loginid(ctx, step.get('assignee_loginid')), doc_id, 'RA')
+    for step in post_approver_steps(doc, action='pending'):
+        approve_step(_actor_for_loginid(ctx, step.get('assignee_loginid')), doc_id, step['agent'])
 
 
 def _actor_for_loginid(ctx, loginid):
