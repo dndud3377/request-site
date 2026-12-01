@@ -139,11 +139,12 @@ const canConfirmPauseStep = (
   return agent === step.agent;
 };
 
+// claude 수정 (2026-12-01): 후결자 분리 — RA(R 후결자)·PA(제품 후결자)를 각자 agent 안에서만 근사한다
 // '이전 회차 도달 구역' 철회 확인 가능 여부 — 그 회차의 담당자 개인이 아니라 '지금 그 팀'이면
-// 된다(서버 `_can_confirm_extra_zone` 과 동일 규칙). MASTER 항상 / 같은 팀 누구나. RA(후결자)는
-// 역할로 묶이는 팀이 없으므로, 이 문서에서 RA 담당자로 등장한 적 있는 사람 누구나로 근사한다
-// (서버의 `post_approver_users` 기준과 정확히 같지는 않다 — 프론트는 하이라이트 힌트일 뿐이고
-// 실제 인가는 서버가 최종 판단한다).
+// 된다(서버 `_can_confirm_extra_zone` 과 동일 규칙). MASTER 항상 / 같은 팀 누구나. 후결자는
+// 역할로 묶이는 팀이 없으므로, 이 문서에서 같은 agent(RA 또는 PA) 담당자로 등장한 적 있는 사람
+// 누구나로 근사한다(서버의 `fixed_post_approver_users`/`product_post_approver_users` 기준과 정확히
+// 같지는 않다 — 프론트는 하이라이트 힌트일 뿐이고 실제 인가는 서버가 최종 판단한다).
 const canConfirmExtraZoneStep = (
   user: { role?: UserRole | string | null; username?: string },
   step: ApprovalStepFrontend,
@@ -154,8 +155,8 @@ const canConfirmExtraZoneStep = (
   if (agent === step.agent) return true;
   const loginid = user.username;
   if (!loginid) return false;
-  if (step.agent === 'RA') {
-    return allSteps.some((s) => s.agent === 'RA' && s.assignee_loginid === loginid);
+  if (step.agent === 'RA' || step.agent === 'PA') {
+    return allSteps.some((s) => s.agent === step.agent && s.assignee_loginid === loginid);
   }
   return !!step.assignee_loginid && step.assignee_loginid === loginid;
 };
@@ -173,8 +174,8 @@ const AGENT_LABEL_KEY: Record<AgentType, `approval.agent_${AgentType}`> = {
   PL: 'approval.agent_PL', SA: 'approval.agent_SA', R: 'approval.agent_R', RV: 'approval.agent_RV',
   P: 'approval.agent_P', PV: 'approval.agent_PV', J: 'approval.agent_J', O: 'approval.agent_O',
   E: 'approval.agent_E', EV: 'approval.agent_EV', RA: 'approval.agent_RA',
-  // claude 수정 (2026-11-13): System R(RS) — MASTER 대신 처리 창의 팀 이름
-  RS: 'approval.agent_RS',
+  // claude 수정 (2026-12-01): 제품 후결자(PA) 추가(후결자 분리). RS(2026-11-13) — MASTER 대신 처리 창의 팀 이름
+  PA: 'approval.agent_PA', RS: 'approval.agent_RS',
 };
 // 검토자(RV/PV/EV)는 라벨이 모두 '검토자'라 어느 팀 검토자인지 소속 팀 이름을 붙인다.
 const REVIEWER_PARENT_AGENT: Partial<Record<AgentType, AgentType>> = { RV: 'R', PV: 'P', EV: 'E' };
@@ -3230,15 +3231,16 @@ export default function ApprovalPage(): React.ReactElement {
             && (isMaster || (!!wr.requester_loginid && wr.requester_loginid === currentUser.username));
 
           // 후결자 관리: 작성자 또는 MASTER + under_review + 병렬 단계(R 합의 이후) 진입 후 항상 노출
+          // claude 수정 (2026-12-01): 후결자 분리 — 칩은 R 후결자(RA, 잠금)·제품 후결자(PA, 제거 가능)를 agent 로 구분
           const fixedPa = selected?.post_approver_fixed_loginid ?? '';
           const raSteps = (selected?.approval_steps ?? []).filter(
-            (s) => s.agent === 'RA' && (s.round ?? 1) === currentRound && s.assignee_loginid !== fixedPa
+            (s) => s.agent === 'PA' && (s.round ?? 1) === currentRound
           );
           const fixedRaStep = (selected?.approval_steps ?? []).find(
-            (s) => s.agent === 'RA' && (s.round ?? 1) === currentRound && s.assignee_loginid === fixedPa
+            (s) => s.agent === 'RA' && (s.round ?? 1) === currentRound
           );
           const parallelReached = (selected?.approval_steps ?? []).some(
-            (s) => (s.round ?? 1) === currentRound && ['P', 'O', 'E', 'RA'].includes(s.agent)
+            (s) => (s.round ?? 1) === currentRound && ['P', 'O', 'E', 'RA', 'PA'].includes(s.agent)
           );
           // claude 수정 (2026-11-22): 철회·중단 요청 확인 대기 중에는 후결자 추가·제거도 숨긴다(서버도 400) — 확인 대상 단계가 사라지지 않게
           const canManagePa = !!selected && !progressFrozen && (isMaster || isPauseRequester) && selected.status === 'under_review' && parallelReached;
