@@ -56,8 +56,6 @@ interface Step3Props {
   onReloadLatest?: () => void;
   /** 라인·조리법이 없어 다시 불러올 수 없는가 */
   reloadLatestDisabled?: boolean;
-  /** claude 수정 (2026-11-05): O 합의 이력이 있어 Partial Shot 을 바꿀 수 없는가 (partial_shot_locked, MASTER 는 false) */
-  partialShotLocked: boolean;
 }
 
 const Step3: React.FC<Step3Props> = ({
@@ -87,7 +85,6 @@ const Step3: React.FC<Step3Props> = ({
   GuideTourBadge,
   GuideBadge,
   stLocked,
-  partialShotLocked,
   onReloadLatest,
   reloadLatestDisabled = false,
 }) => {
@@ -366,19 +363,13 @@ const Step3: React.FC<Step3Props> = ({
                       setDetail(prev => ({ ...prev, partial_shot: prev.partial_shot === val ? '' : val }));
                       if (errors['partial_shot']) setErrors(prev => ({ ...prev, partial_shot: '' }));
                     }}
-                    disabled={oayerInfoLocked || partialShotLocked}
+                    disabled={oayerInfoLocked}
                   >
                     {val}
                   </button>
                 ))}
               </div>
             </div>
-            {/* claude 수정 (2026-11-05): O 합의 이력이 있으면 Partial Shot 잠금 안내 */}
-            {partialShotLocked && (
-              <p className="form-hint" style={{ color: 'var(--text-muted)', margin: 0 }}>
-                🔒 {t('request.partial_shot_locked_notice')}
-              </p>
-            )}
             {errors['partial_shot'] && <span className="form-error">{errors['partial_shot']}</span>}
           </div>
 

@@ -440,8 +440,6 @@ export default function RequestPage(): React.ReactElement {
   const [mapInfoLocked, setMapInfoLocked] = useState(false);
   // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값(서버 num_check_baseline) — 숫자 확인 칸 잠금 기준
   const [numCheckBaseline, setNumCheckBaseline] = useState<NumCheckBaseline | null>(null);
-  // claude 수정 (2026-11-05): O 합의 이력이 있으면 Step3 Partial Shot 토글 잠금(MASTER 는 서버가 false 로 준다)
-  const [partialShotLocked, setPartialShotLocked] = useState(false);
   // 편집 대상 문서의 지역(국내/해외). 결재선 후보(지정 PL·통보자)를 어느 역할로 부를지 정한다.
   // 새 의뢰서는 아직 문서가 없으므로 작성자 역할로 판정한다 — 공유 그룹 멤버가 남의 임시저장을
   // 대신 상신할 때 로그인 역할로 판단하면 지역이 어긋나 서버 검증(400)에 걸리므로,
@@ -1343,7 +1341,6 @@ export default function RequestPage(): React.ReactElement {
       setEditDocStatus(doc.status);
       setMapInfoLocked(Boolean(doc.map_info_locked));
       setNumCheckBaseline(doc.num_check_baseline ?? null);
-      setPartialShotLocked(Boolean(doc.partial_shot_locked));
       editDocIsOverseasRef.current = Boolean(doc.is_overseas);
       try {
         const parsed = JSON.parse(doc.additional_notes ?? '{}');
@@ -6031,7 +6028,6 @@ export default function RequestPage(): React.ReactElement {
           oayerInfoTab={oayerInfoTab}
           setOayerInfoTab={setOayerInfoTab}
           oayerInfoLocked={isMapOnlyScope}
-          partialShotLocked={partialShotLocked}
           detail={detail}
           setDetail={setDetail}
           errors={errors}

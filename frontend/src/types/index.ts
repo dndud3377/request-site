@@ -141,6 +141,8 @@ export interface ApprovalStepFrontend {
   acted_by_loginid?: string | null;
   acted_by_name?: string;
   acted_by_mail?: string | null;
+  // claude 수정 (2026-11-30): 재합의로 대기중이 된 J/O 의 관여 이력 — 철회 확인 대상(관여한 팀) 화면 판정용
+  was_involved?: boolean;
   round: number;             // 상신 회차
   created_at?: string | null; // 단계 생성일시 (R 단계의 경우 해당 회차 상신 시각)
   review_started_at?: string | null; // 대기중→검토중 전환 시각(검토중 클릭·지정·지정 PL 변경). 상신 때부터 담당자가 정해진 단계는 null
@@ -302,8 +304,6 @@ export interface RequestDocument {
   map_info_locked?: boolean;                   // R(+RV)/고정 후결자 합의 이력이 있는 문서 — 편집 화면 MAP 정보·요청 목적·라인~조리법 read-only
   // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값 — 잠긴 문서의 숫자 확인 칸 잠금 판정 기준(없으면 null)
   num_check_baseline?: NumCheckBaseline | null;
-  // claude 수정 (2026-11-05): O 합의 이력(지난 회차 포함)이 있으면 Partial Shot 잠금 — MASTER 는 항상 false(상세 응답)
-  partial_shot_locked?: boolean;
   review_items?: ReviewItem[];                 // J-ayer 검토 항목 (상세 응답)
   my_pending_review_items?: number;            // 내가 검토자인 미확인 항목 수 (목록 응답, MY 탭 조건)
   my_mark_category?: number | null;            // 내 개인 마킹 범주 id (목록 응답, 표시 없으면 null). 다른 사용자에게는 노출되지 않는다.
@@ -694,6 +694,11 @@ export type ValidationSystemValue = 'YES' | 'NO' | 'NA' | '';
 
 /** Partial Shot 계측 필요 값(Step3.tsx 의 'O'/'X' 토글과 동일). */
 export type PartialShotValue = 'O' | 'X';
+// claude 수정 (2026-11-30): Partial Shot 변경 응답 — 이번 회차 합의한 O 가 대기중으로 돌아갔으면 o_reset=true
+export interface PartialShotUpdateResponse {
+  message: string;
+  o_reset?: boolean;
+}
 
 export interface DetailFormState {
   // 항상 표시

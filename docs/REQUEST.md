@@ -1081,7 +1081,23 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   6. [`Only MAP`·`MAP 삭제`·`ADI CD 변경` 문서 상신] → [기대: J/O 가 0행이어도 확인 모달이 뜨지 않는다.]
   - 실패 신호: 1~2에서 조회 토스트가 다시 뜨지 않거나 표가 비어 있음 / 3에서 편집 값이 사라짐 / 4에서 모달 없이 상신 모달이 바로 열림.
 
-### 기능 변경 (2026-11-05 — Partial Shot 잠금: O 합의 이력이 있으면 MASTER 외 수정 불가)
+### 기능 변경 (2026-11-30 — Partial Shot 잠금 폐지: 합의한 O 는 값이 바뀌면 대기중으로)
+
+- **의도(사용자)**: MAP 정보는 R 합의 뒤 바뀌면 안 된다(그래서 'MAP 삭제'가 있다). 하지만 J/O 내용은 합의 뒤에도 고칠 수 있다 —
+  대신 합의한 J/O 의 내용이 바뀌면 합의 완료였어도 다시 **대기중**으로 돌아가야 한다. O 관련 내용 = 'Step 4 · O-ayer 정보' 화면 전체
+  (Oayer 표·Partial Shot·TBV/TLV). 아래 2026-11-05 잠금은 Partial Shot 이 O 생략 비교에 없어 생긴 구멍을 막는 우회책이었으므로 폐지한다.
+- **변경**
+  - 편집 화면 STEP4 'OVL 정보' 탭 Partial Shot O/X 토글: 잠금·🔒 안내 삭제(`Step3.tsx` `partialShotLocked` prop 삭제). 'Only MAP'·'MAP 삭제'
+    (`oayerInfoLocked`) 잠금은 그대로.
+  - 백엔드 `RequestDocumentViewSet.update` 의 Partial Shot 400(`PARTIAL_SHOT_LOCKED_MESSAGE`) 삭제, `doc_permissions.partial_shot_locked`·
+    `RequestDocument.has_o_approval`·상세 응답 `partial_shot_locked` 삭제.
+  - 합의한 O 의 재합의: 진행 중 변경 버튼은 즉시, 중단 중 편집은 재개 때, 반려 후 편집은 재상신 O 생략 비교(Partial Shot·TBV/TLV 추가)로 처리한다 —
+    `docs/APPROVAL.md` Case M(2026-11-30 블록)·Case U.
+- **i18n(ko/en 동시)**: `request.partial_shot_locked_notice` 삭제, `approval.partial_shot_updated_o_reset` 추가(진행 중 변경으로 O 가 대기중이 됐을 때 토스트).
+- **테스트**: `backend/api/tests.py::PartialShotLockTest`(이름 유지, 6건 — 잠금 없음·O 대기중·재상신 O 생략 안 함·중단 중 편집 후 재개),
+  `frontend/src/pages/RequestPage/components/Step3.partialShotLock.test.tsx`(2건 — 수정 가능 / `oayerInfoLocked` 만 잠김). 러너 X-15·X-16.
+
+### ~~기능 변경 (2026-11-05 — Partial Shot 잠금: O 합의 이력이 있으면 MASTER 외 수정 불가)~~ → 2026-11-30 폐지(위 항목)
 
 - **배경**: O 재합의 생략(`docs/APPROVAL.md` Case U) 도입 후, O 가 이미 합의한 요청서의 Partial Shot 을 바꿔도
   O 가 그 변경을 다시 보지 않고 승인까지 갈 수 있었다(재현: O 생략 회차의 진행 중 변경 버튼 `200`, 반려 후 편집 저장 `200`

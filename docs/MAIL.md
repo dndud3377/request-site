@@ -363,7 +363,7 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 
 | 이벤트 | 시점 | 수신자 |
 |---|---|---|
-| `withdraw_requested` | 철회 요청 접수 | **확인 대상 단계**의 담당자(assignee) 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**(`resolve_withdraw_target_recipients`). ⚠️ **통보처는 제외** — 확인 주체가 아니다. **(2026-11-22)** 확인 대상이 '이 문서에 한 번이라도 관여한 팀 전부'로 바뀌어, 이미 합의를 마친 PL·R 등도 이 메일을 받고, 대기중(어느 회차에서도 관여 안 함) 팀은 받지 않는다 — 그 팀은 철회가 확정되면 `withdraw_completed`(진행된 팀 통보)로 알게 된다. 관여 팀이 0팀이면 요청 메일 없이 바로 `withdraw_completed` 가 나간다 |
+| `withdraw_requested` | 철회 요청 접수 | **확인 대상 단계**의 담당자(assignee) 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**(`resolve_withdraw_target_recipients`). ⚠️ **통보처는 제외** — 확인 주체가 아니다. **(2026-11-22)** 확인 대상이 '이 문서에 한 번이라도 관여한 팀 전부'로 바뀌어, 이미 합의를 마친 PL·R 등도 이 메일을 받고, 대기중(어느 회차에서도 관여 안 함) 팀은 받지 않는다 — 그 팀은 철회가 확정되면 `withdraw_completed`(진행된 팀 통보)로 알게 된다. 관여 팀이 0팀이면 요청 메일 없이 바로 `withdraw_completed` 가 나간다. **(2026-11-30)** '관여'는 사람이 판정·관여한 흔적(담당자·처리자·`was_involved`)이 있는 단계만이다 — 변경 감지 자동 반려로만 찍힌 미선점 팀은 받지 않고, 내용 변경으로 대기중이 된 J/O 팀(담당자 없음)은 팀 전원이 받는다(`docs/APPROVAL.md` Case J) |
 | `withdraw_completed` | 철회 확정(문서 삭제 직전) · 즉시 삭제 경로 | 개인 수신자 메일 1통(① 상신 시 **지정된 PL 전원** ② **통보처 전원** ③ RA/SA 개인 담당자 ④ **작성자**) + **실제로 결재가 진행된 단계의 담당 팀별로 각각 별도 메일**(`resolve_withdraw_completed_recipients`) |
 | `withdraw_rejected` | 대상 단계가 철회 거부 | 철회를 **요청한 사람** + 의뢰서 **작성자** (분리 대상 아님) |
 | `withdraw_cancelled` | 요청자가 철회 요청 취소 | 요청 메일을 받았던 **확인 대상 단계**의 담당자(개인 수신자 메일)/팀(팀별로 각각 별도 메일) |
@@ -411,11 +411,12 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 | `pause_requested` | 중단 요청 접수 | ✅ **(2026-09 확장) 확인 대상 단계가 속한 구역 전체**(요청 시점 pending 단계 + 같은 구역에서 이미 합의를 마친 단계, `mailer._pause_zone_step_ids`) — 각 단계 담당자 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**. `resolve_withdraw_target_recipients()`를 그대로 재사용한다(withdraw_requested 와 동일 규칙). 확인 의무(`target_step_ids`) 자체는 여전히 pending 단계만이다 — 넓어진 건 메일 수신 범위뿐 |
 | `pause_confirmed` | 중단 확정(대상 단계 **전원 확인 완료**로 문서가 pause 로 전이되는 시점. **(2026-11-22)** 확인할 관여 팀이 0팀이라 요청 즉시 pause 되는 경우도 이 메일 1회만 나가고 `pause_requested` 는 없다) | 개인 수신자 메일 1통(**작성자** + 진행된 단계의 RA/SA 개인 담당자) + **실제로 결재가 진행된 단계의 담당 팀별로 각각 별도 메일**(`_reached_stage_team_groups` 재사용, withdraw_completed 와 동일 판정 기준). ⚠️ 부분 확인 시점에는 발송하지 않는다 — 대상 단계가 병렬이면 마지막 확인자가 확정시킬 때 1회만 나간다 |
 | `pause_rejected` | 대상 단계가 중단 거부 | 중단을 **요청한 사람** + 의뢰서 **작성자**(withdraw_rejected 와 동일 패턴, 분리 대상 아님) |
-| `pause_resumed` | 재개(작성자가 pause 문서를 under_review 로 되돌릴 때) | ✅ **(2026-09 확장) 재개 시점 pending 단계가 속한 구역 전체**(`pause_requested`와 동일한 `_pause_zone_step_ids`) — 담당자 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**. `resolve_withdraw_target_recipients()`를 그대로 재사용한다. 중단 중엔 결재가 막혀 구역 구성이 바뀌지 않으므로, 결과적으로 `pause_requested` 를 받았던 사람 전원이 재개 알림도 받는다 |
+| `pause_resumed` | 재개(작성자가 pause 문서를 under_review 로 되돌릴 때) | ✅ **(2026-09 확장) 재개 시점 pending 단계가 속한 구역 전체**(`pause_requested`와 동일한 `_pause_zone_step_ids`) — 담당자 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**. `resolve_withdraw_target_recipients()`를 그대로 재사용한다. 중단 중엔 결재가 막혀 구역 구성이 바뀌지 않으므로, 결과적으로 `pause_requested` 를 받았던 사람 전원이 재개 알림도 받는다. **(2026-11-30)** 재개가 상태를 초기화하지 않으므로 같은 구역의 합의 팀도 받는다(재개 시 O 유지 제외 목록 `exclude_step_ids` 삭제). 담당자가 남아 있으면 그 사람 개인에게 간다. 본문: "결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. (합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)" |
 | `document_deleted` | `delete` 액션으로 의뢰서가 완전히 삭제되는 시점(삭제 **전**에 적재) | withdraw_completed 와 동일한 수신자 규칙(`resolve_withdraw_completed_recipients()` 재사용) — 개인 수신자 메일 1통(지정 PL 전원 + 통보처 전원 + RA/SA 개인 담당자 + 작성자) + 실제로 진행된 팀별로 각각 별도 메일. `_NO_LINK_EVENTS` 대상이라 딥링크 버튼을 싣지 않는다 |
 | `post_approver_removed` | `remove-post-approver` 로 (아직 합의하지 않은) 후결자가 제거되는 시점 | 제거된 후결자 **본인에게만** 개인화 메일 1통(제목에 `[이름님]`). step 삭제 **전에** `assignee`/`assignee_name` 을 미리 읽어 넘겨야 한다 — 삭제 후에는 조회할 수 없다 |
 
 ⚠️ **Validation System(`validation-system/`) / Partial Shot(`partial-shot/`) 값 변경은 메일을 보내지 않는다(2026-09 정책)**.
+단 **(2026-11-30)** Partial Shot 변경으로 이번 회차 **합의한 O 가 대기중으로 돌아가거나, O 생략 회차(Case U)에 O 단계가 새로 생기면** O팀에 일반 단계 도착 메일(`stage_arrival`, agent=O)을 보낸다 — 값 변경 알림이 아니라 다시 할 일이 생겼다는 알림이다. 재개 때 생긴 O 단계는 따로 보내지 않고 재개 알림(`pause_resumed`, 구역 전체)에 포함된다.
 Validation System 은 한때 `validation_system_changed` 이벤트로 작성자 + 지정 EV 전원 + 현재 E 단계에 메일을
 보냈으나, 이 이벤트(함수·이벤트 타입 등록·본문 분기)를 전부 제거했다 — 두 값 다 결재 화면(결재 현황/상세보기)
 에서만 확인한다.
@@ -565,7 +566,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 | `request-pause` (중단 요청) | ✅ | `pause_requested`: 확인 대상 단계(개인 1통 + 미배정 팀별 각 1통), withdraw_requested 와 동일한 수신자 규칙(`resolve_withdraw_target_recipients`) 재사용(2026-09) |
 | `confirm-pause` (중단 확인) | 🟡 | 대상 단계 **전원 확인이 끝나 pause 로 확정될 때만** `pause_confirmed`(작성자 개인 1통 + 지금까지 진행된 팀별 각 1통). 부분 확인은 무메일(2026-09) |
 | `reject-pause` (중단 거부, 2026-08) | ✅ | `pause_rejected`: 중단 요청자 + 작성자(1통, withdraw_rejected 와 동일 패턴, 2026-09) |
-| `resume` (재개) | ✅ | `pause_resumed`: 재개 시점 pending 단계 담당자/팀(개인 1통 + 미배정 팀별 각 1통, 2026-09) |
+| `resume` (재개) | ✅ | `pause_resumed`: 재개 시점 pending 단계가 속한 구역 전체의 담당자/팀(개인 1통 + 미배정 팀별 각 1통, 2026-09). 2026-11-30 부터 합의 팀 포함·문구 변경 |
 | `cancel-pause` (중단 요청 취소) | ❌ | resume 과 수신자에게 전달할 메시지 성격이 겹친다고 판단해 2026-09 범위에서 제외 |
 | `peer-approve` (PL 합의) | 🟡 | 지정 PL **전원**이 합의해야 R 생성 + R에게 발송. 아직 미합의 PL이 있으면 이 합의는 무메일 |
 | `peer-reject` (PL 반려) | ✅ | rejected: 작성자 + 현재 회차 기합의자 전원 **+ 같은 회차의 미합의(pending) 나머지 지정 PL**(2026-07 추가) |
@@ -574,7 +575,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 | `add-post-approver` (후결자 추가, 2026-07) | ✅ | 추가된 후결자에게 즉시 stage_arrival 발송(생성 시점과 동일). 고정 후결자와 중복 지정이 API에서 차단되므로 **이 경로는 항상 추가 후결자 형식**(`[이름님] [결재 요청] {제목}`, 2026-08 변경) |
 | `remove-post-approver` (후결자 제거) | ✅ | `post_approver_removed`: 제거된 후결자 본인에게만 개인화 메일 1통(제목에 `[이름님]`). step 삭제 **전에** assignee 정보를 먼저 읽어 넘긴다(2026-09) |
 | `validation-system` (Validation System 변경) | ❌ | 메일 없음 — `validation_system_changed` 이벤트를 완전히 제거했다(2026-09 정책 변경) |
-| `partial-shot` (Partial Shot 변경, 2026-09) | ❌ | 메일 없음 — validation-system 과 같은 정책 |
+| `partial-shot` (Partial Shot 변경, 2026-09) | 🟡 | 값 변경 메일 없음 — validation-system 과 같은 정책. 단 합의한 O 가 대기중으로 돌아가거나 O 생략 회차에 O 단계가 생기면 O팀 `stage_arrival`(2026-11-30) |
 | VOC 등록 / 댓글 | ✅ | §2 참고 |
 | `direct-approve` (MASTER 이력 바로 등록) | ❌ | 실제 결재를 진행하지 않고 과거 완료 기록만 남기는 기능이라 2026-09 에도 범위에서 제외(코드 주석에 의도적 설계로 명시) |
 

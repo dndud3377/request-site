@@ -1025,17 +1025,13 @@ export default function ApprovalPage(): React.ReactElement {
 
   /**
    * Partial Shot 수정 창.
-   * 상신자 본인·공유 그룹 멤버(또는 MASTER)이고, 진행 중이며, 서버가 잠금이 아니라고 알려줄 때만 열린다.
-   * claude 수정 (2026-11-05): 이번 회차 O 합의 판정 → 서버 `partial_shot_locked`(지난 회차 포함 O 합의 이력,
-   * MASTER 예외)로 교체 — O 재합의 생략 회차는 O step 이 없어 예전 판정으로는 열려 있었다.
-   * 상세 조회 실패로 목록 응답(필드 없음)이 선택돼 있으면 열지 않는다(서버도 같은 규칙으로 거부한다).
+   * 상신자 본인·공유 그룹 멤버(또는 MASTER)이고, 진행 중(검토중·중단)일 때 열린다.
+   * claude 수정 (2026-11-30): O 합의 이력 잠금(partial_shot_locked) 폐지 — 합의한 O 는 값이 바뀌면 서버가 대기중으로 되돌린다.
    */
   const canEditPartialShot = (doc: RequestDocument | null): boolean => {
     if (!doc || isTourMode) return false;
     if (doc.status !== 'under_review' && doc.status !== 'pause') return false;
-    const isOwner = currentUser.role === 'MASTER' || actsAsRequester(doc);
-    if (!isOwner) return false;
-    return doc.partial_shot_locked === false;
+    return currentUser.role === 'MASTER' || actsAsRequester(doc);
   };
 
   /**
@@ -1244,8 +1240,9 @@ export default function ApprovalPage(): React.ReactElement {
   const handlePartialShotChange = async (value: PartialShotValue) => {
     if (!selected) return;
     try {
-      await documentsAPI.updatePartialShot(selected.id, value);
-      addToast(t('approval.partial_shot_updated'), 'success');
+      // claude 수정 (2026-11-30): 합의한 O 가 대기중으로 돌아갔으면 그 사실을 알린다
+      const res = await documentsAPI.updatePartialShot(selected.id, value);
+      addToast(t(res.data.o_reset ? 'approval.partial_shot_updated_o_reset' : 'approval.partial_shot_updated'), 'success');
       await refreshAndSelect(selected.id);
     } catch {
       addToast(t('common.process_error'), 'error');
@@ -1903,9 +1900,9 @@ export default function ApprovalPage(): React.ReactElement {
     }
     const pr = doc.pause_request;
     if (!pr || pr.state !== 'requested') return [];
+    // claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 pending 조건을 뺀다(대상 목록이 기준)
     return (doc.approval_steps ?? []).filter(
-      (s) => s.action === 'pending'
-        && pr.target_step_ids.includes(s.id)
+      (s) => pr.target_step_ids.includes(s.id)
         && !pr.confirmed_step_ids.includes(s.id)
         && canConfirmPauseStep(currentUser, s)
     );
@@ -3207,13 +3204,13 @@ export default function ApprovalPage(): React.ReactElement {
                 ? actsAsRequester(selected)
                 : selected.requester_name === currentUser.name)
             : false;
-          // 확인 가능한 대상 단계(요청됨 상태 + target pending + 미확인 + 확인권한)
+          // 확인 가능한 대상 단계(요청됨 상태 + target + 미확인 + 확인권한)
+          // claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 pending 조건을 뺀다
           // 투어 모드에서는 시연을 위해 확인 권한(canConfirmPauseStep) 판정을 건너뛴다(지정하기 시연과 동일한 패턴).
           let pauseConfirmAgent: AgentType | undefined;
           if (pr && pr.state === 'requested') {
             const target = (selected?.approval_steps ?? []).find(
-              (s) => s.action === 'pending'
-                && pr.target_step_ids.includes(s.id)
+              (s) => pr.target_step_ids.includes(s.id)
                 && !pr.confirmed_step_ids.includes(s.id)
                 && (isTourMode || canConfirmPauseStep(currentUser, s))
             );
