@@ -348,15 +348,16 @@ class RequestDocument(models.Model):
         """
         return self._ea_value_state() is False
 
-    # claude 수정 (2026-10-15): 저장값 변경('Overlay만 변경')에 맞춰 구 값 'Overlay 변경' 단독 문서도 계속 J 를 뺀다
+    # claude 수정 (2026-12-01): docstring 의 'MAP 삭제' 경로 설명을 현재 구역 구성(P·J·O → R)에 맞춤
+    # (2026-10-15: 저장값 변경('Overlay만 변경')에 맞춰 구 값 'Overlay 변경' 단독 문서도 계속 J 를 뺀다)
     def skip_j_stage(self):
         """결재 경로에서 J(JOB) 단계를 빼는 의뢰서인가 — 기타 목적이 'Overlay만 변경' **하나뿐**일 때.
 
         2026-10-15 이전 문서는 같은 항목이 'Overlay 변경'으로 저장돼 있으므로 두 값 모두 인정한다
         (OTHER_PURPOSE_OVERLAY_VALUES). 화면에서는 2026-10-15 부터 이 항목을 단독으로만 고를 수 있다.
         여러 개를 함께 골랐으면(예: Overlay 변경 + STEPSEQ 변경 — 그 이전 문서·API 직접 호출) 다른 목적의 검토가 남아 있으므로
-        J 를 그대로 둔다. 적용 범위는 **일반 경로만**이다 — 'MAP 삭제' 은 P·R·J·O 네 단계가
-        하나의 병렬 묶음이라 제외하고, 'Only MAP' 은 원래부터 J 를 만들지 않아 판정 대상이 아니다.
+        J 를 그대로 둔다. 적용 범위는 **일반 경로만**이다 — 'MAP 삭제' 은 J 가 2구역(P·J·O 병렬)의
+        고정 구성원이라 제외하고, 'Only MAP' 은 원래부터 J 를 만들지 않아 판정 대상이 아니다.
         other_purpose 는 배열이지만 구버전 문서는 문자열일 수 있어 양쪽 모두 처리한다
         (requires_post_approver 와 같은 정규화).
         """

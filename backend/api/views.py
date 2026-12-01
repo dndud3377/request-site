@@ -2928,11 +2928,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         ))
         return all(s.action == 'approved' for s in sa_steps)
 
+    # claude 수정 (2026-12-01): docstring 의 'MAP 삭제' 경로 설명을 현재 구역 구성(P·J·O → R)에 맞춤
     def _pl_stage_complete(self, document, round_no):
         """PL 검토 단계가 끝났는가 — 지정 PL 전원 **AND** 영업/기술지원 합의자 전원 합의.
 
         둘은 병렬이라 어느 쪽이 먼저 끝나도 상관없고, 마지막 한 명이 합의한 시점에
-        다음 단계(R, 또는 'MAP 삭제' 의 P·R·J·O 병렬)가 열린다.
+        다음 구역(일반·Only MAP 은 R ∥ RS, 'MAP 삭제' 는 P·J·O 병렬, 'ADI CD 변경' 은 P·J 병렬)이 열린다.
         """
         return (self._all_pl_approved(document, round_no)
                 and self._all_sales_agreers_approved(document, round_no))
@@ -3220,14 +3221,15 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             pl_users.append(u)
         return pl_users, None
 
+    # claude 수정 (2026-12-01): docstring·주석의 'MAP 삭제' 경로 설명을 현재 구역 구성(P·J·O → R)에 맞춤
     def _open_stage_after_pl(self, document, round_no, step=None):
-        """PL 검토 단계 완료 후 다음 단계를 연다 — 일반 경로는 R, 'MAP 삭제' 는 P·R·J·O 병렬,
-        'ADI CD 변경' 은 R·O 없이 P·J 만 병렬.
+        """PL 검토 단계 완료 후 다음 단계를 연다 — 일반 경로는 R ∥ RS, 'MAP 삭제' 는 P·J·O 병렬
+        (전원 합의 후 R 이 3구역으로 열린다), 'ADI CD 변경' 은 R·O 없이 P·J 만 병렬.
 
         `step`은 방금 마지막으로 합의된 PL/SA step — 2구역(R)을 생략하는 회차(아래
         `r_skip_round` 참고)에서 3구역 병렬 단계의 기한 기준일(= PL 전원 합의 시각)로 쓴다.
         """
-        # 'MAP 삭제' 은 R 이 관문이 아니라 병렬 구성원이므로 여기서 4단계를 한 번에 만든다.
+        # 'MAP 삭제' 은 2구역(P·J·O)을 병렬로 만든다 — R 은 셋 다 합의한 뒤 3구역으로 따로 열린다.
         if document.is_map_delete_edit():
             self._create_map_delete_edit_parallel(document, round_no)
             return
