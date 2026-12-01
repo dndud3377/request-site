@@ -17,7 +17,7 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 | 문서 유형 | 1구역 | 2구역 | 3구역 |
 |---|---|---|---|
 | 일반 | PL+SA | R/RV + RS | P/PV, J, O, E/EV, RA |
-| Only MAP | PL+SA | R + RS | RA만 |
+| Only MAP | PL+SA | R/RV + RS | RA만 |
 | MAP 삭제 | PL | P/PV, J, O | R/RV (2구역 전원 합의 후 단독) |
 | ADI CD 변경 | PL | P/PV, J | (없음) |
 | 일반 + 기타 목적 'Overlay만 변경' 단독 | PL+SA | (없음 — R 생성 안 함, 2026-10-19) | P/PV, O, E/EV, RA (J 없음) |
