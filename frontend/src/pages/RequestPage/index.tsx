@@ -1328,6 +1328,12 @@ export default function RequestPage(): React.ReactElement {
       const next = prev.filter((sd) => activeTbvtlvSds.has(sd));
       return next.length === prev.length ? prev : next;
     });
+    // claude 수정 (2026-12-01): 선택 중이던 SD 가 사라져 선택이 풀리면 작성 중 비고도 비운다 —
+    // SD 를 고르지 않으면 비고 칸이 잠기므로, 남은 값을 지울 수 없게 되는 것을 막는다(SD 버튼으로 끌 때와 같은 동작).
+    if (tbvtlvSdsSelected.length > 0 && tbvtlvSdsSelected.every((sd) => !activeTbvtlvSds.has(sd))) {
+      setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
+      setTbvtlvTarget('');
+    }
   }, [oayerRows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 편집 모드 (반려 재상신 or 지정 PL 수정 후 상신): 기존 문서 데이터 로드
@@ -5395,6 +5401,13 @@ export default function RequestPage(): React.ReactElement {
   const hasTbvtlvActiveRow = (): boolean => oayerRows.some(
     r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV'))
   );
+  // claude 수정 (2026-12-01): 아직 '+ 추가'하지 않은 활성 TBV/TLV SD 가 남아 있는가(Step3 의 SD 선택 버튼 목록과 같은 판정)
+  const hasTbvtlvSdLeft = (): boolean => {
+    const usedSds = new Set((detail.tbvtlv_entries ?? []).flatMap(e => e.sds));
+    return oayerRows.some(
+      r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV')) && !usedSds.has(r.sd)
+    );
+  };
   // claude 수정 (2026-12-01): '+ 추가' 전 작성 중인 비고 데이터가 있는가 — X·Y·TARGET 중 하나라도 값(사용 여부·SD 선택만은 제외)
   const hasPendingTbvtlvInput = (): boolean =>
     tbvtlvTarget.trim() !== '' || tbvtlvNoteRows.some(r => r.x.trim() !== '' || r.y.trim() !== '');
@@ -5413,7 +5426,8 @@ export default function RequestPage(): React.ReactElement {
       // claude 수정 (2026-12-01): 비고(X·Y·TARGET)를 써 두고 '+ 추가'를 누르지 않았으면 O-ayer 단계에서 막는다 —
       // 비고 입력칸이 화면에 보일 때(정보 탭 잠금 아님 + 활성 TBV/TLV 행 있음)만 검사해, 안 보이는 값에 갇히지 않게 한다.
       if (s === STEP_OAYER && !isMapOnlyScope && hasTbvtlvActiveRow() && hasPendingTbvtlvInput()) {
-        addToast(t('request.tbvtlv_pending_add'), 'error');
+        // claude 수정 (2026-12-01): 추가할 SD 가 남아 있지 않으면 '추가' 대신 '값을 지워 달라'고 안내한다
+        addToast(t(hasTbvtlvSdLeft() ? 'request.tbvtlv_pending_add' : 'request.tbvtlv_pending_clear'), 'error');
         if (s !== step) setStep(s);
         setOayerInfoTab('info');
         return;
