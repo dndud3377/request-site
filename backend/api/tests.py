@@ -15882,3 +15882,51 @@ class ResumeSystemRAndOSkipRoundTest(TestCase):
         self._edit(doc, lambda n: n['jayerRows'][0].update(st='X'))
         self._post(self.author, doc, 'resume')
         self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='O', round=2).exists())
+
+
+# claude 수정 (2026-12-01): 수정·재상신 때 제목 번호가 바뀌던 문제(T_2 → T_4) 회귀 테스트
+class UniqueTitleKeepOnUpdateTest(TestCase):
+    """같은 기본 제목의 문서가 여럿일 때 수정(PATCH) 해도 자기 제목 번호를 유지한다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='req', mail='req@c.com', role='PL')
+        self.client.force_authenticate(user=self.user)
+        self.docs = [self._make(t) for t in ('T', 'T_2', 'T_3')]
+
+    def _make(self, title):
+        return RequestDocument.objects.create(
+            title=title, requester=self.user, requester_name='요청자', requester_email='req@c.com',
+            requester_department='dept', product_name='P', status='draft',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': []}),
+        )
+
+    def _patch_title(self, doc, title):
+        r = self.client.patch(f'/api/documents/{doc.id}/', {'title': title}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        return doc.title
+
+    def test_numbered_doc_keeps_its_number(self):
+        self.assertEqual(self._patch_title(self.docs[1], 'T'), 'T_2')
+        self.assertEqual(self._patch_title(self.docs[2], 'T'), 'T_3')
+
+    def test_base_doc_keeps_base_title(self):
+        self.assertEqual(self._patch_title(self.docs[0], 'T'), 'T')
+
+    def test_changed_base_title_gets_new_title(self):
+        self.assertEqual(self._patch_title(self.docs[1], 'U'), 'U')
+
+    def test_changed_base_title_taken_gets_next_number(self):
+        self._make('U')
+        self.assertEqual(self._patch_title(self.docs[1], 'U'), 'U_2')
+
+    def test_create_still_numbers_duplicates(self):
+        r = self.client.post('/api/documents/', {
+            'title': 'T', 'requester_name': '요청자', 'requester_email': 'req@c.com',
+            'requester_department': 'dept', 'product_name': 'P',
+            'additional_notes': json.dumps({'detail': {}, 'jayerRows': []}),
+        }, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(RequestDocument.objects.get(id=r.data['id']).title, 'T_4')

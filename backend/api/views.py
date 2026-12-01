@@ -3993,12 +3993,17 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return Response({'message': '후결자가 제거되었습니다.',
                          'document': RequestDocumentSerializer(document, context={'request': request}).data})
 
-    def _unique_title(self, base_title, exclude_id=None):
+    # claude 수정 (2026-12-01): 수정·재상신 때 자기 번호를 잃던 문제(T_2 → T_4) — current_title 이 같은 기본 제목의 번호면 유지
+    def _unique_title(self, base_title, exclude_id=None, current_title=None):
         """중복 제목 처리: 같은 제목이 있으면 _2, _3, ... suffix 를 붙여 반환.
 
         title 컬럼 max_length 를 절대 넘지 않도록 방어적으로 자른다(suffix 포함).
         긴 라인/조합법/제품 이름으로 자동 생성 제목이 한도를 초과해 저장이 실패하던
         문제를 막는다(감사 §4-1).
+
+        current_title(수정 시 지금 제목): 기본 제목 그대로이거나 `기본 제목_N` 이고 다른 문서가 쓰지 않으면
+        그대로 돌려준다 — 화면은 번호 없는 기본 제목을 보내므로, 이 검사가 없으면 저장할 때마다 다른 문서
+        번호의 최댓값 + 1 로 다시 매겨져 제목이 바뀌었다.
         """
         title_max = RequestDocument._meta.get_field('title').max_length
         base_title = base_title[:title_max]
@@ -4007,10 +4012,14 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if exclude_id is not None:
             qs = qs.exclude(id=exclude_id)
 
+        pattern = re.compile(r'^' + re.escape(base_title) + r'_(\d+)$')
+        if (current_title and (current_title == base_title or pattern.match(current_title))
+                and not qs.filter(title=current_title).exists()):
+            return current_title
+
         if not qs.filter(title=base_title).exists():
             return base_title
 
-        pattern = re.compile(r'^' + re.escape(base_title) + r'_(\d+)$')
         existing_numbers = []
         for title in qs.filter(title__startswith=base_title + '_').values_list('title', flat=True):
             m = pattern.match(title)
@@ -4291,7 +4300,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         base_title = serializer.validated_data.get('title', serializer.instance.title)
-        serializer.save(title=self._unique_title(base_title, exclude_id=serializer.instance.id))
+        # claude 수정 (2026-12-01): 지금 제목을 넘겨 같은 기본 제목이면 기존 번호를 유지한다
+        serializer.save(title=self._unique_title(
+            base_title, exclude_id=serializer.instance.id, current_title=serializer.instance.title))
 
     @action(detail=False, methods=['get'])
     def stats(self, request):

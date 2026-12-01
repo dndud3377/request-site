@@ -5,6 +5,7 @@
  * - 확인하면 그 표만 마스터 DB 에서 다시 조회해 행을 통째로 바꾼다(ST·요청 기준·제품 이름·STEP·ID 빈칸).
  * - J 는 조회 성공 시 bb 매핑을 전부 해제한다. O 는 bb 를 건드리지 않는다. 조회 실패면 표·bb 그대로.
  * - 참조 요청서(변경전/변경후) 표는 그대로 두고, 확정돼 있었다면 기존 자동 해제로 확정만 풀린다.
+ *   (2026-12-01) 이때 STEP1 참조 요청서 블록으로 이동해 빨갛게 깜빡이고 전용 토스트를 띄운다.
  * - MAP 정보가 잠긴 문서: PP 판정 변화로 숫자 확인이 '해당 없음'이 되면 값·사진이 지워지고,
  *   '해당 있음'이 되면 숫자 확인 값·사진 칸만 잠금이 풀린다(원래부터 다 채워진 '해당 있음'은 계속 잠김).
  */
@@ -266,34 +267,80 @@ describe('O-ayer 최신값 다시 불러오기', () => {
   });
 });
 
+// claude 수정 (2026-12-01): 불러오기로 확정이 풀리면 STEP1 참조 요청서 블록으로 이동 + 빨간 깜빡임 + 전용 토스트 — 공용 문서 빌더로 정리
+const REF_J_PP = `${MERGE_PP_PREFIXES.J[0]}_02`;
+const REF_PAIR = {
+  id: 'pair_j', table: 'J', beforeId: null, before: null, afterId: null,
+  after: { process_id: 'PROC_X1', sp: 'S10', sd: 'SD10', pp: REF_J_PP, layerid: '' }, kind: 'added',
+};
+/** 참조 요청서 '없음' 표(J 변경후 1행)를 쓰는 문서. confirmed=false 면 확정 전 상태로 불러온다. */
+const makeRefDoc = (confirmed = true) => makeDoc({
+  detail: {
+    other_purpose: ['Layer 추가/삭제'], merge_ref_mode: 'none', merge_applied: true, merge_confirmed: confirmed,
+    merge_pairs: [REF_PAIR],
+    bb_entries: [{ id: 'bbe1', location: '라인1', product: '제품A', process_id: 'PROC_X1' }],
+  },
+  // 확정 결과와 맞는 ST — 변경후와 같은 행은 O. ST=O 행이 있으면 STEP1 Backbone 항목이 필수라 함께 채운다.
+  jayerRows: [{ ...J_ROW, pp: REF_J_PP, st: 'O', new_or_copy: '신규', product_name: '제품A', step: '10' }],
+  bbRows: [],
+});
+const refDocBlock = (c: HTMLElement) => c.querySelector('[data-tour="ref-doc-merge"]') as HTMLElement | null;
+const FLASH_CLASS = 'field-error-flash';
+
 describe('참조 요청서(변경전/변경후) 확정 상태에서 다시 불러오기', () => {
-  it('표 내용은 남고 확정만 풀린다(경고 토스트)', async () => {
-    const jPp = `${MERGE_PP_PREFIXES.J[0]}_02`;
-    const pair = {
-      id: 'pair_j', table: 'J', beforeId: null, before: null, afterId: null,
-      after: { process_id: 'PROC_X1', sp: 'S10', sd: 'SD10', pp: jPp, layerid: '' }, kind: 'added',
-    };
-    const doc = makeDoc({
-      detail: {
-        other_purpose: ['Layer 추가/삭제'], merge_ref_mode: 'none', merge_applied: true, merge_confirmed: true,
-        merge_pairs: [pair],
-        bb_entries: [{ id: 'bbe1', location: '라인1', product: '제품A', process_id: 'PROC_X1' }],
-      },
-      // 확정 결과와 맞는 ST — 변경후와 같은 행은 O. ST=O 행이 있으면 STEP1 Backbone 항목이 필수라 함께 채운다.
-      jayerRows: [{ ...J_ROW, pp: jPp, st: 'O', new_or_copy: '신규', product_name: '제품A', step: '10' }],
-      bbRows: [],
-    });
+  it('J — 표 내용은 남고 확정이 풀리며, STEP1 참조 요청서 블록으로 이동해 빨갛게 깜빡인다', async () => {
     mockState.jobRows = [master('S10', 'RNEW')];
-    const { container } = await renderDoc(doc);
+    const { container } = await renderDoc(makeRefDoc());
     // 확정 상태로 불러왔으므로 STEP1 '다음'에서 확정 모달 없이 넘어간다(로드 직후 확정이 풀리지 않음을 함께 확인).
     expect(toastsOf('warning')).not.toContain(i18n.t('request.toast_ba_confirm_released'));
     await click(await goTo(container, 'reload-latest-jayer'));
     await click(modalButton(i18n.t('common.confirm')));
-    expect(toastsOf('warning')).toContain(i18n.t('request.toast_ba_confirm_released'));
+    expect(toastsOf('warning')).toContain(i18n.t('request.toast_ba_confirm_released_reload'));
+    expect(toastsOf('warning')).not.toContain(i18n.t('request.toast_ba_confirm_released'));
+    expect(container.querySelector('[data-testid="reload-latest-jayer"]')).toBeNull();
+    const block = refDocBlock(container);
+    expect(block).not.toBeNull();
+    await waitFor(() => expect(block?.classList.contains(FLASH_CLASS)).toBe(true));
+    expect(buttonWith(container, i18n.t('request.ba_confirm'))).toBeDefined();
     const notes = await saveDraftNotes();
     expect(notes.detail.merge_confirmed).toBe(false);
-    expect(notes.detail.merge_pairs).toEqual([pair]);
+    expect(notes.detail.merge_pairs).toEqual([REF_PAIR]);
     expect(notes.jayerRows.map((r) => r.pp)).toEqual(['RNEW']);
+  });
+
+  it('O — 확정이 풀리면 STEP4 에서도 STEP1 참조 요청서 블록으로 이동한다', async () => {
+    mockState.ovlRows = [master('S20', 'ONEW')];
+    const { container } = await renderDoc(makeRefDoc());
+    await click(await goTo(container, 'reload-latest-oayer'));
+    await click(modalButton(i18n.t('common.confirm')));
+    expect(toastsOf('warning')).toContain(i18n.t('request.toast_ba_confirm_released_reload'));
+    expect(container.querySelector('[data-testid="reload-latest-oayer"]')).toBeNull();
+    const block = refDocBlock(container);
+    expect(block).not.toBeNull();
+    await waitFor(() => expect(block?.classList.contains(FLASH_CLASS)).toBe(true));
+    const notes = await saveDraftNotes();
+    expect(notes.detail.merge_confirmed).toBe(false);
+  });
+
+  it('참조 요청서 표를 쓰지 않는 문서 — 풀릴 확정이 없어 STEP3 에 그대로 머문다(확정 해제 토스트 없음)', async () => {
+    mockState.jobRows = [master('S10', 'RNEW')];
+    const { container } = await renderDoc(makeDoc());
+    await click(await goTo(container, 'reload-latest-jayer'));
+    await click(modalButton(i18n.t('common.confirm')));
+    expect(toastsOf('warning')).not.toContain(i18n.t('request.toast_ba_confirm_released_reload'));
+    expect(toastsOf('warning')).not.toContain(i18n.t('request.toast_ba_confirm_released'));
+    expect(container.querySelector('[data-testid="reload-latest-jayer"]')).not.toBeNull();
+  });
+
+  it('조회 실패 — 표·확정이 그대로라 이동하지 않는다', async () => {
+    mockState.jobFail = true;
+    const { container } = await renderDoc(makeRefDoc());
+    await click(await goTo(container, 'reload-latest-jayer'));
+    await click(modalButton(i18n.t('common.confirm')));
+    expect(toastsOf('warning')).not.toContain(i18n.t('request.toast_ba_confirm_released_reload'));
+    expect(container.querySelector('[data-testid="reload-latest-jayer"]')).not.toBeNull();
+    const notes = await saveDraftNotes();
+    expect(notes.detail.merge_confirmed).toBe(true);
   });
 });
 
