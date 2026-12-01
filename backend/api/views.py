@@ -274,7 +274,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     _ROLE_TO_AGENT = {'TE_R': 'R', 'TE_P': 'P', 'TE_J': 'J', 'TE_O': 'O', 'TE_E': 'E'}
     # 구역별 '팀'을 대표하는 agent(reviewer 변형 RV/PV/EV는 같은 팀이라 대표에서 제외).
     # 철회 시 "이전 회차 도달 구역" 확인 대상을 이 agent 단위로 묶는다(Case J 2026-09).
-    _ZONE_MAIN_AGENTS = ('R', 'P', 'J', 'O', 'E', 'RA')
+    # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 서로 다른 팀으로 본다
+    _ZONE_MAIN_AGENTS = ('R', 'P', 'J', 'O', 'E', 'RA', 'PA')
 
     def _blocked_progress_response(self, document):
         """결재를 진행할 수 없는 문서 상태면 400 Response, 진행 가능하면 None 을 반환한다.
@@ -327,7 +328,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         - MASTER: 항상 허용
         - J/O/E/P(검토중): 누군가 검토중으로 선점(assignee 존재)하면 같은 팀(역할↔agent) 누구나 합의/반려
-        - 그 외(PL/R/RV/PV/EV/RA): 해당 step 의 assignee 본인만 (지정으로 배정됨)
+        - 그 외(PL/R/RV/PV/EV/RA/PA): 해당 step 의 assignee 본인만 (지정으로 배정됨)
         """
         role = getattr(user, 'role', '')
         if role == 'MASTER':
@@ -362,7 +363,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         - MASTER: claim 불필요(바로 합의 가능)하나 편의상 허용
         - J/O/E/P: 같은 팀(역할↔agent 일치) + pending + 아직 미배정일 때만
-        - 그 외 단계(PL/R/RV/PV/EV/RA): 검토중 방식 아님 → 불가
+        - 그 외 단계(PL/R/RV/PV/EV/RA/PA): 검토중 방식 아님 → 불가
         """
         if step.agent not in self._CLAIM_AGENTS:
             return False
@@ -405,7 +406,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """중단 요청 '확인' 인가.
 
         - MASTER: 항상 허용
-        - 담당자(assignee)가 있는 단계: 그 담당자 본인만 (PL·R·지정된 PV/EV/RA·검토중 선점된 J/O/E/P)
+        - 담당자(assignee)가 있는 단계: 그 담당자 본인만 (PL·R·지정된 PV/EV/RA/PA·검토중 선점된 J/O/E/P)
         - 담당자 미배정 단계: 같은 팀(역할↔agent 일치) 누구나
         """
         role = getattr(user, 'role', '')
@@ -870,16 +871,17 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'document': RequestDocumentSerializer(document).data,
         })
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 반려 판정을 loginid 비교에서 agent='RA' 로, 추가 후결자는 'PA' 로
     def _should_skip_r_stage(self, document):
         """반려 후 재상신 시 2구역(R)을 생략해도 되는가.
 
         (2026-09) 일반 경로 전용. 가장 최근 반려(`RejectionSnapshot`)의 반려 단계에 따라
         판정이 갈린다:
-        - `R` 본인이 반려했거나, `RA` 이면서 **고정** 후결자(settings.POST_APPROVER_LOGINID)가
-          반려한 경우는 **항상 R을 다시 거친다**(생략 대상 아님) — R 이 아직 이 내용을 승인한
+        - `R` 본인이 반려했거나, `RA`(R 후결자 = 고정 후결자)가 반려한 경우는
+          **항상 R을 다시 거친다**(생략 대상 아님) — R 이 아직 이 내용을 승인한
           적이 없거나(R 반려), 최종 관문인 고정후결자가 반려했으므로 전체를 다시 확인해야 한다.
         - `PL`/`SA` 반려는 애초에 R을 만들기 전이라 생략 대상이 아니다(항상 정상 생성됨).
-        - `P`/`J`/`O`/`E`, 또는 `RA`(고정이 아닌 추가 후결자) 반려는 R 이 이미 그 내용을
+        - `P`/`J`/`O`/`E`, 또는 `PA`(제품 후결자) 반려는 R 이 이미 그 내용을
           승인한 뒤라 — MAP 정보(`MAP_INFO_REVIEWED_FIELDS` — CC 적용 여부 제외)·Jayer 정보(`jayerRows`)·의뢰 상세
           line~process_id 구간(`DETAIL_LINE_TO_PROCESS_ID_FIELDS`)이 반려 시점과 지금
           재상신하려는 내용 사이에 **하나도 바뀌지 않았을 때만** R을 생략한다.
@@ -894,13 +896,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return False
 
         agent = rejection.rejected_agent
-        if agent == 'R':
+        if agent in ('R', 'RA'):
             return False
-        if agent == 'RA':
-            fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
-            if fixed_lid and rejection.rejected_by_loginid == fixed_lid:
-                return False
-        elif agent not in ('P', 'J', 'O', 'E'):
+        if agent not in ('P', 'J', 'O', 'E', 'PA'):
             # PL/SA 등 R 이전 단계 반려는 생략 대상이 아니다.
             return False
 
@@ -1333,7 +1331,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         (2026-11-23) 중단 요청은 더 이상 이 함수를 쓰지 않는다 — 중단은 담당자가 있는 단계만 본다(`request_pause`).
 
         - 담당자가 있는 단계(검토중 P·J·O·E, 지정된 R, PL·SA, 검토자 RV·PV·EV)는 관여한 것으로 보고 포함한다.
-        - 후결자(RA)는 항상 포함한다(2026-11-22 사용자 결정 — 자동 지정이어도 확인 대상).
+        - 후결자(R 후결자 RA·제품 후결자 PA)는 항상 포함한다(2026-11-22 사용자 결정 — 자동 지정이어도 확인 대상).
         - 담당자 없는 대기중 단계는 한 번도 관여하지 않았으므로 뺀다. 단 같은 팀(agent)이 **이전 회차**에서
           검토중·합의·반려한 적이 있으면 관여한 팀으로 보고 포함한다(지금 그 팀 누구나 확인 — `_can_confirm_pause`).
         - (2026-11-30) 합의했다가 내용 변경으로 대기중이 된 J/O(`was_involved`)도 관여한 팀으로 포함한다.
@@ -1347,9 +1345,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             if self._step_was_involved(s)
         } if unassigned_agents else set()
 
+        # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 R 후결자(RA)처럼 항상 확인 대상
         return [
             s for s in pending
-            if self._step_was_involved(s) or s.agent == 'RA' or s.agent in prior_involved_agents
+            if self._step_was_involved(s) or s.agent in ('RA', 'PA') or s.agent in prior_involved_agents
         ]
 
     # claude 수정 (2026-11-30): 1구역 관여 판정을 _step_was_involved 로 통일(이전: 2026-11-22 관여 팀 전부로 확대)
@@ -1400,15 +1399,15 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         ]
         return zone_1_steps + self._extra_zone_target_steps(document, 0)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — RA 는 R 후결자(고정) 본인만, PA 는 현재 제품 후결자 누구나 확인(사용자 결정)
     def _can_confirm_extra_zone(self, user, step):
         """'이전 회차 도달 구역' 철회 확인 인가 — 그 회차의 담당자 개인이 아니라 '지금 그 팀'.
 
         MASTER는 항상. 팀 역할(_ROLE_TO_AGENT)이 있는 agent(R/P/J/O/E)는 같은 팀 누구나
-        확인할 수 있다(이전에 그 단계를 처리했던 사람일 필요 없음). RA(후결자)는 역할로
-        묶이는 팀이 없으므로, 그 대신 이 문서의 '팀'에 해당하는 현재 후결자 전원
-        (`mailer.post_approver_users` — 고정 후결자 + C가문 추가 후결자, RA 반려 수신자
-        산출과 같은 기준) 누구나 확인할 수 있다(2026-09, 그 회차에 배정됐던 개인으로 제한하지
-        않는다).
+        확인할 수 있다(이전에 그 단계를 처리했던 사람일 필요 없음). 후결자는 역할로 묶이는 팀이
+        없으므로 그 대신 이 문서의 현재 후결자로 판정한다 — R 후결자(RA)는 고정 후결자 본인
+        (`mailer.fixed_post_approver_users`), 제품 후결자(PA)는 이 문서의 현재 제품 후결자 전원
+        (`mailer.product_post_approver_users`) 누구나 확인할 수 있다(그 회차에 배정됐던 개인으로 제한하지 않는다).
         """
         role = getattr(user, 'role', '')
         if role == 'MASTER':
@@ -1419,7 +1418,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if not caller_loginid:
             return False
         if step.agent == 'RA':
-            return any(u.loginid == caller_loginid for u in mailer.post_approver_users(step.document))
+            return any(u.loginid == caller_loginid for u in mailer.fixed_post_approver_users())
+        if step.agent == 'PA':
+            return any(u.loginid == caller_loginid for u in mailer.product_post_approver_users(step.document))
         return bool(step.assignee_id and step.assignee.loginid == caller_loginid)
 
     # claude 수정 (2026-11-22): 삭제 직전 철회 이력(WithdrawSnapshot) 적재 추가 — 2026-08 '이력 미보존' 결정 변경(사용자 결정)
@@ -1745,7 +1746,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         comment = request.data.get('comment', '')
 
         # claude 수정 (2026-11-13): System R(RS) 추가 — 담당자가 없어 _can_act_on_step 상 MASTER 만 수동 합의할 수 있다
-        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA'):
+        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # 동시 합의 lost-update 방지: 문서 행을 잠가 같은 문서의 상태전이를 직렬화한다.
@@ -1760,7 +1761,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         max_round = self._max_round(document)
 
         # 잠근 뒤 최신 커밋본을 읽기 위해 locking read 사용
-        # RA(후결자)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
+        # 후결자(RA·PA)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
         # J/O/E/P(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 합의(인가는 _can_act_on_step).
         # claude 수정 (2026-11-11): step_id 로 처리할 단계를 지정(MASTER 가 대신할 팀 선택). 없으면 기존과 동일
         step_id, err = self._step_id_param(request)
@@ -1769,7 +1770,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         qs = ApprovalStep.objects.select_for_update().filter(
             document=document, agent=agent, action='pending', round=max_round
         )
-        if agent in ('RA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
+        if agent in ('RA', 'PA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
             qs = qs.filter(assignee__loginid=getattr(request.user, 'loginid', ''))
         if step_id is not None:
             qs = qs.filter(id=step_id)
@@ -1913,7 +1914,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             # 검토자·System R 합의 → 2구역(R·RV·RS)이 모두 끝났으면 병렬 단계로 전환
             new_status = self._advance_if_r_zone_complete(document, step, current_round)
 
-        elif agent in ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA'):
+        elif agent in ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             # (2026-08) J 가 P 뒤 순차 단계에서 병렬 단계로 분리되면서 P 도 마지막 합의자가 될 수
             # 있게 됐다. 그래서 P/PV 합의도 이 최종 판정 분기를 타야 한다 — 예전처럼 P 를 판정에서
             # 제외하면 P 가 마지막일 때 아무도 판정을 돌리지 않아 문서가 under_review 에 영구 정지한다.
@@ -1922,18 +1923,21 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 # (J 는 R 합의 시점에 이미 병렬로 생성돼 있어 여기서 만들지 않는다)
                 self._notify_after_p_review(document, current_round)
 
-            # P + J + O + [E, 검토자(EV) 포함] + 후결자(RA) 모두 합의 시 최종 승인.
+            # P + J + O + [E, 검토자(EV) 포함] + 후결자(R 후결자 RA·제품 후결자 PA) 모두 합의 시 최종 승인.
             # (Only MAP 은 P/O/E/J 없이 후결자만 종단 경로)
             j_steps = list(ApprovalStep.objects.select_for_update().filter(document=document, agent='J', round=current_round))
             o_step = ApprovalStep.objects.select_for_update().filter(document=document, agent='O', round=current_round).order_by('-id').first()
             e_exists = ApprovalStep.objects.select_for_update().filter(document=document, agent='E', round=current_round).exists()
-            ra_steps = list(ApprovalStep.objects.select_for_update().filter(document=document, agent='RA', round=current_round))
+            # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 함께 후결 경로로 판정한다
+            ra_steps = list(ApprovalStep.objects.select_for_update().filter(
+                document=document, agent__in=('RA', 'PA'), round=current_round,
+            ))
 
-            # 후결자: 존재하는 RA 전원 합의 (없으면 해당 경로 없음으로 간주 → True)
+            # 후결자: 존재하는 RA·PA 전원 합의 (없으면 해당 경로 없음으로 간주 → True)
             ra_ok = (len(ra_steps) == 0) or all(s.action == 'approved' for s in ra_steps)
 
             if document.is_only_map():
-                # Only MAP: 후결자(RA)만 종단 경로 — RA 전원 합의 시 최종 승인
+                # Only MAP: 후결자(RA·PA)만 종단 경로 — 전원 합의 시 최종 승인
                 all_approved = len(ra_steps) > 0 and ra_ok
             elif document.is_adi_cd_change():
                 # ADI CD 변경: R·O 없이 P·J 만 종단 경로 — 둘 다 합의 시 최종 승인.
@@ -1996,7 +2000,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         comment = request.data.get('comment', '')
 
         # claude 수정 (2026-11-13): System R(RS) 추가 — 담당자가 없어 _can_act_on_step 상 MASTER 만 수동 반려할 수 있다
-        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA'):
+        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # 문서 행을 잠가 합의(approve_step)와 반려가 동시에 같은 문서를 전이시키는 경쟁을 직렬화한다.
@@ -2008,7 +2012,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         max_round = self._max_round(document)
 
-        # RA(후결자)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
+        # 후결자(RA·PA)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
         # J/O/E/P(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 반려(인가는 _can_act_on_step).
         # claude 수정 (2026-11-11): step_id 로 처리할 단계를 지정(MASTER 가 대신할 팀 선택). 없으면 기존과 동일
         step_id, err = self._step_id_param(request)
@@ -2017,7 +2021,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         qs = ApprovalStep.objects.select_for_update().filter(
             document=document, agent=agent, action='pending', round=max_round
         )
-        if agent in ('RA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
+        if agent in ('RA', 'PA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
             qs = qs.filter(assignee__loginid=getattr(request.user, 'loginid', ''))
         if step_id is not None:
             qs = qs.filter(id=step_id)
@@ -3121,10 +3125,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def _advance_to_parallel(self, document, step, round_no):
         """R단계(담당자[→검토자]) 완료 후 병렬 단계 생성 → 반환할 새 status.
 
-        - Only MAP: P/J/O/E 없이 후결자(RA)만 생성(후결자 전원 합의 시 최종 승인).
+        - Only MAP: P/J/O/E 없이 후결자(R 후결자 RA·제품 후결자 PA)만 생성(후결자 전원 합의 시 최종 승인).
           후결자가 하나도 없으면 approve_step 이 미리 400 으로 막는다(B-04) — 여기까지 오면 예외로 롤백한다.
         - 일반: P(4영업일)·J(6영업일 병렬)·O(6영업일 병렬)·[E(plel 시 6영업일 병렬)]
-          + 후결자(RA, 6영업일 병렬) 생성.
+          + 후결자(RA·PA, 6영업일 병렬) 생성.
 
         (2026-08) J 는 예전에 P 완료 후 생성되는 순차 단계였다. 이제 P 와 무관한 병렬 단계로
         분리돼 여기서 함께 생성되며, 기한도 P(4영업일)가 아니라 O/E 와 같은 6영업일이다.
@@ -3172,15 +3176,17 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 )
                 mailer.enqueue_stage_arrival(document, 'E', e_step)
 
-        # 후결자(RA) 병렬 생성 — 고정 1명 + C가문 추가. 각자에게 개별 메일 발송
-        # (고정 후결자는 "[후결 요청]", 그 외는 다른 단계와 동일한 형식 — mailer 에서 자동 분기).
+        # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자는 RA(R 후결자), 작성자가 지정한 후결자는 PA(제품 후결자)로 만든다
+        # 후결자 병렬 생성 — 각자에게 개별 메일 발송
+        # (R 후결자는 "[후결 요청]", 제품 후결자는 다른 단계와 동일한 형식 — mailer 에서 자동 분기).
         for u in post_users:
-            ra_step = ApprovalStep.objects.create(
-                document=document, agent='RA', action='pending', is_parallel=True,
+            pa_agent = mailer.post_approver_agent(u)
+            pa_step = ApprovalStep.objects.create(
+                document=document, agent=pa_agent, action='pending', is_parallel=True,
                 round=round_no, due_date=ra_due,
                 assignee=u, assignee_name=(u.username or u.loginid),
             )
-            mailer.enqueue_stage_arrival(document, 'RA', ra_step, recipient_name=ra_step.assignee_name)
+            mailer.enqueue_stage_arrival(document, pa_agent, pa_step, recipient_name=pa_step.assignee_name)
         return 'under_review'
 
     def _resolve_designated_pls(self, request, document):
@@ -3420,7 +3426,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     ROUTE_KEY_NOTIFIERS = 'notifiers'
     ROUTE_LABEL_PL = '검토자(PL)'
     ROUTE_LABEL_SA = '영업/기술지원 합의자'
-    ROUTE_LABEL_RA = '후결자'
+    # claude 수정 (2026-12-01): 후결자 분리 — 결재 경로 변경의 후결자 항목은 제품 후결자(PA)다
+    ROUTE_LABEL_RA = '제품 후결자'
 
     @staticmethod
     def _clean_loginid_list(raw):
@@ -3488,9 +3495,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             }
         return plan, None
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 변경 대상은 제품 후결자(PA) 단계, 후결 단계 존재·총원은 RA+PA 로 판정
     def _plan_route_post_approvers(self, request, document, round_no):
-        """후결자(RA) 변경 계획. (계획 dict 또는 None, error). RA 단계가 아직 없으면(R 합의 전)
-        detail.post_approvers 만 바꾸는 'detail_only' 계획이다."""
+        """제품 후결자(PA) 변경 계획. (계획 dict 또는 None, error). 후결자 단계(RA·PA)가 아직 없으면
+        (R 합의 전) detail.post_approvers 만 바꾸는 'detail_only' 계획이다."""
         if self.ROUTE_KEY_RA not in request.data:
             return None, None
         if document.is_map_delete_edit() or document.is_adi_cd_change():
@@ -3500,14 +3508,14 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return None, f'{self.ROUTE_LABEL_RA} 목록 형식이 올바르지 않습니다.'
         fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         if fixed_lid in desired:
-            return None, '고정 후결자와 중복 지정할 수 없습니다.'
+            return None, 'R 후결자(고정)와 중복 지정할 수 없습니다.'
         if document.requires_post_approver() and not desired:
-            return None, 'C가문 제품·연구소 제품은 (고정 후결자 외) 후결자를 최소 1명 지정해야 합니다.'
+            return None, 'C가문 제품·연구소 제품은 제품 후결자를 최소 1명 지정해야 합니다.'
 
         all_ra = list(ApprovalStep.objects.filter(
-            document=document, agent='RA', round=round_no
+            document=document, agent__in=('RA', 'PA'), round=round_no
         ).select_related('assignee'))
-        steps = [s for s in all_ra if not (s.assignee_id and s.assignee.loginid == fixed_lid)]
+        steps = [s for s in all_ra if s.agent == 'PA']
         detail = document.get_detail().get('detail', {}) or {}
         detail_names = {str((p or {}).get('loginid', '') or '').strip(): (p or {}).get('name', '')
                         for p in (detail.get('post_approvers') or [])}
@@ -3549,10 +3557,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'changed': bool(to_add or to_remove) or [lid for lid in detail_names if lid] != desired,
         }, None
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 같은 회차 후결자 기한은 RA·PA 어느 쪽이든 맞춘다
     def _post_approver_due_date(self, document, round_no):
-        """새 후결자의 기한: 같은 회차의 기존 RA 기한에 맞추고, 없으면 R 합의일 기준 6영업일. 못 구하면 None."""
+        """새 제품 후결자의 기한: 같은 회차의 기존 후결자(RA·PA) 기한에 맞추고, 없으면 R 합의일 기준 6영업일. 못 구하면 None."""
         sibling_ra = ApprovalStep.objects.filter(
-            document=document, agent='RA', round=round_no
+            document=document, agent__in=('RA', 'PA'), round=round_no
         ).exclude(due_date__isnull=True).order_by('-id').first()
         if sibling_ra:
             return sibling_ra.due_date
@@ -3689,12 +3698,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 removed_name = s.assignee_name
                 s.delete()
                 mailer.enqueue_post_approver_removed(document, removed_mail, removed_name)
+            # claude 수정 (2026-12-01): 후결자 분리 — 결재 경로 변경으로 추가되는 후결자는 제품 후결자(PA)
             for u in pa_plan['add']:
-                ra_step = ApprovalStep.objects.create(
-                    document=document, agent='RA', action='pending', is_parallel=True,
+                pa_step = ApprovalStep.objects.create(
+                    document=document, agent='PA', action='pending', is_parallel=True,
                     round=round_no, due_date=pa_plan['due_date'], assignee=u, assignee_name=(u.username or u.loginid),
                 )
-                mailer.enqueue_stage_arrival(document, 'RA', ra_step, recipient_name=ra_step.assignee_name)
+                mailer.enqueue_stage_arrival(document, 'PA', pa_step, recipient_name=pa_step.assignee_name)
 
         update_fields = []
         if 'PL' in plan and (plan['PL']['add'] or plan['PL']['remove']):
@@ -3868,13 +3878,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return True
         return doc_permissions.acts_as_requester(user, document)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가하는 후결자는 제품 후결자(PA) 단계로 만든다
     @action(detail=True, methods=['post'], url_path='add-post-approver')
     @transaction.atomic
     def add_post_approver(self, request, pk=None):
-        """후결자 추가 — 작성자 또는 MASTER가 결재 진행 중 언제든 후결자를 추가한다.
+        """제품 후결자(PA) 추가 — 작성자 또는 MASTER가 결재 진행 중 언제든 제품 후결자를 추가한다.
 
-        ⚠️ 역할 검증은 하지 않는다(고정 후결자는 TE_R, 추가 후결자는 보통 PL로 애초에
-        역할이 섞여 있어 단일 역할 강제가 의미 없음 — 2026-07 정책).
+        ⚠️ 역할 검증은 하지 않는다(2026-07 정책). R 후결자(RA, 고정)는 추가 대상이 아니다.
         """
         from django.conf import settings
         document = self.get_object()
@@ -3894,7 +3904,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         if new_loginid == fixed_lid:
-            return Response({'error': '고정 후결자와 중복 지정할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'R 후결자(고정)와 중복 지정할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             new_user = User.objects.get(loginid=new_loginid)
@@ -3902,13 +3912,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return Response({'error': '유효하지 않은 사용자입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         max_round = self._max_round(document)
-        if ApprovalStep.objects.filter(document=document, agent='RA', round=max_round,
+        if ApprovalStep.objects.filter(document=document, agent='PA', round=max_round,
                                        assignee__loginid=new_loginid).exists():
-            return Response({'error': '이미 후결자로 지정된 사용자입니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '이미 제품 후결자로 지정된 사용자입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # 기한 산정: 같은 회차에 이미 RA가 있으면 그 기한을 맞추고, 없으면 R 합의일 기준 6영업일로 새로 계산
+        # 기한 산정: 같은 회차에 이미 후결자(RA·PA)가 있으면 그 기한을 맞추고, 없으면 R 합의일 기준 6영업일로 새로 계산
         sibling_ra = ApprovalStep.objects.filter(
-            document=document, agent='RA', round=max_round
+            document=document, agent__in=('RA', 'PA'), round=max_round
         ).exclude(due_date__isnull=True).order_by('-id').first()
         if sibling_ra:
             ra_due = sibling_ra.due_date
@@ -3920,22 +3930,23 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             ra_due = calculate_business_due_date(r_step.acted_at.date(), 6)
 
         assignee_name = new_user.username or new_user.loginid
-        ra_step = ApprovalStep.objects.create(
-            document=document, agent='RA', action='pending', is_parallel=True,
+        pa_step = ApprovalStep.objects.create(
+            document=document, agent='PA', action='pending', is_parallel=True,
             round=max_round, due_date=ra_due, assignee=new_user, assignee_name=assignee_name,
         )
-        mailer.enqueue_stage_arrival(document, 'RA', ra_step, recipient_name=ra_step.assignee_name)
+        mailer.enqueue_stage_arrival(document, 'PA', pa_step, recipient_name=pa_step.assignee_name)
         self._sync_post_approvers_detail(document, add={'loginid': new_loginid, 'name': assignee_name})
 
         return Response({'message': '후결자가 추가되었습니다.',
                          'document': RequestDocumentSerializer(document, context={'request': request}).data})
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 제거 대상은 제품 후결자(PA), Only MAP 총원은 RA+PA 로 센다
     @action(detail=True, methods=['post'], url_path='remove-post-approver')
     @transaction.atomic
     def remove_post_approver(self, request, pk=None):
-        """후결자 제거 — 아직 합의하지 않은(pending) 후결자만 뺄 수 있다.
+        """제품 후결자(PA) 제거 — 아직 합의하지 않은(pending) 제품 후결자만 뺄 수 있다.
 
-        고정 후결자(settings.POST_APPROVER_LOGINID)는 제거 불가. Only MAP(후결자가 유일한
+        R 후결자(RA, 고정 — settings.POST_APPROVER_LOGINID)는 제거 불가. Only MAP(후결자가 유일한
         종단 경로) 또는 requires_post_approver() 대상(C가문·연구소 제품, 상신 시 최소 1명이
         필수였음)인 문서는 마지막 남은 후결자를 제거할 수 없다 — 그 외 일반 문서는 0명까지 뺄 수 있다.
         """
@@ -3957,33 +3968,33 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         if target_loginid == fixed_lid:
-            return Response({'error': '고정 후결자는 제거할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'R 후결자(고정)는 제거할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         max_round = self._max_round(document)
         ra_step = ApprovalStep.objects.filter(
-            document=document, agent='RA', action='pending', round=max_round,
+            document=document, agent='PA', action='pending', round=max_round,
             assignee__loginid=target_loginid,
         ).first()
         if not ra_step:
-            return Response({'error': '제거 가능한(미합의) 후결자를 찾을 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '제거 가능한(미합의) 제품 후결자를 찾을 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Only MAP: 후결자(고정 포함)가 유일한 종단 경로라 총원이 0이 되면 영영 승인될 수 없다.
+        # Only MAP: 후결자(R 후결자 포함)가 유일한 종단 경로라 총원이 0이 되면 영영 승인될 수 없다.
         if document.is_only_map():
             remaining_total = ApprovalStep.objects.filter(
-                document=document, agent='RA', round=max_round
+                document=document, agent__in=('RA', 'PA'), round=max_round
             ).exclude(pk=ra_step.pk).count()
             if remaining_total == 0:
                 return Response({'error': 'Only MAP 의뢰서는 최종 승인 경로인 후결자를 최소 1명 유지해야 합니다.'}, status=status.HTTP_400_BAD_REQUEST)
-        # requires_post_approver(): 상신 시 "추가 후결자 1명 이상" 이 필수였던 대상(C가문·연구소
-        # 제품)과 일관되게, 고정 후결자를 제외한 추가 후결자가 0명이 되는 제거는 막는다
-        # (고정 후결자는 이 최소치에 포함되지 않음). 이전엔 only_prodc 만 직접 비교해 연구소
+        # requires_post_approver(): 상신 시 "제품 후결자 1명 이상" 이 필수였던 대상(C가문·연구소
+        # 제품)과 일관되게, 제품 후결자(PA)가 0명이 되는 제거는 막는다
+        # (R 후결자는 이 최소치에 포함되지 않음). 이전엔 only_prodc 만 직접 비교해 연구소
         # 제품 문서는 이 가드를 빠져나갔다(상신 검증은 통과시켜 놓고 진행 중엔 무력화됨).
         if document.requires_post_approver():
             remaining_additional = ApprovalStep.objects.filter(
-                document=document, agent='RA', round=max_round
-            ).exclude(pk=ra_step.pk).exclude(assignee__loginid=fixed_lid).count()
+                document=document, agent='PA', round=max_round
+            ).exclude(pk=ra_step.pk).count()
             if remaining_additional == 0:
-                return Response({'error': 'C가문 제품·연구소 제품은 (고정 후결자 외) 후결자를 최소 1명 유지해야 합니다. 변경을 원하시면 1명 추가 후 삭제하시기 바랍니다.'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'C가문 제품·연구소 제품은 제품 후결자를 최소 1명 유지해야 합니다. 변경을 원하시면 1명 추가 후 삭제하시기 바랍니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         removed_mail = ra_step.assignee.mail if ra_step.assignee else ''
         removed_name = ra_step.assignee_name

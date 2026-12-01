@@ -203,7 +203,7 @@ describe('getDocTableRows — 병렬 그리드: 6칸 고정 배치', () => {
       makeStep({ agent: 'O', action: 'pending' }),
       makeStep({ agent: 'E', action: 'pending' }),
       makeStep({ agent: 'RA', action: 'pending', assignee_loginid: 'fixed', assignee_name: '정고정' }),
-      makeStep({ agent: 'RA', action: 'pending', assignee_loginid: 'extra', assignee_name: '이순신' }),
+      makeStep({ agent: 'PA', action: 'pending', assignee_loginid: 'extra', assignee_name: '이순신' }),
     ]),
     post_approver_fixed_loginid: 'fixed',
   });
@@ -213,7 +213,8 @@ describe('getDocTableRows — 병렬 그리드: 6칸 고정 배치', () => {
       .toEqual(['RA_FIXED', 'P', 'J', 'O', 'E', 'RA_EXTRA']);
   });
 
-  it('고정 후결자와 추가 후결자를 post_approver_fixed_loginid 로 분리한다', () => {
+  // claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 구분이 loginid 가 아니라 agent(RA/PA)
+  it('R 후결자(RA)와 제품 후결자(PA)를 agent 로 분리한다', () => {
     const doc = fullDoc();
     expect(cellAt(doc, 'RA_FIXED').name).toBe('정고정');
     expect(cellAt(doc, 'RA_EXTRA').name).toBe('이순신');
@@ -337,8 +338,8 @@ describe('getDocTableRows — 검토자 단계에서도 단계명이 유지된�
     const doc = {
       ...makeDoc([
         makeStep({ agent: 'R', action: 'approved' }),
-        makeStep({ agent: 'RA', action: 'approved', assignee_loginid: 'x', assignee_name: '유관순' }),
-        makeStep({ agent: 'RA', action: 'pending', assignee_loginid: 'y', assignee_name: '이순신' }),
+        makeStep({ agent: 'PA', action: 'approved', assignee_loginid: 'x', assignee_name: '유관순' }),
+        makeStep({ agent: 'PA', action: 'pending', assignee_loginid: 'y', assignee_name: '이순신' }),
       ]),
       post_approver_fixed_loginid: 'fixed',
     };
@@ -625,13 +626,13 @@ describe('stageLabel — 검토자·고정 후결자도 단계명으로 표기(2
     expect(getDocTableRows(doc, t)[0].stageText).toBe('approval.agent_R(이검토)');
   });
 
-  it('그리드의 고정 후결자 칸 라벨은 RFG 후결이다', () => {
+  it('그리드의 R 후결자·제품 후결자 칸 라벨', () => {
     const doc = {
       ...makeDoc([
         makeStep({ agent: 'R', action: 'approved' }),
         makeStep({ agent: 'P', action: 'pending' }),
         makeStep({ agent: 'RA', action: 'pending', assignee_loginid: 'fixed', assignee_name: '정고정' }),
-        makeStep({ agent: 'RA', action: 'pending', assignee_loginid: 'extra', assignee_name: '이순신' }),
+        makeStep({ agent: 'PA', action: 'pending', assignee_loginid: 'extra', assignee_name: '이순신' }),
       ]),
       post_approver_fixed_loginid: 'fixed',
     };
@@ -639,17 +640,18 @@ describe('stageLabel — 검토자·고정 후결자도 단계명으로 표기(2
     expect(cellAt(doc, 'RA_EXTRA').label).toBe('approval.stage_post_extra');
   });
 
-  it('고정 후결자가 반려한 문서도 RFG 후결(이름), 추가 후결자는 추가후결자(이름)', () => {
-    const base = (rejectedLoginid: string) => ({
+  // claude 수정 (2026-12-01): 후결자 분리 — 반려 단계 라벨을 agent(RA/PA)로 판정
+  it('R 후결자가 반려한 문서는 R 후결자(이름), 제품 후결자는 제품 후결자(이름)', () => {
+    const base = (agent: 'RA' | 'PA') => ({
       ...makeDoc([
         makeStep({ agent: 'R', action: 'approved' }),
-        makeStep({ agent: 'RA', action: 'rejected', assignee_loginid: rejectedLoginid, assignee_name: '반려자' }),
+        makeStep({ agent, action: 'rejected', assignee_loginid: 'someone', assignee_name: '반려자' }),
       ]),
       status: 'rejected' as const,
       post_approver_fixed_loginid: 'fixed',
     });
-    expect(getDocTableRows(base('fixed'), t)[0].stageText).toBe('approval.stage_post_fixed(반려자)');
-    expect(getDocTableRows(base('extra'), t)[0].stageText).toBe('approval.stage_post_extra(반려자)');
+    expect(getDocTableRows(base('RA'), t)[0].stageText).toBe('approval.stage_post_fixed(반려자)');
+    expect(getDocTableRows(base('PA'), t)[0].stageText).toBe('approval.stage_post_extra(반려자)');
   });
 });
 

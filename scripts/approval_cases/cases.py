@@ -485,6 +485,8 @@ def r16(ctx):
     F.expect_no_step(doc, 'R', '(R 은 P·J·O 완료 후 3구역에서 생성돼야 한다)')
     F.expect_no_step(doc, 'E')
     F.expect_no_step(doc, 'RA')
+    # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 없어야 한다
+    F.expect_no_step(doc, 'PA')
     F.expect_no_step(doc, 'RS')
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
 
@@ -933,20 +935,22 @@ def f13(ctx):
     return f'doc={doc_id}'
 
 
-@case('F-14', 'F', '추가 후결자 일부만 합의 → 승인 안 됨')
+# claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)만 합의하고 제품 후결자(PA)가 남으면 승인되지 않아야 한다
+@case('F-14', 'F', 'R 후결자만 합의, 제품 후결자 미합의 → 승인 안 됨')
 def f14(ctx):
     ctx.need(PL=3, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     extra = ctx.user('PL', 2)
     doc_id, author, pls = F.to_parallel(ctx, only_prodc='Yes', post_approvers=[extra])
     doc = F.fetch(author, doc_id)
     ra_steps = F.steps(doc, agent='RA')
-    if len(ra_steps) < 2:
-        raise CaseSkip(f'후결자가 {len(ra_steps)}명이라 "일부만 합의" 상황을 만들 수 없다 '
+    pa_steps = F.steps(doc, agent='PA')
+    if not ra_steps or not pa_steps:
+        raise CaseSkip(f'R 후결자 {len(ra_steps)}명·제품 후결자 {len(pa_steps)}명이라 "일부만 합의" 상황을 만들 수 없다 '
                        '(고정 후결자 설정 확인 필요).')
     _finish_in_order(ctx, doc_id, ['P', 'J', 'O'])
     F.approve_step(F._actor_for_loginid(ctx, ra_steps[0]['assignee_loginid']), doc_id, 'RA')
-    F.expect_doc_status(author, doc_id, 'under_review', '(RA 1명이 남았는데 승인됐다)')
-    return f'doc={doc_id} RA={len(ra_steps)}명'
+    F.expect_doc_status(author, doc_id, 'under_review', '(제품 후결자가 남았는데 승인됐다)')
+    return f'doc={doc_id} RA={len(ra_steps)}명 PA={len(pa_steps)}명'
 
 
 @case('F-15', 'F', '승인 시 approved/notify_approved 메일 발송')
@@ -1457,7 +1461,8 @@ def _team_actor(ctx, agent, doc):
     step = next((s for s in F.steps(doc, agent=agent, action='pending')), None)
     if step and step.get('assignee_loginid'):
         return F._actor_for_loginid(ctx, step['assignee_loginid'])
-    role = {'R': 'TE_R', 'RV': 'TE_R', 'RA': 'TE_R', 'P': 'TE_P', 'PV': 'TE_P',
+    # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)는 PL 계정
+    role = {'R': 'TE_R', 'RV': 'TE_R', 'RA': 'TE_R', 'PA': 'PL', 'P': 'TE_P', 'PV': 'TE_P',
             'J': 'TE_J', 'O': 'TE_O', 'E': 'TE_E', 'EV': 'TE_E', 'PL': 'PL', 'SA': 'PL'}.get(agent)
     if not role or not ctx.master.users_by_role.get(role):
         return None
@@ -1843,18 +1848,22 @@ def a02(ctx):
     return f'doc={doc_id}'
 
 
-@case('A-03', 'A', 'RA/PV/EV 는 본인 step 만 처리')
+# claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)·제품 후결자(PA) 모두 본인 step 만 처리
+@case('A-03', 'A', 'RA/PA/PV/EV 는 본인 step 만 처리')
 def a03(ctx):
     ctx.need(PL=3, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     extra = ctx.user('PL', 2)
     doc_id, author, pls = F.to_parallel(ctx, only_prodc='Yes', post_approvers=[extra])
     doc = F.fetch(author, doc_id)
-    ra_steps = F.steps(doc, agent='RA', action='pending')
+    ra_steps = F.post_approver_steps(doc, action='pending')
     if len(ra_steps) < 2:
         raise CaseSkip('후결자가 2명 미만이라 "타인 step" 을 만들 수 없다.')
-    # 후결자가 아닌 TE_J 계정으로 RA 합의를 시도한다.
+    # 후결자가 아닌 TE_J 계정으로 RA·PA 합의를 시도한다.
     F.approve_step(ctx.actor('TE_J', 0), doc_id, 'RA', expect=(400, 403))
-    return f'doc={doc_id} RA={len(ra_steps)}명'
+    F.approve_step(ctx.actor('TE_J', 0), doc_id, 'PA', expect=(400, 403))
+    # 제품 후결자는 R 후결자 단계를 대신 처리할 수 없다.
+    F.approve_step(F._actor_for_loginid(ctx, extra['loginid']), doc_id, 'RA', expect=(400, 403))
+    return f'doc={doc_id} 후결자={len(ra_steps)}명'
 
 
 @case('A-04', 'A', 'J/O/E/P 는 팀 공동 합의(assignee 필터 없음)')
@@ -1872,9 +1881,10 @@ def a05(ctx):
     doc_id, author, pls = F.to_parallel(ctx)
     F.add_post_approver(author, doc_id, ctx.user('PL', 2)['loginid'])
     doc = F.fetch(author, doc_id)
-    loginids = [s.get('assignee_loginid') for s in F.steps(doc, agent='RA')]
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가한 후결자는 제품 후결자(PA) 단계
+    loginids = [s.get('assignee_loginid') for s in F.steps(doc, agent='PA')]
     if ctx.user('PL', 2)['loginid'] not in loginids:
-        raise CaseFailure(f'추가 후결자 step 이 생기지 않았다: {loginids}')
+        raise CaseFailure(f'제품 후결자(PA) step 이 생기지 않았다: {loginids}')
     return f'doc={doc_id}'
 
 
@@ -1890,12 +1900,13 @@ def a06(ctx):
     return f'doc={doc_id} fixed={fixed}'
 
 
-@case('A-07', 'A', '이미 합의한 RA 제거 → 400')
+# claude 수정 (2026-12-01): 후결자 분리 — 제거 대상은 제품 후결자(PA)
+@case('A-07', 'A', '이미 합의한 제품 후결자(PA) 제거 → 400')
 def a07(ctx):
     ctx.need(PL=3, TE_R=1)
     extra = ctx.user('PL', 2)
     doc_id, author, pls = F.to_parallel(ctx, only_prodc='Yes', post_approvers=[extra])
-    F.approve_step(ctx.actor('PL', 2), doc_id, 'RA')
+    F.approve_step(ctx.actor('PL', 2), doc_id, 'PA')
     F.remove_post_approver(author, doc_id, extra['loginid'], expect=400)
     return f'doc={doc_id}'
 
@@ -1905,7 +1916,8 @@ def a08(ctx):
     ctx.need(PL=2, TE_R=1)
     doc_id, author, pls = F.to_parallel(ctx, request_purpose=P.ONLY_MAP_PURPOSE)
     doc = F.fetch(author, doc_id)
-    ra = F.steps(doc, agent='RA')
+    # claude 수정 (2026-12-01): 후결자 분리 — 총원은 R 후결자 + 제품 후결자
+    ra = F.post_approver_steps(doc)
     if len(ra) != 1:
         raise CaseSkip(f'후결자가 {len(ra)}명이라 "마지막 1명 제거" 상황이 아니다.')
     F.remove_post_approver(author, doc_id, ra[0]['assignee_loginid'], expect=400)
@@ -2025,7 +2037,7 @@ def _v_to_parallel(ctx, combo, author=None, **kw):
 
 
 def _complete_remaining(ctx, doc_id, author):
-    """현재 회차에 남은 P·J·O·E·RA 를 모두 합의시킨다(생성되지 않은 단계는 건너뛴다)."""
+    """현재 회차에 남은 P·J·O·E·RA·PA 를 모두 합의시킨다(생성되지 않은 단계는 건너뛴다)."""
     doc = F.fetch(author, doc_id)
     if F.steps(doc, agent='P', action='pending'):
         F.complete_p(ctx, doc_id)

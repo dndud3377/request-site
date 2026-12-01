@@ -66,6 +66,19 @@ System R 이 AAA5(Map Option)·AAA6(MAP 목적 CLONE) 불일치로 **보류**하
 대상은 TE_R/P/J/O/E·MASTER 이고 PL 은 제외된다. VOC 를 뺀 **모든 의뢰서 메일**에 적용된다(§3.0).
 기본 상태는 **'전체 받기'**(`receive_all_mail=True`)라 설정을 건드리지 않은 사용자는 종전과 똑같이 모든 메일을 받는다.
 
+### 후결자 분리 — R 후결자(RA) / 제품 후결자(PA) (2026-12-01)
+고정 후결자(RFG 팀)와 작성자가 지정한 후결자(PL)를 agent 로 나눴다 — 고정 = `RA`(R 후결자), 지정 = `PA`(제품 후결자).
+상세는 `docs/APPROVAL.md` **Case N-2**.
+- **제목**: `[후결 요청] {제목}` 은 `agent='RA'` 일 때만(판정을 loginid 비교에서 agent 로 바꿈 — `_is_fixed_post_approver`·
+  `is_fixed_post_approver` 인자 삭제). `PA` 는 다른 개인 지정 메일과 같은 `[이름님] [결재 요청] {제목}`. 제목 문구 자체는 그대로다(사용자 결정).
+  본문 헤드라인은 둘 다 `후결 요청이 도착했습니다.`.
+- **결재 경로 카드 라벨**: `AGENT_LABEL` 에 `RA: R 후결자`·`PA: 제품 후결자`. `POST_APPROVER_FIXED_LABEL`(`RFG 후결`)·
+  `POST_APPROVER_EXTRA_LABEL`(`추가후결자`)은 삭제했다. 제품 후결자를 지정하지 않은 문서는 `제품 후결자` 행이 `해당없음`.
+- **수신자**: `post_approver_users()` = `fixed_post_approver_users()`(R 후결자) + `product_post_approver_users(document)`(제품 후결자).
+  반려 잔여 결재선 개인 수신자는 RA·PA 를 **각자 합의 여부로 따로** 판정한다. 철회 완료·중단 확정 개인 수신자(`_reached_stage_individual_emails`)와
+  팀 메일 제외 목록에 PA 를 넣었다. 결재선 상수(`ROUTE_AGENTS_DEFAULT`·`ROUTE_AGENTS_ONLY_MAP`·`ROUTE_DISPLAY_ORDER`)에 `PA` 추가.
+- 아래 2026-08·2026-09 항목의 '고정/추가 후결자' 설명은 당시 기록이다 — 지금은 위 규칙을 따른다.
+
 ### RA 제목 분기 + P 단계 통보 (2026-08)
 1. **RA(후결자) 제목 분기** — 고정 후결자(`settings.POST_APPROVER_LOGINID`)는 기존대로 `[후결 요청] {제목}`, 그 외 추가 후결자(C가문)는 다른 개인 지정 메일과 동일한 `[이름님] [결재 요청] {제목}` 형식으로 분리(§3 표, §3 "제목·본문 규칙").
 2. **`stage_arrival` 제목 접미사 삭제** — 모든 단계의 메일 제목에서 `- {단계라벨}` 접미사를 제거. 단계 구분은 본문 KPI 카드로만 표시.
@@ -261,7 +274,7 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 | stage_arrival | PL 검토 | 지정 PL **전원**(각 PL step의 `assignee.mail`, 다중 지정 시 각각 발송, 제목에 `[이름님]`, 2026-07 추가) |
 | stage_arrival | R | 담당자 지정 시 그 1명(제목에 `[이름님]`), **미지정(도착 시점)이면 TE_R 팀 전원** |
 | stage_arrival | RV(검토자) | 담당자 합의로 검토자 차례가 된 시점에 그 1명(제목에 `[이름님]`) |
-| stage_arrival | RA(후결자) | 병렬 진행 시작 시 후결자 각각에게 개별 발송. **고정 후결자**(`settings.POST_APPROVER_LOGINID`)는 제목 `[후결 요청]` 고정, **그 외(C가문 추가 후결자)**는 다른 개인 지정 메일과 동일하게 `[이름님] [결재 요청] {제목}` 형식(2026-08 변경) |
+| stage_arrival | RA(R 후결자)·PA(제품 후결자) | 병렬 진행 시작 시 후결자 각각에게 개별 발송. **R 후결자(RA, 고정 후결자)**는 제목 `[후결 요청]` 고정, **제품 후결자(PA)**는 다른 개인 지정 메일과 동일하게 `[이름님] [결재 요청] {제목}` 형식(2026-08 변경, 2026-12-01 agent 분리) |
 | stage_arrival | P | 담당자(claim) 지정 시 그 1명, 미지정 시 TE_P **팀 전원** |
 | stage_arrival | PV/EV(검토자, 2026-07) | `approve-step/`(agent P/E)에 `reviewer_loginids`를 함께 보낼 때 지정된 검토자 각각에게 개별 발송(제목에 `[이름님]`) — RV와 동일하게 담당자 합의와 같은 시점(같은 요청)에 발송된다 |
 | stage_arrival | J | 담당자(claim) 지정 시 그 1명, 미지정(도착 시점)이면 고정 주소 |
@@ -452,7 +465,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 - **`stage_arrival` 제목은 모든 단계 공통으로 `{name_prefix}[결재 요청] {제목}` 형식**(2026-08부터 단계 접미사 `- {단계라벨}` 삭제). 단계 구분은 본문 KPI 카드의 "결재 단계" 타일로만 표시한다.
 - **개인 지정 메일의 제목**은 맨 앞에 `[{이름}님] `이 붙는다(`recipient_name` 인자) — **지정 PL 전원**(`submit`/`resubmit` 시점) + **R 담당자**(`assign-step/`으로 지정된 순간) + **검토자 전원(RV/PV/EV)** + **추가 후결자(RA, 2026-08 추가)**가 대상이다.
   ⚠️ **P/O/E는 도착 시점에 항상 미배정 상태**(검토중 방식이라 `_advance_to_parallel`이 담당자 없이 단계를 만든 뒤 그 자리에서 곧바로 팀 전체에 발송하고, 나중에 누가 검토중을 눌러도 그 시점엔 메일이 다시 나가지 않는다)라 **P/O/E 본인 도착 메일은 개인화 대상이 아무도 없고 항상 팀 전원 브로드캐스트**다. R도 지정 전(도착 시점) 팀 전원 브로드캐스트인 것은 동일.
-- **후결자(RA) 메일 제목**: 고정 후결자(`settings.POST_APPROVER_LOGINID`)는 `[후결 요청] {제목}` 고정 형식, 그 외(추가 후결자)는 위 공통 규칙대로 `[이름님] [결재 요청] {제목}` (2026-08 변경 — `mailer._is_fixed_post_approver()`가 `step.assignee.loginid`를 설정값과 비교해 판별).
+- **후결자 메일 제목**: R 후결자(`RA`)는 `[후결 요청] {제목}` 고정 형식, 제품 후결자(`PA`)는 위 공통 규칙대로 `[이름님] [결재 요청] {제목}` (2026-08 변경, 2026-12-01 부터 loginid 비교 대신 agent 로 판별).
 - **본문 링크는 해당 문서 상세로 딥링크**된다(`_detail_link`): 진행 중 이벤트(`stage_arrival`/`rejected`/`notify_submitted`)는 `{FRONTEND_URL}/approval?id={문서ID}`, 완료 관련 이벤트(`approved`/`notify_approved`)는 `{FRONTEND_URL}/history?id={문서ID}`(완료 문서는 결재현황 목록에서 빠지므로). 프론트(`ApprovalPage.tsx`/`HistoryPage.tsx`)가 `?id=` 쿼리를 감지해 목록과 무관하게 그 문서를 직접 조회 후 상세 모달을 자동으로 연다.
 
 ### 본문 디자인 — 히어로 헤더 + KPI 카드 (2026-07 개편)
@@ -510,6 +523,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
   단 검토자(`RV/PV/EV`)는 지정됐을 때만 생성되는 선택 단계라 **`해당없음`·`대기중` 행 모두 만들지 않는다**
   (지정하지 않은 것과 거치지 않는 것을 구분할 수 없고, 지정되지 않은 검토자를 예정 단계로 오해하게 된다).
 
+- ✅ **(2026-12-01) 후결자 분리**: 행 라벨은 agent 별 `R 후결자`(RA)·`제품 후결자`(PA)다(아래 2026-08·09 기록의 `RFG 후결`/`추가후결자` 상수는 삭제).
 - ✅ **(2026-08) 후결자 행 라벨 분리, (2026-09) 고정 후결자 라벨 변경**: 고정 후결자
   (`settings.POST_APPROVER_LOGINID`)는 RFG 팀 1명이라 단계명 **`RFG 후결`**(`POST_APPROVER_FIXED_LABEL`,
   2026-09 이전엔 `R`), PL 이 지정한 추가 후결자는 **`추가후결자`**(`POST_APPROVER_EXTRA_LABEL`)로

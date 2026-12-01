@@ -146,11 +146,13 @@ const WITHDRAW_PATH_LABEL_KEY: Record<WithdrawDeletePath, `history.withdraw_path
   delete_api: 'history.withdraw_path_delete_api',
 };
 
+// claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA) 팀 이름 키 추가
 /** 철회 확인 기록의 팀 이름 키 */
 const AGENT_LABEL_KEY: Record<AgentType, `approval.agent_${AgentType}`> = {
   PL: 'approval.agent_PL', SA: 'approval.agent_SA', R: 'approval.agent_R', RV: 'approval.agent_RV',
   P: 'approval.agent_P', PV: 'approval.agent_PV', J: 'approval.agent_J', O: 'approval.agent_O',
-  E: 'approval.agent_E', EV: 'approval.agent_EV', RA: 'approval.agent_RA', RS: 'approval.agent_RS',
+  E: 'approval.agent_E', EV: 'approval.agent_EV', RA: 'approval.agent_RA', PA: 'approval.agent_PA',
+  RS: 'approval.agent_RS',
 };
 
 /** 삭제 확인 대상 — 문서와 반려 이력은 지우는 API 가 다르다. */

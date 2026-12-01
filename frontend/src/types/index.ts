@@ -114,8 +114,8 @@ export interface DuplicateCheckParams {
 export type VocStatus = 'checking' | 'completed';
 
 // SA = 영업/기술지원 합의자(PL 검토와 병렬, 상신 시 지정했을 때만 존재)
-// claude 수정 (2026-11-13): System R(RS) 추가 — 2구역에서 R 과 병렬로 MAP 정보를 시스템이 검증(담당자 없음, MASTER 만 수동 처리)
-export type AgentType = 'PL' | 'R' | 'RV' | 'P' | 'PV' | 'J' | 'O' | 'E' | 'EV' | 'RA' | 'SA' | 'RS';
+// claude 수정 (2026-12-01): 후결자 분리 — RA = R 후결자(고정, RFG 팀), PA = 제품 후결자(작성자가 지정한 PL). RS(2026-11-13) = System R
+export type AgentType = 'PL' | 'R' | 'RV' | 'P' | 'PV' | 'J' | 'O' | 'E' | 'EV' | 'RA' | 'PA' | 'SA' | 'RS';
 export type StepAction = 'pending' | 'approved' | 'rejected' | 'skip';
 
 // 역할 → 담당자 매핑 (null 제외)

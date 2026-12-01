@@ -3635,7 +3635,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     } catch { return []; }
   })();
 
-  // 상신 시 지정한 추가 후결자(only_prodc=YES 등). RA 단계는 R 합의 후에야 생성되므로,
+  // 상신 시 지정한 제품 후결자(only_prodc=YES 등). PA 단계는 R 합의 후에야 생성되므로,
   // 그 전에도 이미 정해진 사람을 결재 경로 탭에 미리 보여주기 위해 이름만 읽는다.
   const extraPostApprovers: { loginid: string; name: string }[] = (() => {
     try {
@@ -3741,14 +3741,15 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     if (isOnlyMap && ['P', 'J', 'O', 'E'].includes(agent)) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
-    // MAP 삭제은 RA(후결자)를 아예 만들지 않는다 — 없이도 fallback 을 타면
+    // MAP 삭제은 후결자(RA·PA)를 아예 만들지 않는다 — 없이도 fallback 을 타면
     // '대기'로 보여 영원히 끝나지 않는 단계처럼 오해를 준다(E 처럼 명시적 na 분기 필요).
-    if (isMapDeleteEdit && agent === 'RA') {
+    // claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 같은 na 분기
+    if (isMapDeleteEdit && (agent === 'RA' || agent === 'PA')) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
-    // ADI CD 변경은 R·O·RA 를 아예 만들지 않는다 — 없이도 fallback 을 타면 '대기'로 보여
+    // ADI CD 변경은 R·O·RA·PA 를 아예 만들지 않는다 — 없이도 fallback 을 타면 '대기'로 보여
     // 영원히 끝나지 않는 단계처럼 오해를 준다(위 두 분기와 같은 이유의 명시적 na 분기).
-    if (isAdiCdChange && ['R', 'O', 'RA'].includes(agent)) {
+    if (isAdiCdChange && ['R', 'O', 'RA', 'PA'].includes(agent)) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
     // 'Overlay 변경' 단독 문서는 J step 이 아예 없다 — 명시하지 않으면 아래 fallback 이
@@ -3781,10 +3782,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
         if (isMapDeleteEdit) {
           out.push({ status: 'waiting', label: t('approval.step_pending'), roleLabel: t('approval.role_agreer' as any) });
         } else {
-          // 반려 후 재상신 시 2구역(R)이 생략된 회차는 R step 자체가 없다 — 3구역(P/J/O/E/RA)
+          // 반려 후 재상신 시 2구역(R)이 생략된 회차는 R step 자체가 없다 — 3구역(P/J/O/E/RA/PA)
           // step 이 이미 있는데 R 이 없으면 '대기'가 아니라 '해당없음'이다(백엔드 is_r_skipped 와 동일).
           const zone3Exists = allSteps.some(
-            (s) => (s.round ?? 1) === round && ['P', 'J', 'O', 'E', 'RA'].includes(s.agent)
+            (s) => (s.round ?? 1) === round && ['P', 'J', 'O', 'E', 'RA', 'PA'].includes(s.agent)
           );
           // claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 J 와 함께 R 도 빠진다(백엔드 skip_r_stage) — PL 단계부터 '해당없음'
           if (zone3Exists || skipJStage) {
@@ -3807,7 +3808,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       const rsSteps = allSteps.filter((s) => s.agent === 'RS' && (s.round ?? 1) === round);
       if (rsSteps.length > 0) return rsSteps.map(stepToInfo);
       const roundHasLaterStage = allSteps.some(
-        (s) => (s.round ?? 1) === round && ['R', 'P', 'J', 'O', 'E', 'RA'].includes(s.agent)
+        (s) => (s.round ?? 1) === round && ['R', 'P', 'J', 'O', 'E', 'RA', 'PA'].includes(s.agent)
       );
       if (roundHasLaterStage || skipJStage) return [{ status: 'na', label: t('approval.step_na') }];
       return [{ status: 'waiting', label: t('approval.step_pending') }];
@@ -3826,20 +3827,20 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       reviewSteps.forEach((s) => out.push({ ...stepToInfo(s), roleLabel: t('approval.stage_reviewer' as any) }));
       return out;
     }
-    // 후결자(RA): R 합의 후에야 실제 step 이 생기지만, 그 전에도 이미 정해진 사람
-    // (고정 후결자·상신 시 지정한 추가 후결자)이 있으면 '대기중'만 보이지 않도록 이름을 미리 보여준다.
-    if (agent === 'RA') {
-      const raSteps = allSteps.filter((s) => s.agent === 'RA' && (s.round ?? 1) === round);
-      if (raSteps.length > 0) return raSteps.map(stepToInfo);
-      if (round === maxRound && doc.status === 'under_review') {
-        const preview: StepDisplayInfo[] = [];
-        if (doc.post_approver_fixed_name) {
-          preview.push({ status: 'waiting', label: t('approval.step_pending'), assignee: doc.post_approver_fixed_name });
-        }
-        extraPostApprovers.forEach((pa) => {
-          if (pa?.name) preview.push({ status: 'waiting', label: t('approval.step_pending'), assignee: pa.name });
-        });
-        if (preview.length > 0) return preview;
+    // 후결자: R 합의 후에야 실제 step 이 생기지만, 그 전에도 이미 정해진 사람이 있으면
+    // '대기중'만 보이지 않도록 이름을 미리 보여준다.
+    // claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)는 고정 후결자, 제품 후결자(PA)는 상신 시 지정한 사람을 각자 행에서 보여준다
+    if (agent === 'RA' || agent === 'PA') {
+      const paSteps = allSteps.filter((s) => s.agent === agent && (s.round ?? 1) === round);
+      if (paSteps.length > 0) return paSteps.map(stepToInfo);
+      const previewNames = agent === 'RA'
+        ? [doc.post_approver_fixed_name ?? '']
+        : extraPostApprovers.map((pa) => pa?.name ?? '');
+      const names = previewNames.filter((name) => !!name);
+      // 제품 후결자는 지정했을 때만 생기는 단계라, 지정한 사람이 없으면 '해당없음'이다(SA 와 같은 기준).
+      if (agent === 'PA' && names.length === 0) return [{ status: 'na', label: t('approval.step_na') }];
+      if (round === maxRound && doc.status === 'under_review' && names.length > 0) {
+        return names.map((name) => ({ status: 'waiting' as const, label: t('approval.step_pending'), assignee: name }));
       }
       return [{ status: 'waiting', label: t('approval.step_pending') }];
     }
@@ -3912,6 +3913,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     // claude 수정 (2026-11-13): System R(RS) 행 라벨
     RS: t('approval.agent_RS' as any),
     RA: t('approval.agent_RA' as any),
+    // claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA) 행 라벨
+    PA: t('approval.agent_PA' as any),
     P: t('approval.agent_P'),
     J: t('approval.agent_J'),
     O: t('approval.agent_O'),
@@ -3922,17 +3925,17 @@ type Page = { label: string; content: React.ReactNode; key?: string };
   // (2026-09) 예전엔 PL→SA→R→RA→P→J→O→E 고정 순서였다. 'MAP 삭제'는 R이 2구역(P·J·O)이
   // 아니라 그 다음 3구역 단독 관문이라, 고정 순서로는 R이 실제보다 앞서 표시됐다. 이제 문서
   // 타입별 실제 구역 순서를 그대로 따른다 — 일반 문서는 결과적으로 예전과 같은 순서다.
-  // claude 수정 (2026-11-13): 일반·Only MAP 의 2구역에 System R(RS) 추가(R 과 병렬). MAP 삭제·ADI CD 변경은 해당없음 묶음
+  // claude 수정 (2026-12-01): 3구역에 제품 후결자(PA) 추가(후결자 분리). 2구역 System R(RS)은 2026-11-13 추가, MAP 삭제·ADI CD 변경은 해당없음 묶음
   const ZONE_AGENT_KEYS: string[][] = isMapDeleteEdit
     ? [['PL', 'SA'], ['P', 'J', 'O'], ['R']]
     : isAdiCdChange
     ? [['PL', 'SA'], ['P', 'J']]
     : isOnlyMap
-    ? [['PL', 'SA'], ['R', 'RS'], ['RA']]
-    : [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA']];
+    ? [['PL', 'SA'], ['R', 'RS'], ['RA', 'PA']]
+    : [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA', 'PA']];
 
   const zonedKeys = new Set(ZONE_AGENT_KEYS.flat());
-  const naGroupKeys = ['PL', 'SA', 'R', 'RS', 'RA', 'P', 'J', 'O', 'E'].filter((k) => !zonedKeys.has(k));
+  const naGroupKeys = ['PL', 'SA', 'R', 'RS', 'RA', 'PA', 'P', 'J', 'O', 'E'].filter((k) => !zonedKeys.has(k));
 
   // 구역 라벨 없이 순서만 필요한 값이라면 AGENT_GROUPS.flatMap(g => g.agents) 로 펼치면 된다.
   const AGENT_GROUPS: Array<{ zoneNumber?: number; agents: Array<{ key: string; label: string }> }> = [
@@ -4055,8 +4058,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
               <div key={key} style={teamRowStyle}>
             <div style={teamLabelStyle}>{label}</div>
             <div style={historyListStyle}>
-              {/* claude 수정 (2026-11-13): MAP 삭제·ADI CD 변경은 System R(RS)이 없어 '해당없음' 한 줄로 표시 */}
-              {(key === 'E' && !hasPlel) || (isOnlyMap && ['P', 'J', 'O', 'E'].includes(key)) || (isMapDeleteEdit && key === 'RA') || (skipJStage && key === 'J') || (isAdiCdChange && ['R', 'O', 'RA'].includes(key)) || ((isMapDeleteEdit || isAdiCdChange) && key === 'RS') ? (
+              {/* claude 수정 (2026-12-01): 후결자 분리로 PA 도 MAP 삭제·ADI CD 변경 '해당없음'. System R(RS) 해당없음은 2026-11-13 */}
+              {(key === 'E' && !hasPlel) || (isOnlyMap && ['P', 'J', 'O', 'E'].includes(key)) || (isMapDeleteEdit && ['RA', 'PA'].includes(key)) || (skipJStage && key === 'J') || (isAdiCdChange && ['R', 'O', 'RA', 'PA'].includes(key)) || ((isMapDeleteEdit || isAdiCdChange) && key === 'RS') ? (
                 <div style={historyItemStyle(false)}>
                   <span style={{ ...statusBadgeStyle('na') }}>{t('approval.step_na')}</span>
                 </div>

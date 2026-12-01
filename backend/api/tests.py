@@ -927,6 +927,7 @@ class ChangeRouteTest(TestCase):
         self.assertFalse(ApprovalStep.objects.filter(document=self.doc, agent='RA').exists())
         self.assertEqual(MailNotification.objects.count(), 0)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 변경 대상은 제품 후결자(PA), R 후결자(RA, 고정)는 그대로 남는다
     @override_settings(POST_APPROVER_LOGINID='fixed')
     def test_post_approver_after_r_adds_removes_and_locks(self):
         fixed = UserProfile.objects.create(loginid='fixed', mail='fixed@c.com', username='F', role='TE_R')
@@ -937,23 +938,24 @@ class ChangeRouteTest(TestCase):
         due = now.date()
         ApprovalStep.objects.create(document=self.doc, agent='RA', action='pending', round=1,
                                     is_parallel=True, due_date=due, assignee=fixed, assignee_name='F')
-        ApprovalStep.objects.create(document=self.doc, agent='RA', action='pending', round=1,
+        ApprovalStep.objects.create(document=self.doc, agent='PA', action='pending', round=1,
                                     is_parallel=True, due_date=due, assignee=self.pl_b, assignee_name='B')
 
         r = self._change({'post_approver_loginids': ['plc']})
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(self._steps('RA'), [('fixed', 'pending'), ('plc', 'pending')])
-        self.assertEqual(ApprovalStep.objects.get(document=self.doc, agent='RA', assignee=self.pl_c).due_date, due)
+        self.assertEqual(self._steps('RA'), [('fixed', 'pending')])
+        self.assertEqual(self._steps('PA'), [('plc', 'pending')])
+        self.assertEqual(ApprovalStep.objects.get(document=self.doc, agent='PA', assignee=self.pl_c).due_date, due)
         types = sorted(MailNotification.objects.values_list('event_type', 'recipients'))
         self.assertEqual(types, [('post_approver_removed', ['plb@c.com']), ('stage_arrival', ['plc@c.com'])])
 
-        ApprovalStep.objects.filter(document=self.doc, agent='RA', assignee=self.pl_c).update(action='approved')
+        ApprovalStep.objects.filter(document=self.doc, agent='PA', assignee=self.pl_c).update(action='approved')
         r = self._change({'post_approver_loginids': []})
         self.assertEqual(r.status_code, 400, r.content)
         self.assertIn('합의를 마친', r.json()['error'])
         r = self._change({'post_approver_loginids': ['fixed', 'plc']})
         self.assertEqual(r.status_code, 400, r.content)
-        self.assertIn('고정 후결자', r.json()['error'])
+        self.assertIn('R 후결자', r.json()['error'])
 
     def test_post_approver_requires_at_least_one_for_lab_product(self):
         self._submit([self.pl_a])
@@ -987,17 +989,18 @@ class MessageBuildingTest(TestCase):
             subject, _ = mailer._build_message(event_type, self.doc, agent='R')
             self.assertIn(self.doc.title, subject)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 제목 분기를 is_fixed_post_approver 대신 agent(RA/PA)로 검증
     @override_settings(FRONTEND_URL='https://example.com')
     def test_ra_fixed_post_approver_subject_is_post_approver_request(self):
         subject, _ = mailer._build_message(
-            'stage_arrival', self.doc, agent='RA', recipient_name='홍길동', is_fixed_post_approver=True,
+            'stage_arrival', self.doc, agent='RA', recipient_name='홍길동',
         )
         self.assertEqual(subject, f'[후결 요청] {self.doc.title}')
 
     @override_settings(FRONTEND_URL='https://example.com')
     def test_ra_additional_post_approver_subject_matches_other_stages(self):
         subject, _ = mailer._build_message(
-            'stage_arrival', self.doc, agent='RA', recipient_name='홍길동', is_fixed_post_approver=False,
+            'stage_arrival', self.doc, agent='PA', recipient_name='홍길동',
         )
         self.assertEqual(subject, f'[홍길동님] [결재 요청] {self.doc.title}')
 
@@ -1109,19 +1112,20 @@ class RouteCardTest(TestCase):
             self.assertEqual(by_label[excluded], 'na')
         self.assertEqual(by_label['R'], 'waiting')
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 행 라벨은 agent 별 AGENT_LABEL(R 후결자 / 제품 후결자)
     @override_settings(POST_APPROVER_LOGINID='fixedpa')
     def test_post_approver_rows_split_fixed_and_extra(self):
-        """후결자 행 라벨은 고정(R)과 추가후결자로 갈린다 — 웹 그리드의 두 칸과 같은 구분."""
+        """후결자 행 라벨은 R 후결자(RA)와 제품 후결자(PA)로 갈린다 — 웹 그리드의 두 칸과 같은 구분."""
         fixed = UserProfile.objects.create(loginid='fixedpa', mail='fix@c.com', role='TE_R')
         extra = UserProfile.objects.create(loginid='extrapa', mail='ext@c.com', role='PL')
         ApprovalStep.objects.create(document=self.doc, agent='RA', round=1, action='pending',
                                     assignee=fixed, assignee_name='정고정')
-        ApprovalStep.objects.create(document=self.doc, agent='RA', round=1, action='pending',
+        ApprovalStep.objects.create(document=self.doc, agent='PA', round=1, action='pending',
                                     assignee=extra, assignee_name='이순신')
 
         by_name = {name: label for label, name, _s, _c in mailer._route_rows(self.doc)}
-        self.assertEqual(by_name['정고정'], mailer.POST_APPROVER_FIXED_LABEL)
-        self.assertEqual(by_name['이순신'], mailer.POST_APPROVER_EXTRA_LABEL)
+        self.assertEqual(by_name['정고정'], 'R 후결자')
+        self.assertEqual(by_name['이순신'], '제품 후결자')
 
     def test_map_delete_edit_marks_absent_stages_as_na(self):
         """MAP 삭제 은 E·후결자를 만들지 않는다 — 행을 지우지 않고 해당없음으로 남긴다."""
@@ -1136,7 +1140,9 @@ class RouteCardTest(TestCase):
         ApprovalStep.objects.create(document=doc, agent='R', round=1, action='pending')
         by_label = {label: status for label, _n, status, _c in mailer._route_rows(doc)}
         self.assertEqual(by_label['E'], 'na')
-        self.assertEqual(by_label['후결자'], 'na')
+        # claude 수정 (2026-12-01): 후결자 분리 — R 후결자·제품 후결자 둘 다 해당없음
+        self.assertEqual(by_label['R 후결자'], 'na')
+        self.assertEqual(by_label['제품 후결자'], 'na')
         # 이 경로에 실제로 있는 단계는 해당없음이 아니다
         self.assertEqual(by_label['P'], 'waiting')
 
@@ -3448,9 +3454,10 @@ class LabProductPostApproverTest(TestCase):
         _approve_pending_system_r(doc)
         r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'R', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
+        # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자는 제품 후결자(PA) 단계로 생성된다
         self.assertTrue(
-            ApprovalStep.objects.filter(document=doc, agent='RA', assignee__loginid='lpl').exists(),
-            '사전 조건: lpl 이 추가 후결자로 등록돼 있어야 한다',
+            ApprovalStep.objects.filter(document=doc, agent='PA', assignee__loginid='lpl').exists(),
+            '사전 조건: lpl 이 제품 후결자로 등록돼 있어야 한다',
         )
 
         self.client.force_authenticate(user=self.requester)
@@ -3537,8 +3544,9 @@ class PostApproverManagementTest(TestCase):
         self.client.force_authenticate(user=self.requester)
         r = self.client.post(f'/api/documents/{doc.id}/add-post-approver/', {'loginid': self.extra_pl1.loginid}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
+        # claude 수정 (2026-12-01): 후결자 분리 — 추가한 후결자는 제품 후결자(PA)
         self.assertTrue(
-            ApprovalStep.objects.filter(document=doc, agent='RA', assignee__loginid=self.extra_pl1.loginid).exists()
+            ApprovalStep.objects.filter(document=doc, agent='PA', assignee__loginid=self.extra_pl1.loginid).exists()
         )
         noti = MailNotification.objects.filter(document=doc, event_type='stage_arrival').first()
         self.assertIsNotNone(noti)
@@ -3645,8 +3653,9 @@ class PostApproverManagementTest(TestCase):
             {'loginid': self.extra_pl1.loginid, 'name': self.extra_pl1.loginid},
             {'loginid': self.extra_pl2.loginid, 'name': self.extra_pl2.loginid},
         ])
+        # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자는 제품 후결자(PA)로 합의한다
         self.client.force_authenticate(user=self.extra_pl1)
-        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'RA', 'comment': ''}, format='json')
+        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'PA', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
         self.client.force_authenticate(user=self.requester)
@@ -5033,9 +5042,10 @@ class PauseAndOtherActionMailTest(TestCase):
             self.assertNotIn(f'/approval?id={doc.id}', n.contents)
 
     # ----- remove-post-approver -----
+    # claude 수정 (2026-12-01): 후결자 분리 — 제거 대상 단계는 제품 후결자(PA)
     def test_remove_post_approver_notifies_removed_user(self):
         doc = self._doc()
-        self._step(doc, 'RA', assignee=self.pa)
+        self._step(doc, 'PA', assignee=self.pa)
         res = self._post(self.author, doc, 'remove-post-approver', {'loginid': 'pm_pa'})
         self.assertEqual(res.status_code, 200, res.content)
 
@@ -9738,9 +9748,10 @@ class ShouldSkipRStageTest(TestCase):
             self._make_rejection(doc, agent, detail={'line': 'L1'}, jayer_rows=[{'id': 'j1'}])
             self.assertTrue(self.viewset._should_skip_r_stage(doc), f'agent={agent}')
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자 반려는 rejected_agent='PA'(제품 후결자)
     def test_extra_post_approver_reject_unchanged_skips(self):
         doc = self._make_doc(detail={'line': 'L1'})
-        self._make_rejection(doc, 'RA', detail={'line': 'L1'}, rejected_by_loginid='extra_ra')
+        self._make_rejection(doc, 'PA', detail={'line': 'L1'}, rejected_by_loginid='extra_ra')
         self.assertTrue(self.viewset._should_skip_r_stage(doc))
 
     def test_line_to_process_id_change_blocks_skip(self):
@@ -11117,9 +11128,10 @@ class MapInfoLockAfterApprovalHistoryTest(TestCase):
         ApprovalStep.objects.create(document=doc, agent='RA', action='approved', round=1, assignee=self.fixed_ra)
         self.assertTrue(doc_permissions.map_info_locked(doc))
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자 단계는 agent='PA'(제품 후결자)
     def test_not_locked_by_extra_post_approver_approval(self):
         doc = self._doc()
-        ApprovalStep.objects.create(document=doc, agent='RA', action='approved', round=1, assignee=self.extra_ra)
+        ApprovalStep.objects.create(document=doc, agent='PA', action='approved', round=1, assignee=self.extra_ra)
         self.assertFalse(doc_permissions.map_info_locked(doc))
 
     def test_detail_response_exposes_lock_flag(self):
@@ -15930,3 +15942,179 @@ class UniqueTitleKeepOnUpdateTest(TestCase):
         }, format='json')
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(RequestDocument.objects.get(id=r.data['id']).title, 'T_4')
+
+
+# claude 수정 (2026-12-01): 후결자 분리(R 후결자 RA / 제품 후결자 PA) 동작·데이터 마이그레이션 검증
+@override_settings(POST_APPROVER_LOGINID='splitfixed')
+class PostApproverSplitTest(TestCase):
+    """고정 후결자는 RA(R 후결자), 작성자가 지정한 후결자는 PA(제품 후결자)로 분리된다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from .views import RequestDocumentViewSet
+        self.client = APIClient()
+        self.viewset = RequestDocumentViewSet()
+        self.requester = UserProfile.objects.create(loginid='sp_req', mail='sp_req@c.com', role='NONE')
+        self.pl_user = UserProfile.objects.create(loginid='sp_pl', mail='sp_pl@c.com', role='PL')
+        self.r_user = UserProfile.objects.create(loginid='sp_r', mail='sp_r@c.com', role='TE_R')
+        self.fixed = UserProfile.objects.create(loginid='splitfixed', mail='sp_fix@c.com', role='TE_R')
+        self.extra1 = UserProfile.objects.create(loginid='sp_e1', mail='sp_e1@c.com', role='PL')
+        self.extra2 = UserProfile.objects.create(loginid='sp_e2', mail='sp_e2@c.com', role='PL')
+
+    def _only_map_to_zone3(self, post_approvers):
+        doc = RequestDocument.objects.create(
+            title='split-doc', requester=self.requester, requester_name='요청자',
+            requester_email='sp_req@c.com', requester_department='dept', product_name='PROD-1', status='draft',
+            additional_notes=json.dumps({'detail': {
+                'request_purpose': RequestDocument.ONLY_MAP_PURPOSE,
+                'post_approvers': [{'loginid': u.loginid, 'name': u.loginid} for u in post_approvers],
+            }, 'jayerRows': []}),
+        )
+        self.client.force_authenticate(user=self.requester)
+        r = self.client.post(f'/api/documents/{doc.id}/submit/',
+                             {'designated_pl_loginid': self.pl_user.loginid}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.client.force_authenticate(user=self.pl_user)
+        r = self.client.post(f'/api/documents/{doc.id}/peer-approve/', {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.client.force_authenticate(user=self.r_user)
+        r = self.client.post(f'/api/documents/{doc.id}/assign-step/', {
+            'agent': 'R', 'assignee_loginid': self.r_user.loginid, 'assignee_name': self.r_user.loginid,
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        _approve_pending_system_r(doc)
+        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'R', 'comment': ''}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        return doc
+
+    def _approve(self, doc, user, agent):
+        self.client.force_authenticate(user=user)
+        return self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': agent, 'comment': ''}, format='json')
+
+    def test_zone3_creates_ra_for_fixed_and_pa_for_product(self):
+        doc = self._only_map_to_zone3([self.extra1, self.extra2])
+        steps = sorted(ApprovalStep.objects.filter(document=doc, agent__in=('RA', 'PA'))
+                       .values_list('agent', 'assignee__loginid'))
+        self.assertEqual(steps, [('PA', 'sp_e1'), ('PA', 'sp_e2'), ('RA', 'splitfixed')])
+        subjects = {tuple(n.recipients)[0]: n.subject
+                    for n in MailNotification.objects.filter(document=doc, event_type='stage_arrival') if n.recipients}
+        self.assertEqual(subjects['sp_fix@c.com'], f'[후결 요청] {doc.title}')
+        self.assertEqual(subjects['sp_e1@c.com'], f'[sp_e1님] [결재 요청] {doc.title}')
+
+    def test_final_approval_needs_both_ra_and_pa(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        r = self._approve(doc, self.fixed, 'RA')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        r = self._approve(doc, self.extra1, 'PA')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'approved')
+
+    def test_product_post_approver_cannot_approve_ra(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        r = self._approve(doc, self.extra1, 'RA')
+        self.assertEqual(r.status_code, 400, r.content)
+
+    def test_pause_zone3_contains_ra_and_pa(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        self.assertEqual(doc.pause_zones()[-1], ('RA', 'PA'))
+        general = RequestDocument.objects.create(
+            title='g', requester=self.requester, requester_name='요청자', product_name='P',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': []}),
+        )
+        self.assertIn('PA', general.pause_zones()[-1])
+
+    def test_withdraw_confirm_ra_fixed_only_pa_any_product_approver(self):
+        doc = self._only_map_to_zone3([self.extra1, self.extra2])
+        ra = ApprovalStep.objects.get(document=doc, agent='RA')
+        pa_e1 = ApprovalStep.objects.get(document=doc, agent='PA', assignee=self.extra1)
+        self.assertTrue(self.viewset._can_confirm_extra_zone(self.fixed, ra))
+        self.assertFalse(self.viewset._can_confirm_extra_zone(self.extra1, ra))
+        self.assertFalse(self.viewset._can_confirm_extra_zone(self.fixed, pa_e1))
+        self.assertTrue(self.viewset._can_confirm_extra_zone(self.extra1, pa_e1))
+        self.assertTrue(self.viewset._can_confirm_extra_zone(self.extra2, pa_e1))
+
+    def test_map_lock_only_by_ra(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        ApprovalStep.objects.filter(document=doc, agent__in=('R', 'RV')).update(action='rejected')
+        self.assertTrue(self._approve(doc, self.extra1, 'PA').status_code == 200)
+        doc = RequestDocument.objects.get(pk=doc.pk)
+        self.assertFalse(doc.has_map_info_approval())
+        ApprovalStep.objects.filter(document=doc, agent='RA').update(action='approved')
+        doc = RequestDocument.objects.get(pk=doc.pk)
+        self.assertTrue(doc.has_map_info_approval())
+
+
+@override_settings(POST_APPROVER_LOGINID='migfixed')
+class PostApproverSplitMigrationTest(TestCase):
+    """0071 데이터 마이그레이션 — 고정이 아닌 RA 를 PA 로 옮기고, 되돌리면 PA 를 RA 로 돌린다."""
+
+    def setUp(self):
+        import importlib
+        self.mig = importlib.import_module('api.migrations.0071_split_post_approver_pa')
+        self.fixed = UserProfile.objects.create(loginid='migfixed', mail='mf@c.com', role='TE_R')
+        self.extra = UserProfile.objects.create(loginid='migextra', mail='me@c.com', role='PL')
+        self.doc = RequestDocument.objects.create(
+            title='mig', requester_name='요청자', product_name='P',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': []}),
+        )
+
+    def _apps(self):
+        from django.apps import apps
+        return apps
+
+    def test_forwards_and_backwards(self):
+        ra_fixed = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=self.fixed)
+        ra_extra = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=self.extra)
+        ra_orphan = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=None)
+        steps_json = json.dumps([
+            {'id': ra_fixed.id, 'agent': 'RA', 'assignee_loginid': 'migfixed'},
+            {'id': ra_extra.id, 'agent': 'RA', 'assignee_loginid': 'migextra'},
+        ], ensure_ascii=False)
+        rej_extra = RejectionSnapshot.objects.create(
+            document=self.doc, source_document_id=self.doc.id, title='mig', product_name='P', requester_name='요청자',
+            rejected_at=timezone.now(), rejected_agent='RA', rejected_by_loginid='migextra', approval_steps=steps_json,
+        )
+        rej_fixed = RejectionSnapshot.objects.create(
+            document=self.doc, source_document_id=self.doc.id, title='mig', product_name='P', requester_name='요청자',
+            rejected_at=timezone.now(), rejected_agent='RA', rejected_by_loginid='migfixed',
+        )
+        ws = WithdrawSnapshot.objects.create(
+            source_document_id=999, title='mig', approval_steps=steps_json,
+            delete_path=WithdrawSnapshot.PATH_CONFIRMED, deleted_at=timezone.now(),
+            confirmations=[{'step_id': ra_extra.id, 'agent': 'RA'}, {'step_id': ra_fixed.id, 'agent': 'RA'}],
+        )
+        wr = WithdrawRequest.objects.create(
+            document=self.doc, reason='r', confirmed_by=[{'step_id': ra_extra.id, 'agent': 'RA'}],
+        )
+
+        self.mig.forwards(self._apps(), None)
+        agent = lambda s: ApprovalStep.objects.get(pk=s.pk).agent  # noqa: E731
+        self.assertEqual((agent(ra_fixed), agent(ra_extra), agent(ra_orphan)), ('RA', 'PA', 'RA'))
+        rej_extra.refresh_from_db()
+        rej_fixed.refresh_from_db()
+        self.assertEqual((rej_extra.rejected_agent, rej_fixed.rejected_agent), ('PA', 'RA'))
+        self.assertEqual([s['agent'] for s in json.loads(rej_extra.approval_steps)], ['RA', 'PA'])
+        ws.refresh_from_db()
+        self.assertEqual([s['agent'] for s in json.loads(ws.approval_steps)], ['RA', 'PA'])
+        self.assertEqual([c['agent'] for c in ws.confirmations], ['PA', 'RA'])
+        wr.refresh_from_db()
+        self.assertEqual(wr.confirmed_by[0]['agent'], 'PA')
+
+        self.mig.backwards(self._apps(), None)
+        self.assertEqual((agent(ra_fixed), agent(ra_extra), agent(ra_orphan)), ('RA', 'RA', 'RA'))
+        rej_extra.refresh_from_db()
+        self.assertEqual(rej_extra.rejected_agent, 'RA')
+        self.assertEqual([s['agent'] for s in json.loads(rej_extra.approval_steps)], ['RA', 'RA'])
+        wr.refresh_from_db()
+        self.assertEqual(wr.confirmed_by[0]['agent'], 'RA')
+
+    @override_settings(POST_APPROVER_LOGINID='')
+    def test_noop_when_fixed_loginid_empty(self):
+        step = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=self.extra)
+        self.mig.forwards(self._apps(), None)
+        step.refresh_from_db()
+        self.assertEqual(step.agent, 'RA')
