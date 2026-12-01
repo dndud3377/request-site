@@ -290,6 +290,12 @@ export const AUTO_BORROW_HIGHLIGHT_COLOR = '#ea580c';
 // CSS(global.css .row-auto-change-flash)의 1.5초 애니메이션이 끝난 뒤 클래스를 뗀다.
 export const AUTO_CHANGE_FLASH_CLASS = 'row-auto-change-flash';
 export const AUTO_CHANGE_FLASH_MS = 1600;
+// claude 수정 (2026-12-01): '최신값 다시 불러오기'로 참조 요청서 확정이 풀리면 STEP1 참조 요청서 블록으로 이동해
+// 기존 오류 강조(global.css .field-error-flash — 1.5초 빨간 깜빡임)를 준다. 단계 전환 렌더가 끝난 뒤 DOM 을 찾도록 잠깐 늦춘다.
+export const REF_DOC_BLOCK_SELECTOR = '[data-tour="ref-doc-merge"]';
+export const FIELD_ERROR_FLASH_CLASS = 'field-error-flash';
+export const FIELD_ERROR_FLASH_MS = 1600;
+export const REF_DOC_FLASH_DELAY_MS = 60;
 export const ST_O = 'O';
 /** st 의 또 다른 'O 계열' 값 — 표의 선택지는 'O' / 'O (D)' / 'X' 셋뿐이다. */
 export const ST_O_D = 'O (D)';
