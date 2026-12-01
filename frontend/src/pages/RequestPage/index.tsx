@@ -91,6 +91,10 @@ import {
   isStO,
   isRowInactive,
   AUTO_CHANGE_FLASH_MS,
+  REF_DOC_BLOCK_SELECTOR,
+  FIELD_ERROR_FLASH_CLASS,
+  FIELD_ERROR_FLASH_MS,
+  REF_DOC_FLASH_DELAY_MS,
   makeTourDetail,
   makeTourJayerRows,
   makeTourOayerRows,
@@ -180,6 +184,8 @@ const autoMatchItemId = (
 const BARCODE_DEBOUNCE_MS = 300;
 
 // 작성 마법사 단계: 1 기본 정보 / 2 MAP 정보 / 3 J-ayer / 4 O-ayer / 5 Backbone
+// claude 수정 (2026-12-01): '최신값 다시 불러오기'로 참조 요청서 확정이 풀리면 돌아갈 의뢰 상세 단계 번호
+const STEP_DETAIL = 1;
 const STEP_MAP_INFO = 2;
 // claude 수정 (2026-11-12): 요청 기준 '차용' 자동 변경 관문이 걸리는 J-ayer·O-ayer 단계 번호
 const STEP_JAYER = 3;
@@ -357,6 +363,9 @@ export default function RequestPage(): React.ReactElement {
   const [mergeReselectConfirm, setMergeReselectConfirm] = useState(false);
   // claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 확인 모달 — 대상 표(null=닫힘)
   const [reloadLatestConfirm, setReloadLatestConfirm] = useState<'jayer' | 'oayer' | null>(null);
+  // claude 수정 (2026-12-01): 방금 '최신값 다시 불러오기'로 표를 바꿨는가 — 그 변화로 참조 요청서 확정이 풀리면
+  // 토스트만 띄우지 않고 STEP1 참조 요청서 블록으로 이동해 빨간 깜빡임을 준다(다른 이유로 풀리면 기존대로 토스트만).
+  const reloadReleasePendingRef = useRef(false);
   // 참조 요청서 있음/없음 전환 확인 — 확인해야 초기화와 함께 모드가 바뀐다(취소하면 아무것도 바뀌지 않는다).
   const [mergeModeConfirm, setMergeModeConfirm] = useState<MergeRefMode | null>(null);
   // BEFORE/AFTER 표에서 지금 선택한 행 id ('미등록'은 MERGE_UNREGISTERED_ID). 저장하지 않는 화면 상태.
@@ -2043,12 +2052,26 @@ export default function RequestPage(): React.ReactElement {
     [refDocStLocked, detail.merge_pairs, jayerRows, oayerRows],
   );
   // 확정 뒤 J/O 표가 바뀌어(행 추가·삭제, 값 변경) 확정 때 정한 st 와 맞지 않게 되면 확정을 푼다 — STEP1 에서 다시 확정해야 한다.
+  // claude 수정 (2026-12-01): '최신값 다시 불러오기'로 풀린 경우엔 STEP1 참조 요청서 블록으로 이동 + 빨간 깜빡임 + 전용 토스트
   useEffect(() => {
     if (!refDocStTargets || !detail.merge_confirmed) return;
     if (isRefDocStApplied(refDocStTargets, jayerRows, oayerRows)) return;
     setDetail((prev) => ({ ...prev, merge_confirmed: false }));
+    if (reloadReleasePendingRef.current) {
+      reloadReleasePendingRef.current = false;
+      addToast(t('request.toast_ba_confirm_released_reload'), 'warning');
+      clearAutoBorrowHighlight();
+      setStep(STEP_DETAIL);
+      flashRefDocBlock();
+      return;
+    }
     addToast(t('request.toast_ba_confirm_released'), 'warning');
   }, [refDocStTargets]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 위 effect 다음에 실행된다 — 불러오기로 바뀐 표가 한 번 반영되면(확정이 풀렸든 아니든) 표시를 지워,
+  // 뒤이은 다른 변경(STEP3 행 추가 등)으로 풀릴 때 이동하지 않게 한다.
+  useEffect(() => {
+    reloadReleasePendingRef.current = false;
+  }, [jayerRows, oayerRows]);
   // StepMap 에서 '수정'/'삭제' 를 고른 상태 — 이유 입력칸만 남기고 나머지 MAP 블록은 숨긴다.
   const isMapReasonMode = isMapDeleteEditType(detail.map_type);
   // '연구소 제품'(Only MAP 전용) — 선택 시 기존 C가문 후결자 기능이 그대로 켜진다.
@@ -2938,13 +2961,19 @@ export default function RequestPage(): React.ReactElement {
     const table = reloadLatestConfirm;
     setReloadLatestConfirm(null);
     if (!table || !detail.line || !detail.process_id) return;
+    // claude 수정 (2026-12-01): 이번 표 교체로 참조 요청서 확정이 풀리면 STEP1 로 이동하도록 표시(조회 실패면 지운다)
+    reloadReleasePendingRef.current = true;
     if (table === 'oayer') {
-      await fetchOvlLayerAndPopulateOayer(detail.line, detail.process_id);
+      const oayerOk = await fetchOvlLayerAndPopulateOayer(detail.line, detail.process_id);
+      if (!oayerOk) reloadReleasePendingRef.current = false;
       oayerCellSel.clearCellSelection();
       return;
     }
     const ok = await fetchJobFileLayerAndPopulateJayer(detail.line, detail.process_id);
-    if (!ok) return;
+    if (!ok) {
+      reloadReleasePendingRef.current = false;
+      return;
+    }
     jayerCellSel.clearCellSelection();
     setBbRows([]);
     setMappedJayerRowIds(new Set());
@@ -5345,6 +5374,17 @@ export default function RequestPage(): React.ReactElement {
     autoChangeFlashTimers.current[table] = setTimeout(() => {
       setAutoChangeFlashIds((prev) => ({ ...prev, [table]: new Set<string>() }));
     }, AUTO_CHANGE_FLASH_MS);
+  };
+
+  // claude 수정 (2026-12-01): STEP1 참조 요청서 블록으로 스크롤해 기존 오류 강조(빨간 깜빡임)를 준다 — 단계 전환 렌더 뒤에 DOM 을 찾는다.
+  const flashRefDocBlock = () => {
+    setTimeout(() => {
+      const block = document.querySelector<HTMLElement>(REF_DOC_BLOCK_SELECTOR);
+      if (!block) return;
+      block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      block.classList.add(FIELD_ERROR_FLASH_CLASS);
+      setTimeout(() => block.classList.remove(FIELD_ERROR_FLASH_CLASS), FIELD_ERROR_FLASH_MS);
+    }, REF_DOC_FLASH_DELAY_MS);
   };
 
   const clearAutoBorrowHighlight = () => {
