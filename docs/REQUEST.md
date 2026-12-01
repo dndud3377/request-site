@@ -7657,9 +7657,21 @@ O팀 요청. STEP4 'OVL 정보' 탭의 TBV/TLV **비고** 표를 바꿨다.
   - 비고 입력칸이 화면에 보일 때(정보 탭 잠금 `isMapOnlyScope` 아님 + 활성 O-ayer 행 SD 에 TBV/TLV 있음)만 검사한다 —
     TBV/TLV 행이 비활성이 돼 입력칸이 사라진 뒤 남은 값에 갇히지 않게 하기 위해서다.
   - 기존 두께/비고 미입력 확인 모달(`tbvtlvWarnModal`)보다 먼저 검사한다. 같은 TBV/TLV 행 판정을 `hasTbvtlvActiveRow()` 로 함께 쓴다.
+- **SD 먼저 선택 (2026-12-01 추가)**: 'SD 선택 → 좌표 입력 → + 추가' 순서를 강제한다.
+  - SD 를 고르지 않으면 비고 입력(X·Y·TARGET·사용 여부·행 삭제·'+ 행 추가')이 모두 잠기고,
+    표 위에 `request.tbvtlv_select_sd_first` 안내가 보인다(남은 SD 가 없으면 안내는 숨긴다). 판정 `Step3.tsx` `tbvtlvNoteLocked`.
+  - **다른 SD 로 바꿔 누르면** 선택만 바뀌고 작성 중 값은 유지된다(SD 가 여러 개일 때).
+  - **선택된 SD 를 다시 눌러 끄면** 작성 중 값(행·TARGET·TARGET 오류)을 1행짜리 빈 표로 비운다(`resetTbvtlvDraft`).
+  - **선택 중이던 SD 의 행이 비활성/삭제돼 선택이 자동으로 풀려도** 같이 비운다(`index.tsx` TBV/TLV 정리 effect) —
+    잠긴 칸에 값이 남아 지울 수도 추가할 수도 없게 되는 것을 막기 위해서다.
+  - **남은 SD 없음 안내**: 추가 누락 검사에 걸렸는데 추가할 SD 가 남아 있지 않으면(`hasTbvtlvSdLeft()` false)
+    `request.tbvtlv_pending_add` 대신 `request.tbvtlv_pending_clear`("추가할 SD가 없습니다. 작성 중인 비고 값을 지워 주세요.")를 띄운다.
+    위 초기화 규칙 때문에 화면 조작으로는 보통 생기지 않는 상황이며, 만일을 위한 분기다(자동 테스트 없음).
 - **가이드 기능 키**: 새로 만들지 않았다 — 비고 표는 기존 `step4_tbvtlv` 에 묶어 둔다(사용자 결정).
-- **테스트**: `pages/RequestPage/tbvtlvTargetPendingAdd.test.tsx`(헤더·합친 칸·TARGET 필수·추가 누락 차단·값 없으면 통과).
+- **테스트**: `pages/RequestPage/tbvtlvTargetPendingAdd.test.tsx`(헤더·합친 칸·SD 미선택 잠금·SD 전환 시 유지/해제 시 초기화·자동 해제 시 초기화·TARGET 필수·추가 누락 차단·값 없으면 통과).
 - **수동 확인**: 의뢰서 작성 → STEP4 → 'OVL 정보' →
+  0. SD 를 고르기 전에는 비고 칸·'+ 행 추가'가 잠겨 있고 "SD를 먼저 선택해야…" 안내가 보인다. SD 를 누르면 풀린다.
+     값을 적은 뒤 다른 SD 를 누르면 값이 남고, 같은 SD 를 다시 눌러 끄면 값이 비워진다.
   1. 비고 헤더가 `ILS / X / Y / TARGET * / 사용 여부` 인지, '+ 행 추가'를 눌러도 TARGET 칸이 하나로 늘어나는지 본다.
   2. SD 선택 → X/Y 입력 → TARGET 비운 채 '+ 추가' → "TARGET을 입력해 주세요." 가 보이고 추가되지 않는다.
   3. TARGET 입력 후 '+ 추가' → '추가된 항목' 표에 TARGET 이 합친 칸 하나로 보인다.
