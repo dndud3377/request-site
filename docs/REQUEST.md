@@ -104,7 +104,7 @@ pages/RequestPage/
 - **ADI CD 변경**: `adiCdMapModal`, `adiCdPendingApply`, `adiCdRemoveConfirm`(2026-08-20 신설 — 행 삭제 시 반대쪽에 값이 있을 때 확인), `adiCdTargetDraft`/`adiCdTargetDraftProcessIdOptions`(2026-08-21 신설 — '동일 변경 적용 대상' 표의 상시 입력칸 값과 그 조리법 옵션) (2026-08-20: `adiCdLeaveConfirm` 제거 — 진입/해제 확인은 `onlyMapConfirm` 으로 통합됨)
 - **C가문(PRODC)**: `prodcScopeConfirm`
 - **Final**: `finalGds` (등록 전 입력 중인 GDS version 값 — 등록된 목록 자체는 `detail.final_entries`)
-- **TBV/TLV**: `tbvtlvSdsSelected`, `tbvtlvNoteRows`, `tbvtlvWarnModal`
+- **TBV/TLV**: `tbvtlvSdsSelected`, `tbvtlvNoteRows`, `tbvtlvTarget`(2026-12-01), `tbvtlvWarnModal`
 - **Validation System**: `vsManuallySet` (상신자가 토글을 직접 눌렀는지 — 이후 자동 판정 갱신 중단)
 - **지정 PL / 수신참조 / 주소록**: `designees`, `designeeSearchQuery`, `designeeDropdownOpen`, `designeeError`, `plUserOptions`, `postApprovers`, `postApprover*`, `notifierUserOptions`, `notifier*`, `addressBooks`, `abLoadOpen`, `abSaveOpen`, `abSaveMode`, `abSaveNewName`, `abConfirm`, `abLoadQuery`
 - **가이드**: `featureGuideKeys`, `slidePanel` (`GuideBadge` 클릭 시 열리는 슬라이드 패널)
@@ -7652,6 +7652,54 @@ O"/"초기화"가 걸러낼 대상이 하나도 남지 않는 자기모순이 �
   2. [저장값] 같은 문서를 임시저장 → 결재 현황/임시저장 목록에서 다시 열어 요청 목적을 `신규` 로 바꾸고 STEP2 로 이동 → 기대: 예외 구역이
      `변경 없음`(300). `변경 있음 / 350` 이 보이면 실패.
   3. [C가문] Only MAP 에서 C가문 `Yes` + 예외 구역 `변경 있음 / 600` → `MAP 삭제` 로 전환 → 2번과 같이 확인 → 기대: `변경 없음`(500).
+
+### 기능 변경 (2026-12-01 — STEP4 TBV/TLV 비고 표: No → ILS, TARGET 열 추가, '+ 추가' 누락 방지)
+
+O팀 요청. STEP4 'OVL 정보' 탭의 TBV/TLV **비고** 표를 바꿨다.
+
+- **열 이름 No → ILS**: `request.tbvtlv_no` 값만 바꿨다(ko/en 모두 "ILS"). 칸 내용은 지금처럼 자동 순번이다.
+  같은 키를 쓰는 곳(작성 입력 표·추가된 항목·상세 보기·엑셀 내보내기)에 모두 반영된다.
+  이력 비교 미니 표(`PagedDetailView.tsx` `buildTbvtlvTable`)는 'No' 를 글자로 박아 두었던 것을 같은 키로 바꿨다('X'·'Y' 는 그대로 — 사용자 결정).
+- **TARGET 열 추가 (필수)**: 열 순서 `ILS / X / Y / TARGET / 사용 여부 / (삭제)`.
+  - SD 묶음(항목)당 값 **하나**다. 행이 몇 개든 TARGET 은 첫 행에 `rowSpan`(행 수)으로 그린 **합친 칸 하나**다.
+  - 저장: `tbvtlv_entries[].target?: string`(`types/index.ts`). 백엔드는 스키마 없는 JSON 저장이라 마이그레이션 불필요.
+    이전 저장분은 `target` 이 없으므로 화면·엑셀에서 '—'/'-' 로 보인다(다시 검사하지 않는다).
+  - 작성 중 값은 `index.tsx` `tbvtlvTarget` state → `Step3` prop(`tbvtlvTarget`/`setTbvtlvTarget`).
+  - **필수**: '+ 추가' 때 TARGET 이 비어 있으면 추가하지 않고 표 아래에 `request.tbvtlv_target_required` 오류를 보인다
+    (오류 키 `errors.tbvtlv_target`, 입력하면 지워진다). 추가 후 입력칸은 비워진다.
+  - 상세 보기(`PagedDetailView.tsx`)·작성 화면 '추가된 항목' 표도 합친 칸으로 그린다.
+  - 이력 비교 미니 표는 칸 합치기가 없어 **SD 묶음 첫 행에만** TARGET 을 적는다. 이력 문자열(`fmtTbvtlvEntries`)에도
+    `TARGET:<값>` 을 넣어 TARGET 만 바뀌어도 변경으로 보인다(target 이 없는 이전 저장분 문자열은 그대로).
+  - 엑셀(`detailExport.ts` `addOvlInfoSheet`): TARGET 열을 넣고 SD 묶음별로 **세로 병합**한다
+    (표 블록 타입에 `mergeCols?: number[]` 추가 — 비고 표만 사용).
+- **'+ 추가' 누락 방지 (`goToStep`)**: STEP4(O-ayer)를 지나갈 때(‘다음’·위쪽 단계 탭 클릭 모두) 작성 중인 비고가 있는데
+  추가하지 않았으면 이동을 막는다 — 오류 토스트 `request.tbvtlv_pending_add` + STEP4 에 머물며 'OVL 정보' 탭으로 전환.
+  - **'작성 중' 기준**: 어느 행이든 X 또는 Y 에 값이 있거나 TARGET 에 값이 있으면. 사용 여부(기본 O)·SD 선택만은 값이 아니다.
+  - 비고 입력칸이 화면에 보일 때(정보 탭 잠금 `isMapOnlyScope` 아님 + 활성 O-ayer 행 SD 에 TBV/TLV 있음)만 검사한다 —
+    TBV/TLV 행이 비활성이 돼 입력칸이 사라진 뒤 남은 값에 갇히지 않게 하기 위해서다.
+  - 기존 두께/비고 미입력 확인 모달(`tbvtlvWarnModal`)보다 먼저 검사한다. 같은 TBV/TLV 행 판정을 `hasTbvtlvActiveRow()` 로 함께 쓴다.
+- **SD 먼저 선택 (2026-12-01 추가)**: 'SD 선택 → 좌표 입력 → + 추가' 순서를 강제한다.
+  - SD 를 고르지 않으면 비고 입력(X·Y·TARGET·사용 여부·행 삭제·'+ 행 추가')이 모두 잠기고,
+    표 위에 `request.tbvtlv_select_sd_first` 안내가 보인다(남은 SD 가 없으면 안내는 숨긴다). 판정 `Step3.tsx` `tbvtlvNoteLocked`.
+  - 잠긴 X·Y·TARGET 입력칸·사용 여부 선택 상자는 앱 공용 잠금 모양(`.form-control:disabled`·`AutocompleteInput` 과 같은
+    배경 `var(--bg-secondary)`·투명도 0.6·커서 not-allowed)으로 보인다(`Step3.tsx` `tbvLockedInputStyle`). 버튼은 기존 `.btn:disabled`.
+  - **다른 SD 로 바꿔 누르면** 선택만 바뀌고 작성 중 값은 유지된다(SD 가 여러 개일 때).
+  - **선택된 SD 를 다시 눌러 끄면** 작성 중 값(행·TARGET·TARGET 오류)을 1행짜리 빈 표로 비운다(`resetTbvtlvDraft`).
+  - **선택 중이던 SD 의 행이 비활성/삭제돼 선택이 자동으로 풀려도** 같이 비운다(`index.tsx` TBV/TLV 정리 effect) —
+    잠긴 칸에 값이 남아 지울 수도 추가할 수도 없게 되는 것을 막기 위해서다.
+  - **남은 SD 없음 안내**: 추가 누락 검사에 걸렸는데 추가할 SD 가 남아 있지 않으면(`hasTbvtlvSdLeft()` false)
+    `request.tbvtlv_pending_add` 대신 `request.tbvtlv_pending_clear`("추가할 SD가 없습니다. 작성 중인 비고 값을 지워 주세요.")를 띄운다.
+    위 초기화 규칙 때문에 화면 조작으로는 보통 생기지 않는 상황이며, 만일을 위한 분기다(자동 테스트 없음).
+- **가이드 기능 키**: 새로 만들지 않았다 — 비고 표는 기존 `step4_tbvtlv` 에 묶어 둔다(사용자 결정).
+- **테스트**: `pages/RequestPage/tbvtlvTargetPendingAdd.test.tsx`(헤더·합친 칸·SD 미선택 잠금·SD 전환 시 유지/해제 시 초기화·자동 해제 시 초기화·TARGET 필수·추가 누락 차단·값 없으면 통과).
+- **수동 확인**: 의뢰서 작성 → STEP4 → 'OVL 정보' →
+  0. SD 를 고르기 전에는 비고 칸·'+ 행 추가'가 잠겨 있고 "SD를 먼저 선택해야…" 안내가 보인다. SD 를 누르면 풀린다.
+     값을 적은 뒤 다른 SD 를 누르면 값이 남고, 같은 SD 를 다시 눌러 끄면 값이 비워진다.
+  1. 비고 헤더가 `ILS / X / Y / TARGET * / 사용 여부` 인지, '+ 행 추가'를 눌러도 TARGET 칸이 하나로 늘어나는지 본다.
+  2. SD 선택 → X/Y 입력 → TARGET 비운 채 '+ 추가' → "TARGET을 입력해 주세요." 가 보이고 추가되지 않는다.
+  3. TARGET 입력 후 '+ 추가' → '추가된 항목' 표에 TARGET 이 합친 칸 하나로 보인다.
+  4. X 하나만 입력하고 추가하지 않은 채 '다음' → STEP4 에 머물며 안내 토스트. 값을 지우면 '다음'으로 넘어간다.
+  5. 상신 후 결재 현황 → 의뢰서 → O-ayer 정보 / 엑셀 내보내기 'OVL 정보' 시트에서 TARGET 열(병합) 확인.
 
 ## 5. 검증 방법
 ```bash

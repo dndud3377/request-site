@@ -42,6 +42,9 @@ const renderStep3 = (oayerInfoLocked: boolean) => render(
     setTbvtlvSdsSelected={noop}
     tbvtlvNoteRows={[]}
     setTbvtlvNoteRows={noop}
+    // claude 수정 (2026-12-01): Step3 에 비고 TARGET prop 추가 반영
+    tbvtlvTarget=""
+    setTbvtlvTarget={noop}
     handleOayerSetAll={noop}
     handleOayerResetField={noop}
     handleOayerApplyFilter={noop}

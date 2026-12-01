@@ -18,6 +18,11 @@ const tbvThHeadStyle: React.CSSProperties = {
 const tbvTdStyle: React.CSSProperties = {
   border: '1px solid var(--border-light)', padding: '5px 8px', textAlign: 'center',
 };
+// claude 수정 (2026-12-01): TARGET 칸은 행 수와 무관하게 하나로 합친 칸(rowSpan) — 세로 가운데 정렬
+const tbvTargetTdStyle: React.CSSProperties = { ...tbvTdStyle, verticalAlign: 'middle' };
+const TBVTLV_TARGET_ERROR_KEY = 'tbvtlv_target';
+// claude 수정 (2026-12-01): 잠긴 비고 칸을 앱 공용 잠금 모양(.form-control:disabled·AutocompleteInput 과 같은 배경·흐림·커서)으로 보인다
+const tbvLockedInputStyle: React.CSSProperties = { backgroundColor: 'var(--bg-secondary)', opacity: 0.6, cursor: 'not-allowed' };
 
 interface Step3Props {
   oayerRows: OayerRow[];
@@ -34,6 +39,9 @@ interface Step3Props {
   setTbvtlvSdsSelected: React.Dispatch<React.SetStateAction<string[]>>;
   tbvtlvNoteRows: TbvtlvNoteRow[];
   setTbvtlvNoteRows: React.Dispatch<React.SetStateAction<TbvtlvNoteRow[]>>;
+  /** claude 수정 (2026-12-01): O팀 요청 — 작성 중인 비고 표의 TARGET(SD 묶음당 값 하나, 필수) */
+  tbvtlvTarget: string;
+  setTbvtlvTarget: React.Dispatch<React.SetStateAction<string>>;
   handleOayerSetAll: (field: 'st' | 'new_or_copy', value: string) => void;
   handleOayerResetField: (field: 'st' | 'new_or_copy') => void;
   handleOayerApplyFilter: (filterId: string) => void;
@@ -73,6 +81,8 @@ const Step3: React.FC<Step3Props> = ({
   setTbvtlvSdsSelected,
   tbvtlvNoteRows,
   setTbvtlvNoteRows,
+  tbvtlvTarget,
+  setTbvtlvTarget,
   handleOayerSetAll,
   handleOayerResetField,
   handleOayerApplyFilter,
@@ -114,6 +124,42 @@ const Step3: React.FC<Step3Props> = ({
   const handleTbvtlvRowAdd = () => {
     setTbvtlvNoteRows((rows) => [...rows, { id: genId(), x: '', y: '', used: 'O' }]);
   };
+  // claude 수정 (2026-12-01): TARGET 입력·필수 검사 — 비어 있으면 '+ 추가'를 막고 표 아래에 오류를 보인다
+  const handleTbvtlvTargetChange = (value: string) => {
+    setTbvtlvTarget(value);
+    if (errors[TBVTLV_TARGET_ERROR_KEY]) setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: '' }));
+  };
+  // claude 수정 (2026-12-01): 작성 중 비고(행·TARGET·TARGET 오류)를 1행짜리 빈 표로 되돌린다 — '+ 추가' 후·SD 선택 해제 시 공용
+  const resetTbvtlvDraft = () => {
+    setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
+    setTbvtlvTarget('');
+    if (errors[TBVTLV_TARGET_ERROR_KEY]) setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: '' }));
+  };
+  const handleTbvtlvEntryAdd = () => {
+    if (tbvtlvSdsSelected.length === 0) return;
+    const target = tbvtlvTarget.trim();
+    if (!target) {
+      setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: t('request.tbvtlv_target_required') }));
+      return;
+    }
+    setDetail(prev => ({
+      ...prev,
+      tbvtlv_entries: [...(prev.tbvtlv_entries ?? []), { sds: tbvtlvSdsSelected, noteRows: tbvtlvNoteRows, target }],
+    }));
+    setTbvtlvSdsSelected([]);
+    resetTbvtlvDraft();
+  };
+  // claude 수정 (2026-12-01): 다른 SD 를 누르면 선택만 바꾸고 작성 중 값은 유지, 선택된 SD 를 다시 눌러 끄면 작성 중 값을 비운다
+  const handleTbvtlvSdClick = (sd: string, isSelected: boolean) => {
+    if (isSelected) {
+      setTbvtlvSdsSelected([]);
+      resetTbvtlvDraft();
+      return;
+    }
+    setTbvtlvSdsSelected([sd]);
+  };
+  // claude 수정 (2026-12-01): SD 를 먼저 골라야 비고(X·Y·TARGET·사용 여부·행 추가/삭제)를 입력할 수 있다
+  const tbvtlvNoteLocked = oayerInfoLocked || tbvtlvSdsSelected.length === 0;
   const handleTbvtlvRowDelete = (id: string) => {
     setTbvtlvNoteRows((rows) => (rows.length <= 1 ? rows : rows.filter((r) => r.id !== id)));
   };
@@ -422,7 +468,7 @@ const Step3: React.FC<Step3Props> = ({
                           key={sd}
                           type="button"
                           className={`map-type-btn${isSelected ? ' active' : ''}`}
-                          onClick={() => setTbvtlvSdsSelected(isSelected ? [] : [sd])}
+                          onClick={() => handleTbvtlvSdClick(sd, isSelected)}
                           disabled={oayerInfoLocked}
                         >
                           {sd}
@@ -437,12 +483,17 @@ const Step3: React.FC<Step3Props> = ({
                 {/* 비고 — X/Y 좌표 표 (엑셀 붙여넣기 지원) */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <label className="form-label" style={{ marginBottom: 0 }}>{t('request.tbvtlv_note')}</label>
+                  {!oayerInfoLocked && tbvtlvSdsSelected.length === 0 && availableTbvtlvSds.length > 0 && (
+                    <span data-testid="tbvtlv-select-sd-first" style={{ fontSize: 13, color: 'var(--text-muted)' }}>{t('request.tbvtlv_select_sd_first')}</span>
+                  )}
                   <table style={{ borderCollapse: 'collapse', width: 'fit-content', fontSize: '0.82rem' }}>
                     <thead>
                       <tr>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
+                        {/* claude 수정 (2026-12-01): O팀 요청 — Y 옆에 TARGET(필수) 열 추가 */}
+                        <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')} <span className="required">*</span></th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                         <th style={{ ...tbvThHeadStyle, width: 50 }} />
                       </tr>
@@ -456,8 +507,8 @@ const Step3: React.FC<Step3Props> = ({
                               value={row.x}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'x', e.target.value)}
                               onPaste={(e) => handleTbvtlvCoordPaste(e, idx, 'x')}
-                              disabled={oayerInfoLocked}
-                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              disabled={tbvtlvNoteLocked}
+                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             />
                           </td>
                           <td style={tbvTdStyle}>
@@ -465,16 +516,27 @@ const Step3: React.FC<Step3Props> = ({
                               value={row.y}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'y', e.target.value)}
                               onPaste={(e) => handleTbvtlvCoordPaste(e, idx, 'y')}
-                              disabled={oayerInfoLocked}
-                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              disabled={tbvtlvNoteLocked}
+                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             />
                           </td>
+                          {idx === 0 && (
+                            <td style={tbvTargetTdStyle} rowSpan={tbvtlvNoteRows.length}>
+                              <input
+                                data-testid="tbvtlv-target-input"
+                                value={tbvtlvTarget}
+                                onChange={(e) => handleTbvtlvTargetChange(e.target.value)}
+                                disabled={tbvtlvNoteLocked}
+                                style={{ width: 100, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
+                              />
+                            </td>
+                          )}
                           <td style={tbvTdStyle}>
                             <select
                               value={row.used}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'used', e.target.value as 'O' | 'X')}
-                              disabled={oayerInfoLocked}
-                              style={{ border: '1px solid var(--border)', borderRadius: 4, padding: '4px', fontSize: '0.8rem' }}
+                              disabled={tbvtlvNoteLocked}
+                              style={{ border: '1px solid var(--border)', borderRadius: 4, padding: '4px', fontSize: '0.8rem', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             >
                               <option value="O">O</option>
                               <option value="X">X</option>
@@ -486,7 +548,7 @@ const Step3: React.FC<Step3Props> = ({
                               className="btn btn-danger btn-sm"
                               style={{ fontSize: 11, padding: '2px 7px' }}
                               onClick={() => handleTbvtlvRowDelete(row.id)}
-                              disabled={oayerInfoLocked}
+                              disabled={tbvtlvNoteLocked}
                             >
                               {t('common.delete')}
                             </button>
@@ -496,7 +558,7 @@ const Step3: React.FC<Step3Props> = ({
                     </tbody>
                   </table>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={handleTbvtlvRowAdd} disabled={oayerInfoLocked}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={handleTbvtlvRowAdd} disabled={tbvtlvNoteLocked}>
                       + {t('request.tbvtlv_row_add')}
                     </button>
                     <button
@@ -504,19 +566,12 @@ const Step3: React.FC<Step3Props> = ({
                       className="btn btn-primary"
                       style={{ whiteSpace: 'nowrap' }}
                       disabled={oayerInfoLocked || tbvtlvSdsSelected.length === 0}
-                      onClick={() => {
-                        if (tbvtlvSdsSelected.length === 0) return;
-                        setDetail(prev => ({
-                          ...prev,
-                          tbvtlv_entries: [...(prev.tbvtlv_entries ?? []), { sds: tbvtlvSdsSelected, noteRows: tbvtlvNoteRows }],
-                        }));
-                        setTbvtlvSdsSelected([]);
-                        setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
-                      }}
+                      onClick={handleTbvtlvEntryAdd}
                     >
                       + {t('request.tbvtlv_add')}
                     </button>
                   </div>
+                  {errors[TBVTLV_TARGET_ERROR_KEY] && <span className="form-error">{errors[TBVTLV_TARGET_ERROR_KEY]}</span>}
                 </div>
 
                 {/* 추가된 항목 — 가로로 나란히(줄바꿈), 각 표는 내용 크기에 맞춘 읽기전용 표 */}
@@ -552,6 +607,8 @@ const Step3: React.FC<Step3Props> = ({
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
+                                  {/* claude 수정 (2026-12-01): TARGET 열 — SD 묶음당 한 칸(rowSpan), 이전 저장분은 '—' */}
+                                  <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                                 </tr>
                               </thead>
@@ -561,6 +618,9 @@ const Step3: React.FC<Step3Props> = ({
                                     <td style={{ ...tbvTdStyle, color: 'var(--text-muted)', fontWeight: 600 }}>{i + 1}</td>
                                     <td style={tbvTdStyle}>{row.x || '—'}</td>
                                     <td style={tbvTdStyle}>{row.y || '—'}</td>
+                                    {i === 0 && (
+                                      <td style={tbvTargetTdStyle} rowSpan={entry.noteRows?.length}>{entry.target || '—'}</td>
+                                    )}
                                     <td style={tbvTdStyle}>{row.used}</td>
                                   </tr>
                                 ))}

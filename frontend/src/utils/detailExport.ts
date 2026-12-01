@@ -218,7 +218,8 @@ function addBbSheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<DetailFo
 type InfoBlock =
   | { kind: 'section'; label: string }
   | { kind: 'kv'; label: string; value: string }
-  | { kind: 'table'; label: string; headers: string[]; rows: string[][] };
+  // claude 수정 (2026-12-01): mergeCols — 표 전체 행을 세로로 하나로 합칠 열 위치(0부터, headers 기준). 비고 TARGET 용
+  | { kind: 'table'; label: string; headers: string[]; rows: string[][]; mergeCols?: number[] };
 
 function addInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string, blocks: InfoBlock[]): ExcelJS.Worksheet {
   const ws = wb.addWorksheet(sheetName);
@@ -250,7 +251,15 @@ function addInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string, blo
     headRow.getCell(1).font = { bold: true };
     headRow.getCell(1).alignment = { vertical: 'top', wrapText: true };
     headRow.eachCell((cell, col) => { if (col > 1) { cell.font = { bold: true }; applyFill(cell, '#f3f4f6'); } });
+    const firstDataRow = headRow.number + 1;
     b.rows.forEach((r) => ws.addRow(['', ...r]));
+    if (b.rows.length > 1) {
+      (b.mergeCols ?? []).forEach((c) => {
+        const col = c + 2; // A열은 라벨 칸
+        ws.mergeCells(firstDataRow, col, firstDataRow + b.rows.length - 1, col);
+        ws.getCell(firstDataRow, col).alignment = { vertical: 'middle', horizontal: 'center' };
+      });
+    }
   });
   return ws;
 }
@@ -616,6 +625,9 @@ function addAgentESheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<Deta
   ]);
 }
 
+/** 비고 표에서 TARGET 열 위치(ILS·X·Y 다음) */
+const TBVTLV_TARGET_COL = 3;
+
 function addOvlInfoSheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<DetailFormState>): void {
   const blocks: InfoBlock[] = [];
   blocks.push({ kind: 'kv', label: t('request.partial_shot'), value: detail.partial_shot || '-' });
@@ -627,8 +639,9 @@ function addOvlInfoSheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<Det
     entries.forEach((entry) => {
       const label = `${t('request.tbvtlv')} — ${t('request.tbvtlv_sd_select')}: ${entry.sds.join(', ')}`;
       if (entry.noteRows && entry.noteRows.length > 0) {
-        const rows = entry.noteRows.map((r, i) => [String(i + 1), r.x || '-', r.y || '-', r.used]);
-        blocks.push({ kind: 'table', label, headers: [t('request.tbvtlv_no'), t('request.tbvtlv_x'), t('request.tbvtlv_y'), t('request.tbvtlv_used')], rows });
+        // claude 수정 (2026-12-01): TARGET 열(Y 옆) 추가 — SD 묶음당 값 하나라 행 전체를 세로 병합한다
+        const rows = entry.noteRows.map((r, i) => [String(i + 1), r.x || '-', r.y || '-', i === 0 ? (entry.target || '-') : '', r.used]);
+        blocks.push({ kind: 'table', label, headers: [t('request.tbvtlv_no'), t('request.tbvtlv_x'), t('request.tbvtlv_y'), t('request.tbvtlv_target'), t('request.tbvtlv_used')], rows, mergeCols: [TBVTLV_TARGET_COL] });
       } else {
         blocks.push({ kind: 'kv', label, value: entry.note || '-' });
       }
