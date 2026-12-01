@@ -408,7 +408,7 @@ class RequestDocument(models.Model):
     def is_r_skipped(self, round=None):
         """지정(또는 현재) 회차에서 2구역(R)이 생략된 채 3구역으로 바로 진행됐는지 여부.
 
-        R(+RV) step이 없는데 3구역(P/J/O/E/RA) step은 있으면 생략된 것으로 본다
+        R(+RV) step이 없는데 3구역(P/J/O/E/RA/PA) step은 있으면 생략된 것으로 본다
         (`RequestDocumentViewSet._should_skip_r_stage` 조건 성립 시의 결과 — 결재
         경로 탭·메일 카드에서 R을 '대기'가 아니라 '해당없음'으로 표시하기 위한 판정).
         """
@@ -416,7 +416,8 @@ class RequestDocument(models.Model):
             round = self.approval_steps.aggregate(models.Max('round'))['round__max'] or 1
         steps = self.approval_steps.filter(round=round)
         has_r = steps.filter(agent__in=('R', 'RV')).exists()
-        has_zone3 = steps.filter(agent__in=('P', 'J', 'O', 'E', 'RA')).exists()
+        # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 3구역 단계로 본다
+        has_zone3 = steps.filter(agent__in=('P', 'J', 'O', 'E', 'RA', 'PA')).exists()
         return (not has_r) and has_zone3
 
     # claude 수정 (2026-11-04): O 재합의 생략(Case U) 판정 — 비교 구간 정의와 회차 판정 추가
@@ -609,11 +610,12 @@ class RequestDocument(models.Model):
             return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'J', 'O'), ('R', 'RV')]
         if self.is_adi_cd_change():
             return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'J')]
+        # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA, 고정)와 제품 후결자(PA, 추가)를 3구역에 함께 둔다
         if self.is_only_map():
-            return [self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS, ('RA',)]
+            return [self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS, ('RA', 'PA')]
         return [
             self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS,
-            ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA'),
+            ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'),
         ]
 
     def pause_zone_for_agent(self, agent):
@@ -636,22 +638,20 @@ class RequestDocument(models.Model):
             return False
         return not r_steps.exclude(action='approved').exists()
 
-    # claude 수정 (2026-10-19): MAP 정보 잠금을 '현재 회차 R 합의'에서 '지난 회차 포함 R 또는 고정 후결자 합의 이력'으로 넓힘
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 판정을 loginid 비교에서 agent='RA'(R 후결자)로 바꿈
     def has_map_info_approval(self):
-        """지난 회차를 포함해 어느 회차에서든 R(+RV) 전원 합의 또는 고정 후결자(RA) 합의가 있었는가.
+        """지난 회차를 포함해 어느 회차에서든 R(+RV) 전원 합의 또는 R 후결자(RA, 고정 후결자) 합의가 있었는가.
 
         참이면 MAP 정보와 요청 목적·라인~조리법을 더 이상 바꿀 수 없다(`doc_permissions.map_info_locked`).
         한 번 합의된 MAP 정보는 이후 반려·재상신을 거쳐도 그대로 유지돼야 하고, 바꾸려면 MAP 삭제 후
         새 요청서로 올려야 하기 때문이다. 목록 직렬화에서도 호출되므로 `approval_steps.all()`
-        (prefetch 캐시)만 사용한다.
+        (prefetch 캐시)만 사용한다. 제품 후결자(PA) 합의는 잠금 근거가 아니다.
         """
-        fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         r_actions_by_round = {}
         for step in self.approval_steps.all():
             if step.agent in ('R', 'RV'):
                 r_actions_by_round.setdefault(step.round, []).append(step.action)
-            elif (step.agent == 'RA' and step.action == 'approved' and fixed_lid
-                  and step.assignee and step.assignee.loginid == fixed_lid):
+            elif step.agent == 'RA' and step.action == 'approved':
                 return True
         return any(
             all(action == 'approved' for action in actions)
@@ -803,23 +803,21 @@ class RequestDocument(models.Model):
         images = detail.get('num_check_images') or []
         return value.split()[-1] == cls.NUM_CHECK_OVER_WORD and len(images) < cls.NUM_CHECK_MIN_IMAGES
 
-    # claude 수정 (2026-11-30): 숫자 확인 잠금 예외의 비교 기준 — R 이 마지막으로 합의한 회차의 값(사용자 결정)
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 판정을 loginid 비교에서 agent='RA'(R 후결자)로 바꿈
     def num_check_baseline(self):
-        """R(+RV) 전원 또는 고정 후결자가 마지막으로 합의한 회차가 끝날 때의 숫자 확인 3개 값.
+        """R(+RV) 전원 또는 R 후결자(RA, 고정 후결자)가 마지막으로 합의한 회차가 끝날 때의 숫자 확인 3개 값.
 
         그 회차의 반려 스냅샷(`RejectionSnapshot`)을, 없으면 중단 확정 스냅샷(`PauseRequest.content_snapshot`)을 쓴다.
         합의 회차가 없거나, 스냅샷을 찾지 못했거나(도입 전 문서·반려 이력 삭제), 그 스냅샷이 숫자 확인 도입 전
         내용이면 None — 호출부는 저장본 기준 대체 규칙을 쓴다.
         반환: {'num_check', 'num_check_value', 'num_check_images'}
         """
-        fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         r_actions_by_round = {}
         approved_rounds = set()
         for step in self.approval_steps.all():
             if step.agent in ('R', 'RV'):
                 r_actions_by_round.setdefault(step.round, []).append(step.action)
-            elif (step.agent == 'RA' and step.action == 'approved' and fixed_lid
-                  and step.assignee and step.assignee.loginid == fixed_lid):
+            elif step.agent == 'RA' and step.action == 'approved':
                 approved_rounds.add(step.round)
         approved_rounds |= {
             rnd for rnd, actions in r_actions_by_round.items() if all(a == 'approved' for a in actions)
@@ -1090,7 +1088,9 @@ class ApprovalStep(models.Model):
         ('O', '{{agent_O}}'),
         ('E', '{{agent_E}}'),
         ('EV', '검토자'),           # E 검토자(담당자가 지정, 다중 가능)
-        ('RA', '후결자'),           # 후결자(R단계 이후 병렬)
+        # claude 수정 (2026-12-01): 후결자 분리 — RA 는 R 후결자(고정, RFG 팀), PA 는 제품 후결자(작성자가 지정한 PL)
+        ('RA', 'R 후결자'),         # R 후결자(고정 1명, settings.POST_APPROVER_LOGINID, 3구역 병렬)
+        ('PA', '제품 후결자'),       # 제품 후결자(상신 시 PL 중 지정, detail.post_approvers, 3구역 병렬)
         ('SA', '영업/기술지원 합의자'),  # PL 검토와 병렬(작성자가 상신 시 지정, 다중 가능)
         # claude 수정 (2026-11-13): System R 추가 — 2구역에서 R 과 병렬로 MAP 정보를 시스템이 검증(system_r.py)
         ('RS', 'System R'),
