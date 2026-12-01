@@ -18,6 +18,9 @@ const tbvThHeadStyle: React.CSSProperties = {
 const tbvTdStyle: React.CSSProperties = {
   border: '1px solid var(--border-light)', padding: '5px 8px', textAlign: 'center',
 };
+// claude 수정 (2026-12-01): TARGET 칸은 행 수와 무관하게 하나로 합친 칸(rowSpan) — 세로 가운데 정렬
+const tbvTargetTdStyle: React.CSSProperties = { ...tbvTdStyle, verticalAlign: 'middle' };
+const TBVTLV_TARGET_ERROR_KEY = 'tbvtlv_target';
 
 interface Step3Props {
   oayerRows: OayerRow[];
@@ -34,6 +37,9 @@ interface Step3Props {
   setTbvtlvSdsSelected: React.Dispatch<React.SetStateAction<string[]>>;
   tbvtlvNoteRows: TbvtlvNoteRow[];
   setTbvtlvNoteRows: React.Dispatch<React.SetStateAction<TbvtlvNoteRow[]>>;
+  /** claude 수정 (2026-12-01): O팀 요청 — 작성 중인 비고 표의 TARGET(SD 묶음당 값 하나, 필수) */
+  tbvtlvTarget: string;
+  setTbvtlvTarget: React.Dispatch<React.SetStateAction<string>>;
   handleOayerSetAll: (field: 'st' | 'new_or_copy', value: string) => void;
   handleOayerResetField: (field: 'st' | 'new_or_copy') => void;
   handleOayerApplyFilter: (filterId: string) => void;
@@ -73,6 +79,8 @@ const Step3: React.FC<Step3Props> = ({
   setTbvtlvSdsSelected,
   tbvtlvNoteRows,
   setTbvtlvNoteRows,
+  tbvtlvTarget,
+  setTbvtlvTarget,
   handleOayerSetAll,
   handleOayerResetField,
   handleOayerApplyFilter,
@@ -113,6 +121,26 @@ const Step3: React.FC<Step3Props> = ({
   };
   const handleTbvtlvRowAdd = () => {
     setTbvtlvNoteRows((rows) => [...rows, { id: genId(), x: '', y: '', used: 'O' }]);
+  };
+  // claude 수정 (2026-12-01): TARGET 입력·필수 검사 — 비어 있으면 '+ 추가'를 막고 표 아래에 오류를 보인다
+  const handleTbvtlvTargetChange = (value: string) => {
+    setTbvtlvTarget(value);
+    if (errors[TBVTLV_TARGET_ERROR_KEY]) setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: '' }));
+  };
+  const handleTbvtlvEntryAdd = () => {
+    if (tbvtlvSdsSelected.length === 0) return;
+    const target = tbvtlvTarget.trim();
+    if (!target) {
+      setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: t('request.tbvtlv_target_required') }));
+      return;
+    }
+    setDetail(prev => ({
+      ...prev,
+      tbvtlv_entries: [...(prev.tbvtlv_entries ?? []), { sds: tbvtlvSdsSelected, noteRows: tbvtlvNoteRows, target }],
+    }));
+    setTbvtlvSdsSelected([]);
+    setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
+    setTbvtlvTarget('');
   };
   const handleTbvtlvRowDelete = (id: string) => {
     setTbvtlvNoteRows((rows) => (rows.length <= 1 ? rows : rows.filter((r) => r.id !== id)));
@@ -443,6 +471,8 @@ const Step3: React.FC<Step3Props> = ({
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
+                        {/* claude 수정 (2026-12-01): O팀 요청 — Y 옆에 TARGET(필수) 열 추가 */}
+                        <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')} <span className="required">*</span></th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                         <th style={{ ...tbvThHeadStyle, width: 50 }} />
                       </tr>
@@ -469,6 +499,17 @@ const Step3: React.FC<Step3Props> = ({
                               style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
                             />
                           </td>
+                          {idx === 0 && (
+                            <td style={tbvTargetTdStyle} rowSpan={tbvtlvNoteRows.length}>
+                              <input
+                                data-testid="tbvtlv-target-input"
+                                value={tbvtlvTarget}
+                                onChange={(e) => handleTbvtlvTargetChange(e.target.value)}
+                                disabled={oayerInfoLocked}
+                                style={{ width: 100, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              />
+                            </td>
+                          )}
                           <td style={tbvTdStyle}>
                             <select
                               value={row.used}
@@ -504,19 +545,12 @@ const Step3: React.FC<Step3Props> = ({
                       className="btn btn-primary"
                       style={{ whiteSpace: 'nowrap' }}
                       disabled={oayerInfoLocked || tbvtlvSdsSelected.length === 0}
-                      onClick={() => {
-                        if (tbvtlvSdsSelected.length === 0) return;
-                        setDetail(prev => ({
-                          ...prev,
-                          tbvtlv_entries: [...(prev.tbvtlv_entries ?? []), { sds: tbvtlvSdsSelected, noteRows: tbvtlvNoteRows }],
-                        }));
-                        setTbvtlvSdsSelected([]);
-                        setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
-                      }}
+                      onClick={handleTbvtlvEntryAdd}
                     >
                       + {t('request.tbvtlv_add')}
                     </button>
                   </div>
+                  {errors[TBVTLV_TARGET_ERROR_KEY] && <span className="form-error">{errors[TBVTLV_TARGET_ERROR_KEY]}</span>}
                 </div>
 
                 {/* 추가된 항목 — 가로로 나란히(줄바꿈), 각 표는 내용 크기에 맞춘 읽기전용 표 */}
@@ -552,6 +586,8 @@ const Step3: React.FC<Step3Props> = ({
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
+                                  {/* claude 수정 (2026-12-01): TARGET 열 — SD 묶음당 한 칸(rowSpan), 이전 저장분은 '—' */}
+                                  <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                                 </tr>
                               </thead>
@@ -561,6 +597,9 @@ const Step3: React.FC<Step3Props> = ({
                                     <td style={{ ...tbvTdStyle, color: 'var(--text-muted)', fontWeight: 600 }}>{i + 1}</td>
                                     <td style={tbvTdStyle}>{row.x || '—'}</td>
                                     <td style={tbvTdStyle}>{row.y || '—'}</td>
+                                    {i === 0 && (
+                                      <td style={tbvTargetTdStyle} rowSpan={entry.noteRows?.length}>{entry.target || '—'}</td>
+                                    )}
                                     <td style={tbvTdStyle}>{row.used}</td>
                                   </tr>
                                 ))}
