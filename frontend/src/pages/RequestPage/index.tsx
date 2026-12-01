@@ -633,6 +633,8 @@ export default function RequestPage(): React.ReactElement {
   const [oayerInfoTab, setOayerInfoTab] = useState<'table' | 'info'>('table');
   const [tbvtlvSdsSelected, setTbvtlvSdsSelected] = useState<string[]>([]);
   const [tbvtlvNoteRows, setTbvtlvNoteRows] = useState<TbvtlvNoteRow[]>([{ id: genId(), x: '', y: '', used: 'O' }]);
+  // claude 수정 (2026-12-01): O팀 요청 — 작성 중인 비고 표의 TARGET(SD 묶음당 값 하나, '+ 추가' 때 항목에 담긴다)
+  const [tbvtlvTarget, setTbvtlvTarget] = useState('');
   const [tbvtlvWarnModal, setTbvtlvWarnModal] = useState(false);
   const [bbResetConfirm, setBbResetConfirm] = useState(false);
   const [specialCareConfirm, setSpecialCareConfirm] = useState(false);
@@ -5389,6 +5391,14 @@ export default function RequestPage(): React.ReactElement {
     setAutoBorrowOayerIds(new Set());
   };
 
+  // claude 수정 (2026-12-01): 활성 O-ayer 행 중 SD 에 TBV/TLV 가 있는가(비고 입력칸 표시 조건 — Step3 과 같은 판정)
+  const hasTbvtlvActiveRow = (): boolean => oayerRows.some(
+    r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV'))
+  );
+  // claude 수정 (2026-12-01): '+ 추가' 전 작성 중인 비고 데이터가 있는가 — X·Y·TARGET 중 하나라도 값(사용 여부·SD 선택만은 제외)
+  const hasPendingTbvtlvInput = (): boolean =>
+    tbvtlvTarget.trim() !== '' || tbvtlvNoteRows.some(r => r.x.trim() !== '' || r.y.trim() !== '');
+
   const goToStep = (target: number) => {
     if (target === step || target < 1 || target > lastStep) return;
 
@@ -5400,6 +5410,14 @@ export default function RequestPage(): React.ReactElement {
     }
 
     for (let s = step; s < target; s++) {
+      // claude 수정 (2026-12-01): 비고(X·Y·TARGET)를 써 두고 '+ 추가'를 누르지 않았으면 O-ayer 단계에서 막는다 —
+      // 비고 입력칸이 화면에 보일 때(정보 탭 잠금 아님 + 활성 TBV/TLV 행 있음)만 검사해, 안 보이는 값에 갇히지 않게 한다.
+      if (s === STEP_OAYER && !isMapOnlyScope && hasTbvtlvActiveRow() && hasPendingTbvtlvInput()) {
+        addToast(t('request.tbvtlv_pending_add'), 'error');
+        if (s !== step) setStep(s);
+        setOayerInfoTab('info');
+        return;
+      }
       // claude 수정 (2026-11-28): '자동 미진행' 키워드·공유 필터를 한 번에 확인한다('차용' 자동 변경보다 먼저) — 바꾼 행이 있으면 그 단계에 머문다.
       if ((s === STEP_JAYER || s === STEP_OAYER) && applyNpRules(s === STEP_JAYER ? 'jayer' : 'oayer') > 0) {
         if (s !== step) setStep(s);
@@ -5445,10 +5463,7 @@ export default function RequestPage(): React.ReactElement {
         return;
       }
       if (s === 4 && !ackedStepGatesRef.current.tbvtlv) {
-        const hasTbvtlvActive = oayerRows.some(
-          r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV'))
-        );
-        if (hasTbvtlvActive) {
+        if (hasTbvtlvActiveRow()) {
           const thicknessEmpty = !detail.tbvtlv_thickness.trim();
           const entriesEmpty = (detail.tbvtlv_entries ?? []).length === 0;
           if (thicknessEmpty || entriesEmpty) {
@@ -6036,6 +6051,8 @@ export default function RequestPage(): React.ReactElement {
           setTbvtlvSdsSelected={setTbvtlvSdsSelected}
           tbvtlvNoteRows={tbvtlvNoteRows}
           setTbvtlvNoteRows={setTbvtlvNoteRows}
+          tbvtlvTarget={tbvtlvTarget}
+          setTbvtlvTarget={setTbvtlvTarget}
           handleOayerSetAll={handleOayerSetAll}
           handleOayerResetField={handleOayerResetField}
           handleOayerApplyFilter={handleOayerApplyFilter}
