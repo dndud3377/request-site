@@ -9008,6 +9008,22 @@ class LayerFilterSetTest(TestCase):
         self.assertEqual(r.data['applied'], {'document_count': 1, 'row_count': 1})
         self.assertEqual(self._rows_of(doc)['r1']['st'], 'X')
 
+    # claude 수정 (2026-12-02): 공유 필터 적용으로 바뀐 문서마다 서버 로그(누가·어느 표·어느 문서·몇 행·행 번호)가 남는지 확인
+    def test_apply_logs_each_changed_document(self):
+        """저장으로 바뀐 문서마다 [LAYER_FILTER_APPLY] 한 줄 — 바뀌지 않은 문서는 남기지 않는다."""
+        changed = self._make_doc(jayer_rows=[
+            self._row(id='r1', sp='SP01'), self._row(id='r2', sp='OTHER'), self._row(id='r3', sp='SP01'),
+        ], status='under_review')
+        untouched = self._make_doc(jayer_rows=[self._row(id='r1', sp='OTHER')], status='under_review')
+        with self.assertLogs('api.views', level='INFO') as cm:
+            r = self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(r.status_code, 201, r.content)
+        lines = [m for m in cm.output if '[LAYER_FILTER_APPLY]' in m]
+        self.assertEqual(lines, [
+            f'INFO:api.views:[LAYER_FILTER_APPLY] user=lf_j table=J doc={changed.pk} rows=2 nos=[1, 3]',
+        ])
+        self.assertNotIn(f'doc={untouched.pk} ', ' '.join(lines))
+
     def test_delete_does_not_revert_rows(self):
         doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='under_review')
         fid = self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []}).data['id']
