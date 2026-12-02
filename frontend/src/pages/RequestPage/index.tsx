@@ -91,10 +91,17 @@ import {
   isStO,
   isRowInactive,
   AUTO_CHANGE_FLASH_MS,
+  AUTO_CHANGE_FLASH_CLASS,
   REF_DOC_BLOCK_SELECTOR,
   FIELD_ERROR_FLASH_CLASS,
   FIELD_ERROR_FLASH_MS,
-  REF_DOC_FLASH_DELAY_MS,
+  ERROR_FLASH_DELAY_MS,
+  ERROR_SCROLL_TARGET_SELECTOR,
+  ERROR_BOX_TBVTLV_NOTE,
+  ERROR_BOX_POST_APPROVER,
+  ERROR_BOX_SALES_AGREER,
+  ERROR_BOX_ADI_CD_TARGET_DRAFT,
+  errorBoxSelector,
   makeTourDetail,
   makeTourJayerRows,
   makeTourOayerRows,
@@ -279,6 +286,8 @@ export default function RequestPage(): React.ReactElement {
   const [adiCdTargetDraft, setAdiCdTargetDraft] = useState<{ partid_selection: string; process_id: string }>({
     partid_selection: '', process_id: '',
   });
+  // claude 수정 (2026-12-02): '추가' 실패(미완성·중복) 문구 — 입력칸 아래 빨간 문구 + 테두리. 입력값을 바꾸거나 상신·이력 등록을 누르면 지운다.
+  const [adiCdTargetDraftError, setAdiCdTargetDraftError] = useState('');
   const [adiCdTargetDraftProductOptions, setAdiCdTargetDraftProductOptions] = useState<string[]>([]);
   const [adiCdTargetDraftProcessIdOptions, setAdiCdTargetDraftProcessIdOptions] = useState<string[]>([]);
 
@@ -468,6 +477,9 @@ export default function RequestPage(): React.ReactElement {
   const [plUserOptions, setPlUserOptions] = useState<UserWithRole[]>([]);
   const designeeContainerRef = useRef<HTMLDivElement>(null);
   const [designeeError, setDesigneeError] = useState('');
+  // claude 수정 (2026-12-02): 상신 모달 후결자·영업/기술지원 합의자 미지정 문구 — 토스트만 뜨던 것을 칸 아래 빨간 문구로도 보여 준다
+  const [postApproverError, setPostApproverError] = useState('');
+  const [salesAgreerError, setSalesAgreerError] = useState('');
   const designeeInputRef = useRef<HTMLInputElement>(null);
 
   // C가문(only_prodc=YES) 추가 후결자 — 상신 모달에서 PL 중 지정(고정 후결자 1명은 서버가 항상 포함)
@@ -2067,7 +2079,7 @@ export default function RequestPage(): React.ReactElement {
       addToast(t('request.toast_ba_confirm_released_reload'), 'warning');
       clearAutoBorrowHighlight();
       setStep(STEP_DETAIL);
-      flashRefDocBlock();
+      flashErrorBlock(REF_DOC_BLOCK_SELECTOR);
       return;
     }
     addToast(t('request.toast_ba_confirm_released'), 'warning');
@@ -2105,6 +2117,13 @@ export default function RequestPage(): React.ReactElement {
     }
     prevRequiresSalesAgreerRef.current = requiresSalesAgreer;
   }, [requiresSalesAgreer]);
+  // claude 수정 (2026-12-02): 상신 모달 후결자·합의자 미지정 문구는 지정(또는 사유 입력)하는 즉시 지운다
+  useEffect(() => {
+    if (postApprovers.length > 0) setPostApproverError('');
+  }, [postApprovers.length]);
+  useEffect(() => {
+    if (salesAgreers.length > 0 || salesAgreerNoneReason.trim()) setSalesAgreerError('');
+  }, [salesAgreers.length, salesAgreerNoneReason]);
   // ADI CD 변경 표(STEP1 인라인)를 보여줄지 — 이제 요청 목적 자체이므로 isAdiCdChange 와 같다.
   const isAdiCdSelected = isAdiCdChange;
   const hasMapChange = detail.map_change === '변경 있음';
@@ -3883,16 +3902,25 @@ export default function RequestPage(): React.ReactElement {
   // 표 안 행은 읽기 전용이다 — 입력칸(draft) 값은 여기서만 바뀐다.
   // 제품 이름·조리법 어느 쪽을 먼저 바꿔도 값 자체는 그대로 반영만 한다 — 반대쪽을 비울지는
   // (좁혀진 새 후보 목록에 이미 고른 값이 더는 없을 때만) 위의 draft 상호 좁힘 effect 가 판단한다.
+  // claude 수정 (2026-12-02): 입력값을 바꾸면 '추가' 실패 문구를 지운다
   const handleAdiCdTargetDraftChange = (field: 'partid_selection' | 'process_id', value: string) => {
     setAdiCdTargetDraft((prev) => ({ ...prev, [field]: value }));
+    setAdiCdTargetDraftError('');
   };
 
   // '추가' 클릭 — 입력칸 값을 검증(완전성·중복)해 통과해야 표에 반영한다. 실패하면 토스트로 막고
   // 표는 건드리지 않는다(입력칸 값도 그대로 남겨 사용자가 고쳐서 다시 시도할 수 있게 한다).
+  // claude 수정 (2026-12-02): 실패 시 토스트만 뜨던 것을 입력칸 아래 빨간 문구 + 빨간 박스 깜빡임과 함께 알린다
+  const failAdiCdTargetAdd = (msgKey: 'request.adi_cd_targets_incomplete' | 'request.adi_cd_targets_duplicate') => {
+    const msg = t(msgKey);
+    setAdiCdTargetDraftError(msg);
+    addToast(msg, 'error');
+    flashErrorBlock(errorBoxSelector(ERROR_BOX_ADI_CD_TARGET_DRAFT));
+  };
   const handleAdiCdTargetAdd = () => {
     const draft = adiCdTargetDraft;
     if (!draft.partid_selection.trim() || !draft.process_id.trim()) {
-      addToast(t('request.adi_cd_targets_incomplete'), 'error');
+      failAdiCdTargetAdd('request.adi_cd_targets_incomplete');
       return;
     }
     const check = validateAdiCdTargets(
@@ -3900,7 +3928,7 @@ export default function RequestPage(): React.ReactElement {
       [...detail.adi_cd_extra_targets, draft]
     );
     if (check.hasDuplicate) {
-      addToast(t('request.adi_cd_targets_duplicate'), 'error');
+      failAdiCdTargetAdd('request.adi_cd_targets_duplicate');
       return;
     }
     setDetail((prev) => ({
@@ -5235,8 +5263,8 @@ export default function RequestPage(): React.ReactElement {
   // atStep: 오류가 발생한 단계. 탭 클릭으로 여러 단계를 건너뛸 때는 setStep 직후 호출되는데
   // 그 시점의 `step` state 는 아직 갱신 전이라 신뢰할 수 없어, 대상 단계를 인자로 받는다.
   // (기본값이 `step` 이므로 인자 없이 부르는 기존 호출부는 동작이 완전히 동일하다.)
-  // claude 수정 (2026-10-20): O-ayer 표 오류가 있으면 'table' 탭으로 되돌린다(정보 탭을 보던 중이면 표가 화면에 없어
-  // 맨 위로만 올라갔다). 강조 상자는 가장 가까운 [data-error-box] 또는 .form-group 이다.
+  // claude 수정 (2026-12-02): 이동 대상에 문구 없이 테두리만 빨간 입력칸(.form-control.error — 흐름도 칸·목록 밖 제품 이름)을 더함
+  // (2026-10-20: O-ayer 표 오류가 있으면 'table' 탭으로 되돌린다. 강조 상자는 가장 가까운 [data-error-box] 또는 .form-group 이다.)
   const scrollToFirstError = (atStep: number = step) => {
     // O-ayer 표(ST/요청 기준·차용 필수칸)는 'table' 탭, Partial Shot 은 'info' 탭 — 표 오류가 있으면 표 탭이 우선이다.
     // (validate()가 방금 setErrors 했더라도 이 시점의 `errors` state는 아직 갱신 전이라 신뢰할 수 없어,
@@ -5250,7 +5278,7 @@ export default function RequestPage(): React.ReactElement {
     // 탭 전환·에러 span 렌더가 끝난 뒤 DOM을 조회하도록 지연한다.
     setTimeout(() => {
       // J/O-ayer 차용 행 에러(.field-error-target)는 표 안의 정확한 셀로 조용히 스크롤만 한다(깜빡임 없음).
-      const errorEl = document.querySelector('.form-error, .field-error-target');
+      const errorEl = document.querySelector(ERROR_SCROLL_TARGET_SELECTOR);
       if (!errorEl) {
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -5388,15 +5416,27 @@ export default function RequestPage(): React.ReactElement {
     }, AUTO_CHANGE_FLASH_MS);
   };
 
-  // claude 수정 (2026-12-01): STEP1 참조 요청서 블록으로 스크롤해 기존 오류 강조(빨간 깜빡임)를 준다 — 단계 전환 렌더 뒤에 DOM 을 찾는다.
-  const flashRefDocBlock = () => {
+  // claude 수정 (2026-12-02): 참조 요청서 블록 전용(flashRefDocBlock)이던 것을 선택자를 받는 공용 함수로 — TBV/TLV 비고·상신 모달·ADI CD 대상도 쓴다.
+  // 그 블록으로 스크롤해 기존 오류 강조(빨간 깜빡임)를 준다 — 단계·탭 전환 렌더 뒤에 DOM 을 찾는다.
+  const flashErrorBlock = (selector: string) => {
     setTimeout(() => {
-      const block = document.querySelector<HTMLElement>(REF_DOC_BLOCK_SELECTOR);
+      const block = document.querySelector<HTMLElement>(selector);
       if (!block) return;
       block.scrollIntoView({ behavior: 'smooth', block: 'center' });
       block.classList.add(FIELD_ERROR_FLASH_CLASS);
       setTimeout(() => block.classList.remove(FIELD_ERROR_FLASH_CLASS), FIELD_ERROR_FLASH_MS);
-    }, REF_DOC_FLASH_DELAY_MS);
+    }, ERROR_FLASH_DELAY_MS);
+  };
+
+  // claude 수정 (2026-12-02): 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행이 있으면 맨 위 대신 그 첫 행으로 스크롤한다.
+  // O-ayer 는 'OVL 정보' 탭이면 표가 화면에 없으므로 '표' 탭으로 돌린다. 행을 못 찾으면 종전처럼 맨 위로 올라간다.
+  const scrollToAutoChangedRow = (table: 'jayer' | 'oayer') => {
+    if (table === 'oayer') setOayerInfoTab('table');
+    setTimeout(() => {
+      const row = document.querySelector<HTMLElement>(`.${AUTO_CHANGE_FLASH_CLASS}`);
+      if (row) row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, ERROR_FLASH_DELAY_MS);
   };
 
   const clearAutoBorrowHighlight = () => {
@@ -5437,19 +5477,21 @@ export default function RequestPage(): React.ReactElement {
         addToast(t(hasTbvtlvSdLeft() ? 'request.tbvtlv_pending_add' : 'request.tbvtlv_pending_clear'), 'error');
         if (s !== step) setStep(s);
         setOayerInfoTab('info');
+        flashErrorBlock(errorBoxSelector(ERROR_BOX_TBVTLV_NOTE)); // claude 수정 (2026-12-02): 비고 블록으로 이동 + 빨간 박스
         return;
       }
       // claude 수정 (2026-11-28): '자동 미진행' 키워드·공유 필터를 한 번에 확인한다('차용' 자동 변경보다 먼저) — 바꾼 행이 있으면 그 단계에 머문다.
+      // claude 수정 (2026-12-02): 맨 위 대신 바뀐 첫 행으로 이동(scrollToAutoChangedRow)
       if ((s === STEP_JAYER || s === STEP_OAYER) && applyNpRules(s === STEP_JAYER ? 'jayer' : 'oayer') > 0) {
         if (s !== step) setStep(s);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToAutoChangedRow(s === STEP_JAYER ? 'jayer' : 'oayer');
         return;
       }
       // claude 수정 (2026-11-12): J-ayer·O-ayer 단계를 지날 때마다 요청 기준 '차용' 자동 변경을 먼저 확인한다 —
       // 바꾼 행이 있으면 강조된 그 단계에 머문다(다시 '다음'을 누르면 기존 검증·요청 목적 확인 관문으로 진행).
       if ((s === STEP_JAYER || s === STEP_OAYER) && applyAutoBorrow(s === STEP_JAYER ? 'jayer' : 'oayer') > 0) {
         if (s !== step) setStep(s);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToAutoChangedRow(s === STEP_JAYER ? 'jayer' : 'oayer');
         return;
       }
       const result = validate(s);
@@ -5557,22 +5599,24 @@ export default function RequestPage(): React.ReactElement {
   const handlePrevStep = () => startStepMove(step - 1);
 
   const handleSubmitClick = async () => {
+    setAdiCdTargetDraftError(''); // claude 수정 (2026-12-02): 지난 '추가' 실패 문구가 오류 이동 대상을 가로채지 않게 지운다
     // claude 수정 (2026-11-12): STEP5 에서 시작한 임시저장 문서 등 STEP3·4 '다음'을 거치지 않은 경우를 위해 상신 때도
     // 요청 기준 '차용' 자동 변경을 확인한다. 바꾼 행이 있으면 상신을 멈추고 먼저 바뀐 표의 단계로 이동한다.
     if (lastStep === STEP_LAST) {
       // claude 수정 (2026-11-28): 상신 때도 '자동 미진행' 키워드·공유 필터를 한 번에 먼저 확인한다 — 바꾼 행이 있으면 그 표의 단계로 이동해 멈춘다.
       const npJ = applyNpRules('jayer');
       const npO = applyNpRules('oayer');
+      // claude 수정 (2026-12-02): 맨 위 대신 바뀐 첫 행으로 이동(scrollToAutoChangedRow)
       if (npJ + npO > 0) {
         setStep(npJ > 0 ? STEP_JAYER : STEP_OAYER);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToAutoChangedRow(npJ > 0 ? 'jayer' : 'oayer');
         return;
       }
       const changedJ = applyAutoBorrow('jayer');
       const changedO = applyAutoBorrow('oayer');
       if (changedJ + changedO > 0) {
         setStep(changedJ > 0 ? STEP_JAYER : STEP_OAYER);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToAutoChangedRow(changedJ > 0 ? 'jayer' : 'oayer');
         return;
       }
     }
@@ -5644,6 +5688,8 @@ export default function RequestPage(): React.ReactElement {
     if (!isEditMode) setDesignees([]);
     setDesigneeSearchQuery('');
     setDesigneeError('');
+    setPostApproverError(''); // claude 수정 (2026-12-02): 모달을 열 때 지난 미지정 문구를 지운다
+    setSalesAgreerError('');
     setNotifierSearchQuery('');
     setNotifierDropdownOpen(false);
     setNotifierDropdownRect(null);
@@ -5657,6 +5703,7 @@ export default function RequestPage(): React.ReactElement {
   // claude 수정 (2026-10-20): 상신과 같이 마지막 단계(lastStep) 기준으로 검증하고(ADI CD 변경=STEP1, Only MAP·MAP 삭제=STEP2),
   // 입력칸이 있는 단계로 보낸 뒤 그 칸으로 이동한다.
   const handleDirectHistoryClick = () => {
+    setAdiCdTargetDraftError(''); // claude 수정 (2026-12-02): 지난 '추가' 실패 문구가 오류 이동 대상을 가로채지 않게 지운다
     const result = validate(lastStep);
     if (!result.valid) {
       result.errors.forEach(msg => addToast(msg, 'error'));
@@ -5716,14 +5763,21 @@ export default function RequestPage(): React.ReactElement {
       return;
     }
     // C가문(only_prodc=YES): 추가 후결자 1명 이상 필수
+    // claude 수정 (2026-12-02): 후결자·합의자 미지정은 토스트와 함께 칸 아래 빨간 문구 + 그 칸으로 이동해 빨간 박스로 깜빡인다
     if (!isPeerReviewMode && !isResumeMode && requiresPostApprover && postApprovers.length === 0) {
-      addToast(t('request.post_approver_required'), 'error');
+      const msg = t('request.post_approver_required');
+      setPostApproverError(msg);
+      addToast(msg, 'error');
+      flashErrorBlock(errorBoxSelector(ERROR_BOX_POST_APPROVER));
       return;
     }
     // 예외 구역 값을 기본값과 다르게 바꾼 의뢰서: 합의자 1명 이상 또는 미지정 사유 필수
     if (!isPeerReviewMode && !isResumeMode && requiresSalesAgreer
         && salesAgreers.length === 0 && !salesAgreerNoneReason.trim()) {
-      addToast(t('request.sales_agreer_required'), 'error');
+      const msg = t('request.sales_agreer_required');
+      setSalesAgreerError(msg);
+      addToast(msg, 'error');
+      flashErrorBlock(errorBoxSelector(ERROR_BOX_SALES_AGREER));
       return;
     }
     if (isPersistingRef.current) return;
@@ -5959,6 +6013,7 @@ export default function RequestPage(): React.ReactElement {
           handleAdiCdPasteRaw={handleAdiCdPasteRaw}
           handleAdiCdToggleUnregistered={handleAdiCdToggleUnregistered}
           adiCdTargetDraft={adiCdTargetDraft}
+          adiCdTargetDraftError={adiCdTargetDraftError}
           adiCdTargetDraftProductOptions={adiCdTargetDraftProductOptions}
           adiCdTargetDraftProcessIdOptions={adiCdTargetDraftProcessIdOptions}
           handleAdiCdTargetDraftChange={handleAdiCdTargetDraftChange}
@@ -6469,8 +6524,9 @@ export default function RequestPage(): React.ReactElement {
           </div>
 
           {/* 후결자: C가문(only_prodc=YES) 일 때만 — PL 중 1명 이상 지정(고정 후결자는 서버가 항상 포함) */}
+          {/* claude 수정 (2026-12-02): 미지정 시 이 칸을 빨간 박스로 깜빡이고(data-error-box) 아래에 빨간 문구를 보여 준다 */}
           {requiresPostApprover && (
-            <div className="form-group" style={{ marginTop: 12 }}>
+            <div className="form-group" data-error-box={ERROR_BOX_POST_APPROVER} style={{ marginTop: 12 }}>
               <label className="form-label">
                 {t('request.post_approver_label')} <span style={{ color: 'var(--danger)' }}>*</span>
               </label>
@@ -6548,13 +6604,15 @@ export default function RequestPage(): React.ReactElement {
                   document.body
                 )}
               </div>
+              {postApproverError && <span className="form-error" style={{ display: 'block' }}>{postApproverError}</span>}
             </div>
           )}
 
           {/* 영업/기술지원 합의자: PL 검토와 병렬인 결재 단계. PL 중 지정(다중, 전원 합의).
               예외 구역 값을 기본값과 다르게 바꾼 의뢰서에서만 노출되며, 지정 또는 미지정 사유가 필수다. */}
+          {/* claude 수정 (2026-12-02): 미지정 시 이 칸을 빨간 박스로 깜빡이고(data-error-box) 아래에 빨간 문구를 보여 준다 */}
           {requiresSalesAgreer && (
-          <div className="form-group" data-tour="submit-agreer" style={{ marginTop: 12 }}>
+          <div className="form-group" data-tour="submit-agreer" data-error-box={ERROR_BOX_SALES_AGREER} style={{ marginTop: 12 }}>
             <label className="form-label">
               {t('request.sales_agreer_label')}
               <span style={{ color: 'var(--danger)' }}> *</span>
@@ -6663,6 +6721,7 @@ export default function RequestPage(): React.ReactElement {
                 />
               </div>
             )}
+            {salesAgreerError && <span className="form-error" style={{ display: 'block' }}>{salesAgreerError}</span>}
           </div>
           )}
 

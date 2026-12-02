@@ -295,7 +295,17 @@ export const AUTO_CHANGE_FLASH_MS = 1600;
 export const REF_DOC_BLOCK_SELECTOR = '[data-tour="ref-doc-merge"]';
 export const FIELD_ERROR_FLASH_CLASS = 'field-error-flash';
 export const FIELD_ERROR_FLASH_MS = 1600;
-export const REF_DOC_FLASH_DELAY_MS = 60;
+// claude 수정 (2026-12-02): 참조 요청서 외 TBV/TLV 비고·상신 모달·ADI CD 대상 입력칸·자동 변경 행에도 같이 쓰므로 공용 이름으로 바꿈
+export const ERROR_FLASH_DELAY_MS = 60;
+// claude 수정 (2026-12-02): 오류 시 이동할 대상 — 빨간 문구(.form-error)·표 칸(.field-error-target)에 더해, 문구를 숨긴 채
+// 테두리만 빨간 입력칸(.form-control.error — 흐름도 칸·목록 밖 제품 이름)도 찾는다. 못 찾으면 맨 위로 올라간다.
+export const ERROR_SCROLL_TARGET_SELECTOR = '.form-error, .field-error-target, .form-control.error';
+// claude 수정 (2026-12-02): 토스트와 함께 빨간 박스로 깜빡일 블록 이름(data-error-box 값)
+export const ERROR_BOX_TBVTLV_NOTE = 'tbvtlv-note';
+export const ERROR_BOX_POST_APPROVER = 'post-approver';
+export const ERROR_BOX_SALES_AGREER = 'sales-agreer';
+export const ERROR_BOX_ADI_CD_TARGET_DRAFT = 'adi-cd-target-draft';
+export const errorBoxSelector = (name: string): string => `[data-error-box="${name}"]`;
 export const ST_O = 'O';
 /** st 의 또 다른 'O 계열' 값 — 표의 선택지는 'O' / 'O (D)' / 'X' 셋뿐이다. */
 export const ST_O_D = 'O (D)';

@@ -7,7 +7,7 @@
  * - 현재 단계에 고칠 오류가 없으면 오류가 있는 가장 앞 단계로 보낸다(errorRedirectStep).
  * (픽스처·목은 stNocRule.test.tsx 와 같다.)
  */
-import { render, screen, waitFor, act } from '@testing-library/react';
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import RequestPage from './index';
 import { ToastProvider } from '../../components/Toast';
@@ -400,6 +400,169 @@ describe('검증 오류 → 오류 위치로 이동 + 빨간 표시', () => {
     await clickNext(container, i18n.t('request.direct_history'));
     expect(toastsOf('error')).toBe('');
     expect(document.body.textContent).toContain(i18n.t('request.direct_history_submitted_at'));
+  });
+});
+
+// claude 수정 (2026-12-02): 토스트만 뜨거나 맨 위로만 올라가던 7곳도 "그 위치로 이동 + 빨간 박스"를 하는지 확인한다.
+describe('토스트와 함께 위치를 빨간 박스로 알려 준다 (2026-12-02)', () => {
+  beforeEach(() => {
+    mockState.doc = fixtureDoc;
+    mockState.optionsFor = optionsFor;
+    mockState.captured = null;
+    mockState.role = 'PL';
+    scrolled.length = 0;
+    localStorage.clear();
+  });
+
+  const O_ROWS_FILLED = fixtureOayerRows.filter((r) => r.id !== 'o3');
+  const FLASH = 'field-error-flash';
+
+  /** '📤' 버튼이 보이는 마지막 단계까지 '다음'으로 이동한다. */
+  async function renderAtLastStep() {
+    const view = await renderPage();
+    for (let i = 0; i < 6 && !buttonWith(view.container, '📤'); i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await act(async () => { buttonWith(view.container, '다음')!.click(); });
+      // eslint-disable-next-line no-await-in-loop
+      await flush(5);
+    }
+    if (!buttonWith(view.container, '📤')) throw new Error(`마지막 단계에 도달하지 못했다 — ${toastsOf('error')}`);
+    return view;
+  }
+
+  /** 상신 버튼 → 상신 모달의 '📤' 버튼까지 누른다. */
+  async function clickSubmitInModal(container: HTMLElement) {
+    const wizardBtn = buttonWith(container, '📤')!;
+    await act(async () => { wizardBtn.click(); });
+    await flush(10);
+    const modalBtn = Array.from(document.querySelectorAll('button')).find((b) => b.textContent?.includes('📤') && b !== wizardBtn);
+    if (!modalBtn) throw new Error(`상신 모달이 열리지 않았다 — ${toastsOf('error')}`);
+    scrolled.length = 0;
+    await act(async () => { modalBtn.click(); });
+    await flush(5);
+    await waitScroll();
+  }
+
+  // 지정 PL 은 이전 회차 PL 결재 단계로 프리필된다(없으면 상신 모달의 📤 버튼이 비활성이다).
+  const PL_STEPS = [{ agent: 'PL', round: 1, assignee_loginid: 'pl1', assignee_name: 'PL1' }];
+
+  it('흐름도 Step 이 목록 밖 값이면(빨간 문구 없이 테두리만) 그 칸으로 이동해 빨간 박스로 깜빡인다', async () => {
+    mockState.doc = docWith({
+      flow_chart: [{ id: 'flow1', location: FLOW_LOCATION, product_name: FLOW_PRODUCT, process_id: FLOW_PROCESS_ID, step_from: 'ZZ', step_to: '20' }],
+    });
+    const { container } = await renderPage();
+    await clickNext(container);
+    expect(toastsOf('error')).toContain(i18n.t('request.flow_step_not_in_list'));
+    const input = screen.getByDisplayValue('ZZ');
+    const group = input.closest('.form-group')!;
+    expect(scrolled).toContain(group);
+    expect(group.classList.contains(FLASH)).toBe(true);
+  });
+
+  it('제품 이름이 목록 밖 값이면 그 칸으로 이동해 빨간 박스로 깜빡인다', async () => {
+    mockState.doc = docWith({ partid_selection: 'NOPE_PART' });
+    const { container } = await renderPage();
+    await clickNext(container);
+    expect(toastsOf('error')).toContain(i18n.t('request.partid_not_in_list'));
+    // 라벨이 붙은 AutocompleteInput 은 .form-group 없이 라벨·입력칸을 감싼 div 하나다 — 그 div 가 빨간 박스다.
+    const group = screen.getByDisplayValue('NOPE_PART').parentElement!;
+    expect(scrolled).toContain(group);
+    expect(group.classList.contains(FLASH)).toBe(true);
+  });
+
+  it("TBV/TLV 비고를 쓰고 '+ 추가'를 안 눌렀으면 비고 블록으로 이동해 빨간 박스로 깜빡인다", async () => {
+    const tbv2 = { ...MANUAL_O_FILLED, id: 'o4', sortOrder: 4, sp: 'SP04', sd: 'TBV_SD2', pp: 'PP04', layerid: 'L04' };
+    mockState.doc = docWith({}, J_ROWS_FILLED, [...O_ROWS_FILLED, tbv2]);
+    const { container } = await renderAtStep(O_TABLE);
+    await act(async () => { buttonWith(container, i18n.t('request.ovl_tab_info'))!.click(); });
+    await flush(3);
+    await act(async () => { buttonWith(container, 'TBV_SD2')!.click(); });
+    await flush(3);
+    const noteTable = screen.getByTestId('tbvtlv-target-input').closest('table')!;
+    fireEvent.change(noteTable.querySelector('tbody input')!, { target: { value: '1.5' } });
+    await flush(3);
+    await clickNext(container);
+    expect(toastsOf('error')).toContain(i18n.t('request.tbvtlv_pending_add'));
+    const box = container.querySelector('[data-error-box="tbvtlv-note"]');
+    expect(box).not.toBeNull();
+    expect(box!.contains(noteTable)).toBe(true);
+    expect(scrolled).toContain(box);
+    expect(box!.classList.contains(FLASH)).toBe(true);
+  });
+
+  it("'다음'에서 '차용' 자동 변경된 J 행이 있으면 맨 위가 아니라 그 행으로 이동한다", async () => {
+    const jRows = J_ROWS_FILLED.map((r) => (r.id === 'j2' ? { ...r, product_name: 'OTHER_PART' } : r));
+    mockState.doc = docWith({}, jRows);
+    const { container } = await renderAtStep(J_TABLE);
+    await clickNext(container);
+    expect(toastsOf('warning')).toContain(i18n.t('request.toast_auto_borrow', { table: i18n.t('request.jayer'), count: 1 }));
+    const row = container.querySelector(`${J_TABLE} tr.row-auto-change-flash`);
+    expect(row).not.toBeNull();
+    expect(scrolled).toContain(row);
+  });
+
+  it("'OVL 정보' 탭을 보던 중 O 행이 자동 변경되면 '표' 탭으로 돌아가 그 행으로 이동한다", async () => {
+    const oRows = O_ROWS_FILLED.map((r) => (r.id === 'o2' ? { ...r, product_name: 'OTHER_PART' } : r));
+    mockState.doc = docWith({}, J_ROWS_FILLED, oRows);
+    const { container } = await renderAtStep(O_TABLE);
+    await act(async () => { buttonWith(container, i18n.t('request.ovl_tab_info'))!.click(); });
+    await flush(3);
+    expect(container.querySelector(O_TABLE)).toBeNull();
+    await clickNext(container);
+    const row = container.querySelector(`${O_TABLE} tr.row-auto-change-flash`);
+    expect(row).not.toBeNull();
+    expect(scrolled).toContain(row);
+  });
+
+  it('상신 모달에서 후결자가 필수인데 비었으면 그 칸 아래 빨간 문구 + 빨간 박스로 깜빡인다', async () => {
+    mockState.doc = { ...docWith({ request_purpose: '신규', post_approvers: [] }, J_ROWS_FILLED, O_ROWS_FILLED), approval_steps: PL_STEPS };
+    const { container } = await renderAtLastStep();
+    await clickSubmitInModal(container);
+    const msg = i18n.t('request.post_approver_required');
+    expect(toastsOf('error')).toContain(msg);
+    const box = document.querySelector('[data-error-box="post-approver"]');
+    expect(box).not.toBeNull();
+    expect(box!.querySelector('.form-error')?.textContent).toBe(msg);
+    expect(scrolled).toContain(box);
+    expect(box!.classList.contains(FLASH)).toBe(true);
+  });
+
+  it('상신 모달에서 영업/기술지원 합의자·사유가 모두 비었으면 그 칸 아래 빨간 문구 + 빨간 박스로 깜빡인다', async () => {
+    // 픽스처 예외 구역 값(EA-42)은 기본값과 달라 합의자가 필수다. 후결자는 픽스처에 1명 있다.
+    mockState.doc = { ...docWith({ request_purpose: '신규' }, J_ROWS_FILLED, O_ROWS_FILLED), approval_steps: PL_STEPS };
+    const { container } = await renderAtLastStep();
+    await clickSubmitInModal(container);
+    const msg = i18n.t('request.sales_agreer_required');
+    expect(toastsOf('error')).toContain(msg);
+    const box = document.querySelector('[data-error-box="sales-agreer"]');
+    expect(box).not.toBeNull();
+    expect(box!.querySelector('.form-error')?.textContent).toBe(msg);
+    expect(scrolled).toContain(box);
+    expect(box!.classList.contains(FLASH)).toBe(true);
+  });
+
+  it("ADI CD 대상 '추가'가 중복이면 입력칸 아래 빨간 문구 + 빨간 박스로 깜빡이고, 입력값을 바꾸면 문구가 사라진다", async () => {
+    mockState.doc = docWith({ request_purpose: ADI_CD_CHANGE_PURPOSE, other_purpose: [] });
+    const { container } = await renderPage();
+    const draftInputs = container.querySelectorAll('.adi-cd-targets-draft input');
+    fireEvent.change(draftInputs[0], { target: { value: PRODUCT } });
+    fireEvent.change(draftInputs[1], { target: { value: PROCESS_ID } });
+    await flush(3);
+    // '추가' 문구 버튼이 여럿이라 ADI CD 대상 '추가' 버튼을 클래스로 찾는다.
+    scrolled.length = 0;
+    await act(async () => { (container.querySelector('.adi-cd-targets-add') as HTMLButtonElement).click(); });
+    await flush(5);
+    await waitScroll();
+    const msg = i18n.t('request.adi_cd_targets_duplicate');
+    expect(toastsOf('error')).toContain(msg);
+    const box = container.querySelector('[data-error-box="adi-cd-target-draft"]');
+    expect(box).not.toBeNull();
+    expect(box!.querySelector('.form-error')?.textContent).toBe(msg);
+    expect(scrolled).toContain(box);
+    expect(box!.classList.contains(FLASH)).toBe(true);
+    fireEvent.change(container.querySelectorAll('.adi-cd-targets-draft input')[1], { target: { value: 'PROC_OTHER' } });
+    await flush(3);
+    expect(box!.querySelector('.form-error')).toBeNull();
   });
 });
 

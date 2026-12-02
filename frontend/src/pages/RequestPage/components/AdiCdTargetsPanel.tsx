@@ -2,6 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import AutocompleteInput from '../../../components/AutocompleteInput';
 import { AdiCdTarget } from '../../../types';
+import { ERROR_BOX_ADI_CD_TARGET_DRAFT } from '../constants';
 
 export interface AdiCdTargetsPanelProps {
   /** 1행 — 위쪽 라인/조합법/제품 이름/조리법 필드에서 이미 고른 값을 그대로 읽기 전용으로 보여준다. */
@@ -12,6 +13,8 @@ export interface AdiCdTargetsPanelProps {
   /** 아직 표에 반영하지 않은, 지금 입력 중인 값(상시 노출 입력칸). */
   draftPartidSelection: string;
   draftProcessId: string;
+  /** claude 수정 (2026-12-02): '추가' 실패(미완성·중복) 문구 — 있으면 입력칸 테두리를 빨갛게 하고 아래에 문구를 보여 준다 */
+  draftError?: string;
   /**
    * 제품 이름 옵션 — 라인+조합법(고정) 범위. draftProcessId 를 먼저 고르면 그에 맞게 좁혀지고,
    * 비어 있으면 조합법 범위 전체로 돌아온다(제품 이름 대신 조리법부터 골라도 되도록).
@@ -41,6 +44,7 @@ const AdiCdTargetsPanel: React.FC<AdiCdTargetsPanelProps> = ({
   targets,
   draftPartidSelection,
   draftProcessId,
+  draftError,
   productOptions,
   draftProcessIdOptions,
   onDraftChange,
@@ -85,24 +89,32 @@ const AdiCdTargetsPanel: React.FC<AdiCdTargetsPanelProps> = ({
           ))}
         </tbody>
       </table>
-      <div className="adi-cd-targets-draft">
-        <AutocompleteInput
-          value={draftPartidSelection}
-          onChange={(v) => onDraftChange('partid_selection', v)}
-          options={productOptions}
-          placeholder={t('request.partid_selection')}
-          style={{ flex: 1 }}
-        />
-        <AutocompleteInput
-          value={draftProcessId}
-          onChange={(v) => onDraftChange('process_id', v)}
-          options={draftProcessIdOptions}
-          placeholder={t('request.process_id')}
-          style={{ flex: 1 }}
-        />
-        <button type="button" className="btn btn-secondary adi-cd-targets-add" onClick={onAdd} disabled={!canAdd}>
-          + {t('request.adi_cd_targets_add')}
-        </button>
+      {/* claude 수정 (2026-12-02): '추가' 실패 시 이 영역을 빨간 박스로 깜빡이고(data-error-box) 입력칸 테두리 + 아래 문구로 알린다 */}
+      <div data-error-box={ERROR_BOX_ADI_CD_TARGET_DRAFT}>
+        <div className="adi-cd-targets-draft">
+          <AutocompleteInput
+            value={draftPartidSelection}
+            onChange={(v) => onDraftChange('partid_selection', v)}
+            options={productOptions}
+            placeholder={t('request.partid_selection')}
+            style={{ flex: 1 }}
+            error={draftError}
+            hideErrorMessage
+          />
+          <AutocompleteInput
+            value={draftProcessId}
+            onChange={(v) => onDraftChange('process_id', v)}
+            options={draftProcessIdOptions}
+            placeholder={t('request.process_id')}
+            style={{ flex: 1 }}
+            error={draftError}
+            hideErrorMessage
+          />
+          <button type="button" className="btn btn-secondary adi-cd-targets-add" onClick={onAdd} disabled={!canAdd}>
+            + {t('request.adi_cd_targets_add')}
+          </button>
+        </div>
+        {draftError && <span className="form-error" style={{ display: 'block' }}>{draftError}</span>}
       </div>
     </div>
   );
