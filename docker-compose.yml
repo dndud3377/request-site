@@ -132,6 +132,9 @@ services:
         IMAGE_PATH: ${IMAGE_PATH}
     container_name: request_nginx
     restart: unless-stopped
+    # claude 수정 (2026-12-02): nginx 로그 시각·날짜 파일을 backend 와 같은 한국 시간으로 맞춘다(전에는 UTC — docs/LOGGING.md §1.2)
+    environment:
+      - TZ=Asia/Seoul
     ports:
       - "10010:443"
     volumes:
