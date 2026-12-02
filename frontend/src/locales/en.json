@@ -766,6 +766,7 @@
     "tbvtlv_x": "X",
     "tbvtlv_y": "Y",
     "tbvtlv_target": "TARGET",
+    "tbvtlv_target_placeholder": "ex) Target A",
     "tbvtlv_target_required": "Please enter TARGET.",
     "tbvtlv_used": "Used",
     "tbvtlv_row_add": "Add Row",

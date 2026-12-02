@@ -20,6 +20,16 @@ const tbvTdStyle: React.CSSProperties = {
 };
 // claude 수정 (2026-12-01): TARGET 칸은 행 수와 무관하게 하나로 합친 칸(rowSpan) — 세로 가운데 정렬
 const tbvTargetTdStyle: React.CSSProperties = { ...tbvTdStyle, verticalAlign: 'middle' };
+// claude 수정 (2026-12-02): 사용자 피드백 — 작성 중 TARGET 입력칸이 합친 칸(행 수만큼) 높이를 채우도록 칸 기준(relative)으로 꽉 채운다
+const TBV_TARGET_CELL_WIDTH = 116;
+const TBV_TARGET_CELL_PAD_Y = 5;
+const TBV_TARGET_CELL_PAD_X = 8;
+const tbvTargetInputTdStyle: React.CSSProperties = { ...tbvTargetTdStyle, position: 'relative', width: TBV_TARGET_CELL_WIDTH, minWidth: TBV_TARGET_CELL_WIDTH };
+const tbvTargetFillInputStyle: React.CSSProperties = {
+  position: 'absolute', top: TBV_TARGET_CELL_PAD_Y, left: TBV_TARGET_CELL_PAD_X,
+  width: `calc(100% - ${TBV_TARGET_CELL_PAD_X * 2}px)`, height: `calc(100% - ${TBV_TARGET_CELL_PAD_Y * 2}px)`,
+  boxSizing: 'border-box',
+};
 const TBVTLV_TARGET_ERROR_KEY = 'tbvtlv_target';
 // claude 수정 (2026-12-01): 잠긴 비고 칸을 앱 공용 잠금 모양(.form-control:disabled·AutocompleteInput 과 같은 배경·흐림·커서)으로 보인다
 const tbvLockedInputStyle: React.CSSProperties = { backgroundColor: 'var(--bg-secondary)', opacity: 0.6, cursor: 'not-allowed' };
@@ -493,8 +503,8 @@ const Step3: React.FC<Step3Props> = ({
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
-                        {/* claude 수정 (2026-12-01): O팀 요청 — Y 옆에 TARGET(필수) 열 추가 */}
-                        <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')} <span className="required">*</span></th>
+                        {/* claude 수정 (2026-12-02): 사용자 피드백 — TARGET 헤더의 '*' 표시 제거(필수 검사는 유지) */}
+                        <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                         <th style={{ ...tbvThHeadStyle, width: 50 }} />
                       </tr>
@@ -522,13 +532,15 @@ const Step3: React.FC<Step3Props> = ({
                             />
                           </td>
                           {idx === 0 && (
-                            <td style={tbvTargetTdStyle} rowSpan={tbvtlvNoteRows.length}>
+                            // claude 수정 (2026-12-02): 사용자 피드백 — 입력칸이 합친 칸 높이를 채우고, 예시 문구(placeholder)를 보인다
+                            <td style={tbvTargetInputTdStyle} rowSpan={tbvtlvNoteRows.length}>
                               <input
                                 data-testid="tbvtlv-target-input"
                                 value={tbvtlvTarget}
                                 onChange={(e) => handleTbvtlvTargetChange(e.target.value)}
                                 disabled={tbvtlvNoteLocked}
-                                style={{ width: 100, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
+                                placeholder={t('request.tbvtlv_target_placeholder')}
+                                style={{ ...tbvTargetFillInputStyle, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                               />
                             </td>
                           )}

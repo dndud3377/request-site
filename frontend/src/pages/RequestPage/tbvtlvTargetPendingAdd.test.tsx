@@ -300,6 +300,15 @@ describe('STEP4 TBV/TLV 비고 표 — ILS·TARGET·추가 누락 방지', () =>
     expect((targets[0].closest('td') as HTMLTableCellElement).rowSpan).toBe(4);
   });
 
+  // claude 수정 (2026-12-02): 사용자 피드백 — 작성 표 TARGET 헤더에 '*' 가 없고, 입력칸에 예시 문구가 보인다
+  it("작성 표 TARGET 헤더에 '*' 가 없고, 입력칸 예시 문구가 'ex) A타겟' 이다", async () => {
+    mockState.doc = makeDoc([]);
+    const { section } = await renderAtOvlInfo();
+    const headerTexts = Array.from(section.querySelectorAll('table')[0].querySelectorAll('thead th')).map((th) => th.textContent ?? '');
+    expect(headerTexts.some((h) => h.includes('*'))).toBe(false);
+    expect((section.querySelector(TARGET_INPUT) as HTMLInputElement).placeholder).toBe('ex) A타겟');
+  });
+
   it('SD 를 고르지 않으면 비고 입력이 모두 잠기고 안내가 보이며, SD 를 고르면 풀린다', async () => {
     mockState.doc = makeDoc([]);
     const { section } = await renderAtOvlInfo();
