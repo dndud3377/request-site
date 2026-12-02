@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import AutocompleteInput from '../../../components/AutocompleteInput';
 import { OayerRow, FilterSet, DetailFormState, GuideFeatureKey, TbvtlvNoteRow } from '../../../types';
-import { ST_CELL_COLOR, VALIDATION_CELL_COLOR, genId, isRowInactive, NOC_NEW, NOC_BORROW, NOC_NOT_PROCEEDING, NOC_REGISTERED, NOC_LAYER_DELETE, AUTO_BORROW_HIGHLIGHT_COLOR, AUTO_CHANGE_FLASH_CLASS } from '../constants';
+import { ST_CELL_COLOR, VALIDATION_CELL_COLOR, genId, isRowInactive, NOC_NEW, NOC_BORROW, NOC_NOT_PROCEEDING, NOC_REGISTERED, NOC_LAYER_DELETE, AUTO_BORROW_HIGHLIGHT_COLOR, AUTO_CHANGE_FLASH_CLASS, ERROR_BOX_TBVTLV_NOTE } from '../constants';
 import { isValidationKeywordRow, nocOptionsForSt, isNocEditable } from '../helpers';
 import { CellSelectionApi } from '../../../hooks/useCellSelection';
 
@@ -481,7 +481,8 @@ const Step3: React.FC<Step3Props> = ({
                 </div>
 
                 {/* 비고 — X/Y 좌표 표 (엑셀 붙여넣기 지원) */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {/* claude 수정 (2026-12-02): '+ 추가' 전 비고가 남은 채 '다음'을 누르면 이 블록을 빨간 박스로 깜빡인다(data-error-box) */}
+                <div data-error-box={ERROR_BOX_TBVTLV_NOTE} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <label className="form-label" style={{ marginBottom: 0 }}>{t('request.tbvtlv_note')}</label>
                   {!oayerInfoLocked && tbvtlvSdsSelected.length === 0 && availableTbvtlvSds.length > 0 && (
                     <span data-testid="tbvtlv-select-sd-first" style={{ fontSize: 13, color: 'var(--text-muted)' }}>{t('request.tbvtlv_select_sd_first')}</span>
