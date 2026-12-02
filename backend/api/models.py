@@ -348,15 +348,16 @@ class RequestDocument(models.Model):
         """
         return self._ea_value_state() is False
 
-    # claude 수정 (2026-10-15): 저장값 변경('Overlay만 변경')에 맞춰 구 값 'Overlay 변경' 단독 문서도 계속 J 를 뺀다
+    # claude 수정 (2026-12-01): docstring 의 'MAP 삭제' 경로 설명을 현재 구역 구성(P·J·O → R)에 맞춤
+    # (2026-10-15: 저장값 변경('Overlay만 변경')에 맞춰 구 값 'Overlay 변경' 단독 문서도 계속 J 를 뺀다)
     def skip_j_stage(self):
         """결재 경로에서 J(JOB) 단계를 빼는 의뢰서인가 — 기타 목적이 'Overlay만 변경' **하나뿐**일 때.
 
         2026-10-15 이전 문서는 같은 항목이 'Overlay 변경'으로 저장돼 있으므로 두 값 모두 인정한다
         (OTHER_PURPOSE_OVERLAY_VALUES). 화면에서는 2026-10-15 부터 이 항목을 단독으로만 고를 수 있다.
         여러 개를 함께 골랐으면(예: Overlay 변경 + STEPSEQ 변경 — 그 이전 문서·API 직접 호출) 다른 목적의 검토가 남아 있으므로
-        J 를 그대로 둔다. 적용 범위는 **일반 경로만**이다 — 'MAP 삭제' 은 P·R·J·O 네 단계가
-        하나의 병렬 묶음이라 제외하고, 'Only MAP' 은 원래부터 J 를 만들지 않아 판정 대상이 아니다.
+        J 를 그대로 둔다. 적용 범위는 **일반 경로만**이다 — 'MAP 삭제' 은 J 가 2구역(P·J·O 병렬)의
+        고정 구성원이라 제외하고, 'Only MAP' 은 원래부터 J 를 만들지 않아 판정 대상이 아니다.
         other_purpose 는 배열이지만 구버전 문서는 문자열일 수 있어 양쪽 모두 처리한다
         (requires_post_approver 와 같은 정규화).
         """
@@ -407,7 +408,7 @@ class RequestDocument(models.Model):
     def is_r_skipped(self, round=None):
         """지정(또는 현재) 회차에서 2구역(R)이 생략된 채 3구역으로 바로 진행됐는지 여부.
 
-        R(+RV) step이 없는데 3구역(P/J/O/E/RA) step은 있으면 생략된 것으로 본다
+        R(+RV) step이 없는데 3구역(P/J/O/E/RA/PA) step은 있으면 생략된 것으로 본다
         (`RequestDocumentViewSet._should_skip_r_stage` 조건 성립 시의 결과 — 결재
         경로 탭·메일 카드에서 R을 '대기'가 아니라 '해당없음'으로 표시하기 위한 판정).
         """
@@ -415,25 +416,28 @@ class RequestDocument(models.Model):
             round = self.approval_steps.aggregate(models.Max('round'))['round__max'] or 1
         steps = self.approval_steps.filter(round=round)
         has_r = steps.filter(agent__in=('R', 'RV')).exists()
-        has_zone3 = steps.filter(agent__in=('P', 'J', 'O', 'E', 'RA')).exists()
+        # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 3구역 단계로 본다
+        has_zone3 = steps.filter(agent__in=('P', 'J', 'O', 'E', 'RA', 'PA')).exists()
         return (not has_r) and has_zone3
 
     # claude 수정 (2026-11-04): O 재합의 생략(Case U) 판정 — 비교 구간 정의와 회차 판정 추가
-    # O(OVL) 재합의 생략 판정에서 비교하는 표 — 이 둘과 MAP 정보(MAP_INFO_FIELDS)가 모두
+    # O(OVL) 재합의 생략 판정에서 비교하는 표 — 이 표와 MAP 정보·Partial Shot·TBV/TLV 가 모두
     # 그대로일 때만 O 가 이전에 마친 합의를 유지한다(R 생략의 비교 구간과는 별개 규칙).
-    O_REVIEW_ROW_KEYS = ('jayerRows', 'oayerRows')
+    # claude 수정 (2026-11-30): Jayer 제외 — O 관련 내용은 'Step 4 · O-ayer 정보' 화면만 본다(사용자 결정, 재개 규칙과 같은 기준)
+    O_REVIEW_ROW_KEYS = ('oayerRows',)
 
-    # claude 수정 (2026-11-20): R·O 생략 판정이 표 "내용"만 비교하도록 내용과 무관한 행 키를 정의
+    # claude 수정 (2026-11-30): id·updated 추가 — J/O '최신값 다시 불러오기'로 행 id 가 새로 생겨도 내용이 같으면 R·O 를 다시 거치지 않게
     # 화면 전용 키 — sortOrder 는 표시 순서(2026-10-28 상신 시 SP 자동 정렬이 0,1,2… 로 다시 매긴다),
-    # loaded 는 편집 잠금 표시(편집 화면 로드 시 옛 행에 채워 넣는다). 둘 다 R·O 가 검토하는 내용이 아니다.
-    LAYER_ROW_NON_CONTENT_KEYS = ('sortOrder', 'loaded')
+    # loaded 는 편집 잠금 표시(편집 화면 로드 시 옛 행에 채워 넣는다), id 는 화면이 행을 만들 때 붙이는 식별자,
+    # updated 는 마스터 행의 수정일(값이 실제로 바뀌면 sp·sd·pp·layerid 에서 잡힌다). 모두 R·O 가 검토하는 내용이 아니다.
+    LAYER_ROW_NON_CONTENT_KEYS = ('sortOrder', 'loaded', 'id', 'updated')
 
     # claude 수정 (2026-11-20): sortOrder 재부여·행 순서 변경만으로 R/O 가 다시 생성되던 문제 수정용 공용 비교
     @classmethod
     def layer_rows_content_same(cls, prev_rows, curr_rows):
         """두 J/O 표(행 dict 리스트)의 내용이 같은가 — R 생략·O 생략 판정 공용.
 
-        `LAYER_ROW_NON_CONTENT_KEYS`(sortOrder·loaded)는 빼고 비교하며, 행 순서는 무시한다
+        `LAYER_ROW_NON_CONTENT_KEYS`(sortOrder·loaded·id·updated)는 빼고 비교하며, 행 순서는 무시한다
         (사용자 결정 2026-11-20 — 행 순서는 상신 시 SP 자동 정렬이 정하므로 내용 변경이 아니다).
         같은 행이 여러 번 있으면 개수까지 같아야 한다.
         """
@@ -446,14 +450,53 @@ class RequestDocument(models.Model):
             return sorted(out)
         return canonical(prev_rows) == canonical(curr_rows)
 
-    # claude 수정 (2026-11-20): 표 비교를 layer_rows_content_same 으로 교체(sortOrder·loaded·행 순서 무시)
+    # claude 수정 (2026-11-30): J/O 화면 내용 비교 정의 추가 — 합의한 J/O 의 내용이 바뀌면 그 팀만 대기중으로 되돌린다
+    # 'Step 3 · J-ayer 정보' 화면 중 J팀이 검토하는 내용(Validation System 은 E팀 값이라 뺀다).
+    J_PAGE_ROW_KEYS = ('jayerRows',)
+    # 'Step 4 · O-ayer 정보' 화면(코드 컴포넌트 Step3.tsx) 전체 — Oayer 표 + OVL 정보 탭(Partial Shot·TBV/TLV).
+    O_PAGE_ROW_KEYS = ('oayerRows',)
+    O_PAGE_DETAIL_FIELDS = ('partial_shot', 'tbvtlv_thickness', 'tbvtlv_entries')
+
+    @staticmethod
+    def _empty_to_none(value):
+        """'' · [] · {} · None 을 같은 '값 없음'으로 본다 — 편집 화면 저장이 빈 키를 새로 채워도 변경으로 보지 않게."""
+        return None if value in ('', None, [], {}) else value
+
+    @classmethod
+    def _page_content_same(cls, prev_data, curr_data, row_keys, detail_fields):
+        prev_data = prev_data or {}
+        curr_data = curr_data or {}
+        for key in row_keys:
+            if not cls.layer_rows_content_same(prev_data.get(key), curr_data.get(key)):
+                return False
+        prev_detail = prev_data.get('detail') or {}
+        curr_detail = curr_data.get('detail') or {}
+        return all(
+            cls._empty_to_none(prev_detail.get(f)) == cls._empty_to_none(curr_detail.get(f))
+            for f in detail_fields
+        )
+
+    @classmethod
+    def j_page_content_same(cls, prev_data, curr_data):
+        """두 additional_notes(파싱된 dict)의 J-ayer 화면 내용(J팀 검토 대상)이 같은가."""
+        return cls._page_content_same(prev_data, curr_data, cls.J_PAGE_ROW_KEYS, ())
+
+    @classmethod
+    def o_page_content_same(cls, prev_data, curr_data):
+        """두 additional_notes(파싱된 dict)의 O-ayer 화면 내용(Oayer 표·Partial Shot·TBV/TLV)이 같은가."""
+        return cls._page_content_same(prev_data, curr_data, cls.O_PAGE_ROW_KEYS, cls.O_PAGE_DETAIL_FIELDS)
+
+    # claude 수정 (2026-11-30): O-ayer 화면의 Partial Shot·TBV/TLV 를 비교에 넣고 Jayer 는 뺀다(Partial Shot 잠금 폐지, 사용자 결정)
     @classmethod
     def o_review_content_same(cls, prev_data, curr_data):
         """두 additional_notes(파싱된 dict)의 O 검토 대상 구간이 같은가.
 
-        비교 구간 = `jayerRows` + `oayerRows` + 상세의 `MAP_INFO_FIELDS`. 그 외 필드(의뢰 상세
-        line~process_id, Backbone 등)는 O 생략 판정에 영향을 주지 않는다. 표는
-        `layer_rows_content_same` 으로 내용만 비교한다(sortOrder·loaded·행 순서 무시).
+        비교 구간 = `oayerRows` + 상세의 `MAP_INFO_REVIEWED_FIELDS`(MAP 정보 중 CC 적용 여부
+        `mshot_change_cc` 제외, 2026-11-27) + `O_PAGE_DETAIL_FIELDS`(Partial Shot·TBV/TLV, 2026-11-30 —
+        Partial Shot 잠금을 풀어 O 합의 뒤에도 바뀔 수 있게 됐다). `jayerRows` 는 2026-11-30 에 뺐다(J팀 내용 —
+        Jayer 만 바뀌면 O 를 다시 거치지 않는다). 그 외 필드(의뢰 상세 line~process_id, Backbone 등)는
+        O 생략 판정에 영향을 주지 않는다. 표는
+        `layer_rows_content_same` 으로 내용만 비교한다(sortOrder·loaded·id·updated·행 순서 무시).
         """
         prev_data = prev_data or {}
         curr_data = curr_data or {}
@@ -462,7 +505,9 @@ class RequestDocument(models.Model):
                 return False
         prev_detail = prev_data.get('detail') or {}
         curr_detail = curr_data.get('detail') or {}
-        return all(prev_detail.get(f) == curr_detail.get(f) for f in cls.MAP_INFO_FIELDS)
+        if not all(prev_detail.get(f) == curr_detail.get(f) for f in cls.MAP_INFO_REVIEWED_FIELDS):
+            return False
+        return cls._page_content_same(prev_data, curr_data, (), cls.O_PAGE_DETAIL_FIELDS)
 
     def is_o_skipped(self, round=None):
         """지정(또는 현재) 회차에서 O 재합의가 생략됐는지 여부(Case U).
@@ -565,11 +610,12 @@ class RequestDocument(models.Model):
             return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'J', 'O'), ('R', 'RV')]
         if self.is_adi_cd_change():
             return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'J')]
+        # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA, 고정)와 제품 후결자(PA, 추가)를 3구역에 함께 둔다
         if self.is_only_map():
-            return [self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS, ('RA',)]
+            return [self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS, ('RA', 'PA')]
         return [
             self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS,
-            ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA'),
+            ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'),
         ]
 
     def pause_zone_for_agent(self, agent):
@@ -592,38 +638,25 @@ class RequestDocument(models.Model):
             return False
         return not r_steps.exclude(action='approved').exists()
 
-    # claude 수정 (2026-10-19): MAP 정보 잠금을 '현재 회차 R 합의'에서 '지난 회차 포함 R 또는 고정 후결자 합의 이력'으로 넓힘
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 판정을 loginid 비교에서 agent='RA'(R 후결자)로 바꿈
     def has_map_info_approval(self):
-        """지난 회차를 포함해 어느 회차에서든 R(+RV) 전원 합의 또는 고정 후결자(RA) 합의가 있었는가.
+        """지난 회차를 포함해 어느 회차에서든 R(+RV) 전원 합의 또는 R 후결자(RA, 고정 후결자) 합의가 있었는가.
 
         참이면 MAP 정보와 요청 목적·라인~조리법을 더 이상 바꿀 수 없다(`doc_permissions.map_info_locked`).
         한 번 합의된 MAP 정보는 이후 반려·재상신을 거쳐도 그대로 유지돼야 하고, 바꾸려면 MAP 삭제 후
         새 요청서로 올려야 하기 때문이다. 목록 직렬화에서도 호출되므로 `approval_steps.all()`
-        (prefetch 캐시)만 사용한다.
+        (prefetch 캐시)만 사용한다. 제품 후결자(PA) 합의는 잠금 근거가 아니다.
         """
-        fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         r_actions_by_round = {}
         for step in self.approval_steps.all():
             if step.agent in ('R', 'RV'):
                 r_actions_by_round.setdefault(step.round, []).append(step.action)
-            elif (step.agent == 'RA' and step.action == 'approved' and fixed_lid
-                  and step.assignee and step.assignee.loginid == fixed_lid):
+            elif step.agent == 'RA' and step.action == 'approved':
                 return True
         return any(
             all(action == 'approved' for action in actions)
             for actions in r_actions_by_round.values()
         )
-
-    # claude 수정 (2026-11-05): Partial Shot 잠금 판정용 — O 합의 이력(지난 회차 포함) 확인
-    def has_o_approval(self):
-        """지난 회차를 포함해 어느 회차에서든 O(OVL)가 합의(approved)한 적이 있는가.
-
-        참이면 Partial Shot 은 MASTER 외에는 더 이상 바꿀 수 없다(`doc_permissions.partial_shot_locked`).
-        O 가 합의한 값을 합의 뒤에 바꾸는 것은 말이 안 되고, O 재합의 생략(Case U) 회차에서는
-        바뀐 값을 O 가 다시 볼 기회도 없기 때문이다. 이후 회차에 O 가 반려해도 풀리지 않는다.
-        목록 직렬화에서도 호출되므로 `approval_steps.all()`(prefetch 캐시)만 사용한다.
-        """
-        return any(s.agent == 'O' and s.action == 'approved' for s in self.approval_steps.all())
 
     # StepMap(2단계)이 소유한 모든 DetailFormState 필드 — 프론트 `RequestPage/constants.ts` 의
     # mapInfoDefaults() 와 반드시 같은 키 목록이어야 한다(2026-09, MAP 정보 잠금 판정에 재사용).
@@ -644,6 +677,13 @@ class RequestDocument(models.Model):
         'tsv', 'rf', 'fullchip', 'split', 'st', 'ecc',
         'labelsideshot', 'hpkglabelheight', 'final_yn', 'final_entries',
     )
+
+    # claude 수정 (2026-11-27): CC 적용 여부를 MAP 정보 잠금·R/O 재합의 비교에서 제외(R팀 검토 대상이 아님 — 사용자 결정)
+    # MAP_INFO_FIELDS 중 R·O 가 검토하지 않는 필드. 상세 모달에서도 MAP 정보(R) 탭이 아니라 '의뢰 상세' 탭에
+    # 표시된다. MAP_INFO_FIELDS 는 mapInfoDefaults() 와 같은 키 목록이어야 하므로 거기서 빼지 않고 여기서 제외한다.
+    MAP_INFO_NOT_REVIEWED_FIELDS = ('mshot_change_cc',)
+    # 잠금(changed_map_info_fields)·R 생략(_should_skip_r_stage)·O 생략(o_review_content_same) 비교 대상.
+    MAP_INFO_REVIEWED_FIELDS = tuple(sorted(set(MAP_INFO_FIELDS) - set(MAP_INFO_NOT_REVIEWED_FIELDS)))
 
     # claude 수정 (2026-10-19): MAP 정보 잠금 시 함께 잠그는 의뢰 상세(Step1) 필드 신설 — 요청 목적 + 라인·조합법·제품 이름·조리법.
     # 이 값이 바뀌면 MAP 정보가 초기화·재판별되거나(라인/제품 → EXISTING 자동 매칭) 다른 제품의
@@ -685,6 +725,15 @@ class RequestDocument(models.Model):
     # claude 수정 (2026-11-10): 프론트 편집 로드 백필과 같은 규칙으로 옛 문서 저장본을 보정하는 함수 신설(잠금 오판 방지) — main 병합 후 num_check 3개 추가
     # '숫자 확인 필수' 기본값 — 프론트 `RequestPage/constants.ts` NUM_CHECK_NONE 과 같아야 한다.
     NUM_CHECK_NONE = '해당 없음'
+    # claude 수정 (2026-11-30): 숫자 확인 판정 상수 — MAP 잠금 문서에서 PP 판정 변화로 숫자 확인이 바뀌는 것을 허용하는 데 쓴다
+    # 프론트 `RequestPage/constants.ts` NUM_CHECK_APPLIES / NUM_CHECK_PP_KEYWORD / MAP_TYPE_NEW 와 같아야 한다.
+    NUM_CHECK_APPLIES = '해당 있음'
+    NUM_CHECK_PP_KEYWORD = 'pppp'
+    NUM_CHECK_MAP_TYPE = 'NEW'
+    NUM_CHECK_FIELDS = ('num_check', 'num_check_value', 'num_check_images')
+    # 프론트 NUM_CHECK_OVER / NUM_CHECK_MIN_IMAGES 와 같아야 한다('이상'이면 사진 최소 2장).
+    NUM_CHECK_OVER_WORD = '이상'
+    NUM_CHECK_MIN_IMAGES = 2
 
     @staticmethod
     def _infer_prodc_scope(detail):
@@ -728,11 +777,110 @@ class RequestDocument(models.Model):
             filled['num_check_images'] = []
         return filled
 
-    # claude 수정 (2026-11-10): 저장본·요청본을 편집 로드 백필과 같게 보정한 뒤 비교 — 옛 문서의 키 없음 오판 제거
+    # claude 수정 (2026-11-30): 숫자 확인 판정 신설 — 프론트 helpers.ts isNumCheckRequired 와 같은 규칙
+    @classmethod
+    def expected_num_check(cls, map_type, jayer_rows, oayer_rows):
+        """MAP 목적과 J/O 표 PP 로 정해지는 '숫자 확인 필수' 해당 여부.
+
+        MAP 목적이 NEW 이고 J/O 표 어느 행(활성·비활성 무관)의 PP 에 `NUM_CHECK_PP_KEYWORD` 가
+        들어 있으면(대소문자 무관) '해당 있음', 아니면 '해당 없음'.
+        """
+        if map_type != cls.NUM_CHECK_MAP_TYPE:
+            return cls.NUM_CHECK_NONE
+        for row in list(jayer_rows or []) + list(oayer_rows or []):
+            pp = row.get('pp') if isinstance(row, dict) else None
+            if pp and cls.NUM_CHECK_PP_KEYWORD in str(pp).lower():
+                return cls.NUM_CHECK_APPLIES
+        return cls.NUM_CHECK_NONE
+
+    # claude 수정 (2026-11-30): '해당 있음' 저장본이 아직 덜 채워졌는가 — 판정 변화 뒤 값 선택 전에 임시저장된 문서용
+    @classmethod
+    def num_check_incomplete(cls, detail):
+        """'해당 있음'인데 숫자 확인 값이 비었거나, '이상'인데 사진이 최소 장수보다 적은가."""
+        value = (detail.get('num_check_value') or '').strip()
+        if not value:
+            return True
+        images = detail.get('num_check_images') or []
+        return value.split()[-1] == cls.NUM_CHECK_OVER_WORD and len(images) < cls.NUM_CHECK_MIN_IMAGES
+
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 판정을 loginid 비교에서 agent='RA'(R 후결자)로 바꿈
+    def num_check_baseline(self):
+        """R(+RV) 전원 또는 R 후결자(RA, 고정 후결자)가 마지막으로 합의한 회차가 끝날 때의 숫자 확인 3개 값.
+
+        그 회차의 반려 스냅샷(`RejectionSnapshot`)을, 없으면 중단 확정 스냅샷(`PauseRequest.content_snapshot`)을 쓴다.
+        합의 회차가 없거나, 스냅샷을 찾지 못했거나(도입 전 문서·반려 이력 삭제), 그 스냅샷이 숫자 확인 도입 전
+        내용이면 None — 호출부는 저장본 기준 대체 규칙을 쓴다.
+        반환: {'num_check', 'num_check_value', 'num_check_images'}
+        """
+        r_actions_by_round = {}
+        approved_rounds = set()
+        for step in self.approval_steps.all():
+            if step.agent in ('R', 'RV'):
+                r_actions_by_round.setdefault(step.round, []).append(step.action)
+            elif step.agent == 'RA' and step.action == 'approved':
+                approved_rounds.add(step.round)
+        approved_rounds |= {
+            rnd for rnd, actions in r_actions_by_round.items() if all(a == 'approved' for a in actions)
+        }
+        if not approved_rounds:
+            return None
+        last_round = max(approved_rounds)
+        data = None
+        snapshot = RejectionSnapshot.objects.filter(document=self, round=last_round).order_by('-id').first()
+        if snapshot:
+            data = snapshot.get_detail()
+        if not data:
+            pause = (PauseRequest.objects.filter(document=self, round=last_round)
+                     .exclude(content_snapshot='').order_by('-id').first())
+            data = pause.get_content_snapshot() if pause else None
+        detail = (data or {}).get('detail') or {}
+        if 'num_check' not in detail:
+            return None
+        images = detail.get('num_check_images')
+        return {
+            'num_check': detail.get('num_check') or self.NUM_CHECK_NONE,
+            'num_check_value': detail.get('num_check_value') or '',
+            'num_check_images': images if isinstance(images, list) else [],
+        }
+
+    # claude 수정 (2026-11-30): MAP 잠금 예외 — 기준을 'R 이 마지막으로 합의한 회차의 값'으로(저장 후에도 계속 수정 가능)
+    def _num_check_change_allowed(self, old_detail, new_detail, new_notes):
+        """잠긴 문서에서 숫자 확인 3개 필드 변경을 허용하는가.
+
+        새 해당 여부가 같은 요청의 J/O 표 PP 로 계산한 판정(`expected_num_check`)과 같아야 하고,
+        - 판정 '해당 없음': 값·사진이 비어 있어야 한다(화면이 자동으로 비운다).
+        - 판정 '해당 있음' + 기준값(`num_check_baseline`)이 '해당 있음'이 아님: R 합의 뒤 PPPP 가 새로 생긴 경우라
+          값·사진을 자유롭게 고칠 수 있다(임시저장을 몇 번 해도 재상신 전까지).
+        - 판정 '해당 있음' + 기준값도 '해당 있음': R 이 합의한 값 그대로일 때만 허용(되살리기). 그 밖은 잠금.
+        - 기준값을 찾지 못함: 저장본 기준 대체 규칙 — 저장본이 '해당 있음'이 아니었거나, '해당 있음'이지만 덜 채워졌으면 허용.
+        숫자 확인 도입 전 문서(저장본에 num_check 키 없음)는 화면이 판정하지 않으므로 허용하지 않는다.
+        """
+        if not isinstance(new_notes, dict):
+            return False
+        if 'num_check' not in (self.get_detail().get('detail', {}) or {}):
+            return False
+        expected = self.expected_num_check(
+            new_detail.get('map_type'), new_notes.get('jayerRows'), new_notes.get('oayerRows'),
+        )
+        if new_detail.get('num_check') != expected:
+            return False
+        if expected == self.NUM_CHECK_NONE:
+            return not new_detail.get('num_check_value') and not new_detail.get('num_check_images')
+        baseline = self.num_check_baseline()
+        if baseline is None:
+            if old_detail.get('num_check') != self.NUM_CHECK_APPLIES:
+                return True
+            return self.num_check_incomplete(old_detail)
+        if baseline['num_check'] != self.NUM_CHECK_APPLIES:
+            return True
+        return ((new_detail.get('num_check_value') or '') == baseline['num_check_value']
+                and list(new_detail.get('num_check_images') or []) == baseline['num_check_images'])
+
+    # claude 수정 (2026-11-27): 잠금 대상에서 CC 적용 여부(mshot_change_cc) 제외 — MAP_INFO_REVIEWED_FIELDS 로 비교
     def changed_map_info_fields(self, new_detail, new_notes=None):
         """저장된 detail 과 비교해 값이 달라진 잠금 대상 필드 이름 목록을 반환한다.
 
-        잠금 대상 = MAP 정보(`MAP_INFO_FIELDS`) + `MAP_LOCK_STEP1_FIELDS`.
+        잠금 대상 = MAP 정보(`MAP_INFO_REVIEWED_FIELDS` — CC 적용 여부 제외, 2026-11-27) + `MAP_LOCK_STEP1_FIELDS`.
         `map_info_locked()` 가 참인 상태에서 편집 요청(PATCH)을 검증할 때 쓴다
         (`views.py` `RequestDocumentViewSet.update`).
 
@@ -741,11 +889,13 @@ class RequestDocument(models.Model):
 
         예외: 요청 목적이 바뀌었어도 변경 전·후가 모두 `NOC_PURPOSE_GROUP` 이고, 변경 후 값이
         같은 요청(`new_notes`)의 J·O 표 요청 기준으로 계산한 값과 같으면 바뀐 것으로 보지 않는다.
+        예외(2026-11-30): 같은 요청의 J·O 표 PP 로 계산한 숫자 확인 판정이 R 이 마지막으로 합의한 값과 달라졌으면
+        숫자 확인 3개 필드 변경은 바뀐 것으로 보지 않는다(`_num_check_change_allowed`).
         """
         old_detail = self._with_edit_load_backfill(self.get_detail().get('detail', {}) or {})
         new_detail = self._with_edit_load_backfill(new_detail or {})
         changed = [
-            f for f in self.MAP_INFO_FIELDS + self.MAP_LOCK_STEP1_FIELDS
+            f for f in self.MAP_INFO_REVIEWED_FIELDS + self.MAP_LOCK_STEP1_FIELDS
             if old_detail.get(f) != new_detail.get(f)
         ]
         if 'request_purpose' in changed and isinstance(new_notes, dict):
@@ -755,6 +905,9 @@ class RequestDocument(models.Model):
             if (old_purpose in self.NOC_PURPOSE_GROUP and new_purpose in self.NOC_PURPOSE_GROUP
                     and new_purpose == expected):
                 changed.remove('request_purpose')
+        if any(f in changed for f in self.NUM_CHECK_FIELDS) and self._num_check_change_allowed(
+                old_detail, new_detail, new_notes):
+            changed = [f for f in changed if f not in self.NUM_CHECK_FIELDS]
         return changed
 
     # claude 수정 (2026-11-04): 중복 상신 차단 — 반려 문서를 두고 새 요청서로 다시 상신하는 것을 막는 판정 신설.
@@ -804,15 +957,92 @@ class RequestDocument(models.Model):
 
 
 class LayerFilterSet(models.Model):
-    """결재 상세페이지의 J/O-layer 공유 필터.
+    """J/O-layer 공유 필터 — 항상 적용되는 규칙(2026-11-27 프로세스 전환).
 
-    의뢰서 작성 화면의 필터(개인별, localStorage)와 달리 이건 팀 전체가 공유하는
-    단일 목록이다 — table='J'인 필터는 TE_J/MASTER 전원이, table='O'인 필터는
-    TE_O/MASTER 전원이 같은 목록을 보고 관리한다. 실제 적용(문서의 st를 'X'로
-    바꾸는 것)은 `RequestDocumentViewSet.apply_layer_filter` 가 담당하고, 이 모델은
-    필터 정의(라벨 + 키워드)만 저장한다.
+    table='J' 인 필터는 TE_J/MASTER, table='O' 인 필터는 TE_O/MASTER 가 관리하고(목록 조회는 로그인 사용자 전원),
+    저장된 필터는 전부 다음 두 곳에 자동 적용된다 — 매칭된 행을 st 'X' + 요청 기준 '미진행' 으로 바꾸고 관련 칸을 비운다
+    ('자동 미진행' 키워드와 같은 결과, 사용자 결정 2026-11-27).
+      - 의뢰서 작성: STEP3(J)/STEP4(O) '다음'·'상신' 때 화면이 적용하고, 상신 API 가 다시 검증한다
+        (`RequestDocumentViewSet._validate_layer_filter_rows`).
+      - 필터 추가·수정 저장 시: `target_documents` 의 결재 진행 중 문서 전체에 일괄 적용한다(임시저장·반려 제외)
+        (`LayerFilterSetViewSet`). 필터 삭제·키워드 제거는 이미 X 가 된 행을 되돌리지 않는다.
+    의뢰서 작성 화면의 개인 필터(localStorage)와는 별개다.
     """
     TABLE_CHOICES = [('J', 'J'), ('O', 'O')]
+
+    # claude 수정 (2026-11-28): 공유 필터 자동 적용 전환 — 매칭·적용·일괄 대상 판정을 모델에 모은다(프론트 함수 참조를 applyNpRules 로 갱신)
+    MATCH_FIELDS = ('sp', 'sd', 'pp')
+    ROWS_KEYS = {'J': 'jayerRows', 'O': 'oayerRows'}
+    ST_INACTIVE = 'X'
+    NOC_NOT_PROCEEDING = '미진행'
+    # claude 수정 (2026-11-27): 임시저장·반려 문서는 작성자 손에 있으므로 일괄 적용에서 뺀다(사용자 결정) —
+    # 재상신할 때 작성 화면 '다음'·'상신' 자동 적용과 상신 서버 검증(_validate_layer_filter_rows)이 맡는다.
+    # 일괄 적용 대상 = 상신됨·검토중·중단 중 이번 회차에 그 팀(J/O)이 아직 합의를 끝내지 않은 문서
+    #   (J/O 단계가 아직 없는 1·2구역, 생략·제외로 단계가 없는 회차 포함. 중단·철회 확인 대기도 포함). 승인 완료 제외.
+    STAGE_TARGET_STATUSES = ('submitted', 'under_review', 'pause')
+
+    @classmethod
+    def row_matches(cls, words, row):
+        """행의 SP·SD·PP 중 하나라도 이 필터의 같은 칸 키워드를 포함하는가(대소문자 무시·부분 일치)."""
+        words = words or {}
+        for field in cls.MATCH_FIELDS:
+            value = (row.get(field) or '').lower()
+            for kw in (words.get(field) or []):
+                if kw and kw.lower() in value:
+                    return True
+        return False
+
+    @classmethod
+    def is_applied_row(cls, row):
+        """이미 공유 필터가 적용된 모양(st 'X' + 요청 기준 '미진행')인가."""
+        return row.get('st') == cls.ST_INACTIVE and row.get('new_or_copy') == cls.NOC_NOT_PROCEEDING
+
+    @classmethod
+    def clear_matched_rows(cls, table, rows, words_list):
+        """rows(행 dict 리스트)에서 필터(words 목록) 중 하나라도 매칭되는 행을 제자리에서 st 'X' + 요청 기준 '미진행' 으로 바꾼다.
+
+        product_name·step(J 는 item_id 도)은 비운다 — '자동 미진행' 키워드(`RequestPage/index.tsx` applyNpRules)와 같다.
+        이미 X + 미진행 인 행은 건너뛰고(중복 집계 없음), X 지만 요청 기준이 다른 행(기등록 등)은 미진행으로 바꾼다.
+        반환값은 바뀐 행 수.
+        """
+        count = 0
+        for row in rows:
+            if cls.is_applied_row(row):
+                continue
+            if not any(cls.row_matches(words, row) for words in words_list):
+                continue
+            row['st'] = cls.ST_INACTIVE
+            row['new_or_copy'] = cls.NOC_NOT_PROCEEDING
+            row['product_name'] = ''
+            row['step'] = ''
+            if table == 'J':
+                row['item_id'] = ''
+            count += 1
+        return count
+
+    @classmethod
+    def violating_rows(cls, table, rows):
+        """저장된 공유 필터(table) 중 하나라도 매칭되는데 st 'X' + 요청 기준 '미진행' 이 아닌 행(상신 서버 검증용)."""
+        words_list = list(cls.objects.filter(table=table).values_list('words', flat=True))
+        if not words_list:
+            return []
+        return [r for r in rows if not cls.is_applied_row(r) and any(cls.row_matches(w, r) for w in words_list)]
+
+    @classmethod
+    def target_documents(cls, table):
+        """일괄 적용 대상 문서 목록(위 STAGE_TARGET_STATUSES 규칙). '합의를 끝냈다' = 현재 회차의 그 팀 단계가 있고 전부 approved."""
+        docs = RequestDocument.objects.filter(
+            status__in=cls.STAGE_TARGET_STATUSES,
+        ).prefetch_related('approval_steps').order_by('id')
+        targets = []
+        for doc in docs:
+            steps = list(doc.approval_steps.all())
+            current_round = max((s.round for s in steps), default=1)
+            team_steps = [s for s in steps if s.agent == table and s.round == current_round]
+            if team_steps and all(s.action == 'approved' for s in team_steps):
+                continue
+            targets.append(doc)
+        return targets
 
     table = models.CharField(max_length=1, choices=TABLE_CHOICES, verbose_name='대상 표')
     label = models.CharField(max_length=100, verbose_name='필터 이름')
@@ -858,7 +1088,9 @@ class ApprovalStep(models.Model):
         ('O', '{{agent_O}}'),
         ('E', '{{agent_E}}'),
         ('EV', '검토자'),           # E 검토자(담당자가 지정, 다중 가능)
-        ('RA', '후결자'),           # 후결자(R단계 이후 병렬)
+        # claude 수정 (2026-12-01): 후결자 분리 — RA 는 R 후결자(고정, RFG 팀), PA 는 제품 후결자(작성자가 지정한 PL)
+        ('RA', 'R 후결자'),         # R 후결자(고정 1명, settings.POST_APPROVER_LOGINID, 3구역 병렬)
+        ('PA', '제품 후결자'),       # 제품 후결자(상신 시 PL 중 지정, detail.post_approvers, 3구역 병렬)
         ('SA', '영업/기술지원 합의자'),  # PL 검토와 병렬(작성자가 상신 시 지정, 다중 가능)
         # claude 수정 (2026-11-13): System R 추가 — 2구역에서 R 과 병렬로 MAP 정보를 시스템이 검증(system_r.py)
         ('RS', 'System R'),
@@ -898,11 +1130,15 @@ class ApprovalStep(models.Model):
         related_name='acted_steps', verbose_name='처리자'
     )
     acted_by_name = models.CharField(max_length=100, blank=True, default='', verbose_name='처리자 이름')
+    # claude 수정 (2026-11-30): 재합의로 대기중이 된 J/O 도 철회 확인 대상(관여한 팀)으로 남기기 위한 표시
+    # 합의한 J/O 의 내용이 바뀌어 대기중으로 되돌릴 때(재개·진행 중 Partial Shot 변경) 담당자·처리자를 비우므로,
+    # '이 단계 팀은 이미 관여했다'는 사실을 여기에 남긴다. 한 번 켜지면 끄지 않는다(docs/APPROVAL.md Case J·M).
+    was_involved = models.BooleanField(default=False, verbose_name='관여 이력')
     round = models.PositiveSmallIntegerField(default=1, verbose_name='상신 회차')
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True, verbose_name='생성일시')
     # 대기중 → 검토중 으로 바뀐 시각 — 검토중 클릭(claim_step)·R 지정(assign_step)·지정 PL 변경
-    # (change_route 로 새로 추가된 PL) 시점에 기록하고, 검토중 취소(unclaim_step)·재개 초기화(resume, R/P/J/O/E) 시 비운다.
-    # 재개 시 담당자를 유지하는 PL/SA/RA 는 재개 시각으로 기록한다. 그 밖에 상신 시점부터 담당자가
+    # (change_route 로 새로 추가된 PL) 시점에 기록하고, 검토중 취소(unclaim_step)·J/O 재합의 되돌림 시 비운다.
+    # 그 밖에 상신 시점부터 담당자가
     # 정해져 바로 검토중인 단계는 기록하지 않으며, 화면은 그 경우 created_at 을 검토중 시작 시각으로
     # 쓴다(docs/APPROVAL.md).
     review_started_at = models.DateTimeField(null=True, blank=True, verbose_name='검토중 시작일시')
@@ -2310,3 +2546,38 @@ class PersonalFilterPreset(models.Model):
 
     def __str__(self):
         return f"{self.user.loginid} · {self.name}"
+
+
+# claude 수정 (2026-11-28): localStorage 에만 있던 개인 J/O 필터·색상 필터를 PC 문제로 잃지 않도록 서버에 사용자별로 저장
+class PersonalLayerFilter(models.Model):
+    """J/O-layer 표의 개인별 필터 한 건 — 본인만 보고 다른 사용자와 공유되지 않는다.
+
+    kind 로 두 기능을 함께 담는다.
+    - 'filter': 의뢰서 작성 STEP3/4 개인 필터. words = {sp, sd, pp} 각각 키워드 문자열 배열.
+      버튼을 눌렀을 때만 적용된다(공유 필터 LayerFilterSet 과 달리 자동 적용 없음).
+    - 'color' : 결재 상세 '색상 적용'. words = {sp, sd, pp} 각각 {word, color} 배열. 데이터를 바꾸지 않는다.
+    목록 순서(= id 순, 추가한 순서)가 색상 필터의 색 우선순위이므로 정렬을 바꾸지 않는다.
+    이름 길이·개수 제한은 두지 않는다(사용자 결정).
+    """
+
+    KIND_FILTER = 'filter'
+    KIND_COLOR = 'color'
+    KIND_CHOICES = [(KIND_FILTER, '개인 필터'), (KIND_COLOR, '색상 필터')]
+    TABLE_CHOICES = [('J', 'J-layer'), ('O', 'O-layer')]
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name='personal_layer_filters', verbose_name='소유자')
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES, verbose_name='종류')
+    table = models.CharField(max_length=1, choices=TABLE_CHOICES, verbose_name='대상 표')
+    label = models.TextField(verbose_name='필터 이름')
+    words = models.JSONField(default=dict, verbose_name='키워드(sp/sd/pp)')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='생성일')
+
+    class Meta:
+        verbose_name = '개인 J/O 필터'
+        verbose_name_plural = '개인 J/O 필터 목록'
+        ordering = ['id']
+        indexes = [models.Index(fields=['user', 'kind', 'table'], name='personal_layer_filter_idx')]
+
+    def __str__(self):
+        return f"{self.user.loginid} · {self.kind}/{self.table} · {self.label}"

@@ -24,7 +24,7 @@ from .models import (
     ApprovalStep, DocumentReviewItem, DocumentReviewItemReviewer, MailNotification,
     Line, PauseRequest, RejectionSnapshot, RequestDocument, ReviewItemMaster, UserGroup,
     UserProfile, WithdrawRequest, LayerFilterSet, ProcessProduct, ProductProcessId, Guide,
-    RoundSubmission, PersonalFilterPreset, VOC, WithdrawSnapshot, VocMention,
+    RoundSubmission, PersonalFilterPreset, VOC, WithdrawSnapshot, VocMention, PersonalLayerFilter,
 )
 
 
@@ -927,6 +927,7 @@ class ChangeRouteTest(TestCase):
         self.assertFalse(ApprovalStep.objects.filter(document=self.doc, agent='RA').exists())
         self.assertEqual(MailNotification.objects.count(), 0)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 변경 대상은 제품 후결자(PA), R 후결자(RA, 고정)는 그대로 남는다
     @override_settings(POST_APPROVER_LOGINID='fixed')
     def test_post_approver_after_r_adds_removes_and_locks(self):
         fixed = UserProfile.objects.create(loginid='fixed', mail='fixed@c.com', username='F', role='TE_R')
@@ -937,23 +938,24 @@ class ChangeRouteTest(TestCase):
         due = now.date()
         ApprovalStep.objects.create(document=self.doc, agent='RA', action='pending', round=1,
                                     is_parallel=True, due_date=due, assignee=fixed, assignee_name='F')
-        ApprovalStep.objects.create(document=self.doc, agent='RA', action='pending', round=1,
+        ApprovalStep.objects.create(document=self.doc, agent='PA', action='pending', round=1,
                                     is_parallel=True, due_date=due, assignee=self.pl_b, assignee_name='B')
 
         r = self._change({'post_approver_loginids': ['plc']})
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(self._steps('RA'), [('fixed', 'pending'), ('plc', 'pending')])
-        self.assertEqual(ApprovalStep.objects.get(document=self.doc, agent='RA', assignee=self.pl_c).due_date, due)
+        self.assertEqual(self._steps('RA'), [('fixed', 'pending')])
+        self.assertEqual(self._steps('PA'), [('plc', 'pending')])
+        self.assertEqual(ApprovalStep.objects.get(document=self.doc, agent='PA', assignee=self.pl_c).due_date, due)
         types = sorted(MailNotification.objects.values_list('event_type', 'recipients'))
         self.assertEqual(types, [('post_approver_removed', ['plb@c.com']), ('stage_arrival', ['plc@c.com'])])
 
-        ApprovalStep.objects.filter(document=self.doc, agent='RA', assignee=self.pl_c).update(action='approved')
+        ApprovalStep.objects.filter(document=self.doc, agent='PA', assignee=self.pl_c).update(action='approved')
         r = self._change({'post_approver_loginids': []})
         self.assertEqual(r.status_code, 400, r.content)
         self.assertIn('합의를 마친', r.json()['error'])
         r = self._change({'post_approver_loginids': ['fixed', 'plc']})
         self.assertEqual(r.status_code, 400, r.content)
-        self.assertIn('고정 후결자', r.json()['error'])
+        self.assertIn('R 후결자', r.json()['error'])
 
     def test_post_approver_requires_at_least_one_for_lab_product(self):
         self._submit([self.pl_a])
@@ -987,17 +989,18 @@ class MessageBuildingTest(TestCase):
             subject, _ = mailer._build_message(event_type, self.doc, agent='R')
             self.assertIn(self.doc.title, subject)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 제목 분기를 is_fixed_post_approver 대신 agent(RA/PA)로 검증
     @override_settings(FRONTEND_URL='https://example.com')
     def test_ra_fixed_post_approver_subject_is_post_approver_request(self):
         subject, _ = mailer._build_message(
-            'stage_arrival', self.doc, agent='RA', recipient_name='홍길동', is_fixed_post_approver=True,
+            'stage_arrival', self.doc, agent='RA', recipient_name='홍길동',
         )
         self.assertEqual(subject, f'[후결 요청] {self.doc.title}')
 
     @override_settings(FRONTEND_URL='https://example.com')
     def test_ra_additional_post_approver_subject_matches_other_stages(self):
         subject, _ = mailer._build_message(
-            'stage_arrival', self.doc, agent='RA', recipient_name='홍길동', is_fixed_post_approver=False,
+            'stage_arrival', self.doc, agent='PA', recipient_name='홍길동',
         )
         self.assertEqual(subject, f'[홍길동님] [결재 요청] {self.doc.title}')
 
@@ -1109,19 +1112,20 @@ class RouteCardTest(TestCase):
             self.assertEqual(by_label[excluded], 'na')
         self.assertEqual(by_label['R'], 'waiting')
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 행 라벨은 agent 별 AGENT_LABEL(R 후결자 / 제품 후결자)
     @override_settings(POST_APPROVER_LOGINID='fixedpa')
     def test_post_approver_rows_split_fixed_and_extra(self):
-        """후결자 행 라벨은 고정(R)과 추가후결자로 갈린다 — 웹 그리드의 두 칸과 같은 구분."""
+        """후결자 행 라벨은 R 후결자(RA)와 제품 후결자(PA)로 갈린다 — 웹 그리드의 두 칸과 같은 구분."""
         fixed = UserProfile.objects.create(loginid='fixedpa', mail='fix@c.com', role='TE_R')
         extra = UserProfile.objects.create(loginid='extrapa', mail='ext@c.com', role='PL')
         ApprovalStep.objects.create(document=self.doc, agent='RA', round=1, action='pending',
                                     assignee=fixed, assignee_name='정고정')
-        ApprovalStep.objects.create(document=self.doc, agent='RA', round=1, action='pending',
+        ApprovalStep.objects.create(document=self.doc, agent='PA', round=1, action='pending',
                                     assignee=extra, assignee_name='이순신')
 
         by_name = {name: label for label, name, _s, _c in mailer._route_rows(self.doc)}
-        self.assertEqual(by_name['정고정'], mailer.POST_APPROVER_FIXED_LABEL)
-        self.assertEqual(by_name['이순신'], mailer.POST_APPROVER_EXTRA_LABEL)
+        self.assertEqual(by_name['정고정'], 'R 후결자')
+        self.assertEqual(by_name['이순신'], '제품 후결자')
 
     def test_map_delete_edit_marks_absent_stages_as_na(self):
         """MAP 삭제 은 E·후결자를 만들지 않는다 — 행을 지우지 않고 해당없음으로 남긴다."""
@@ -1136,7 +1140,9 @@ class RouteCardTest(TestCase):
         ApprovalStep.objects.create(document=doc, agent='R', round=1, action='pending')
         by_label = {label: status for label, _n, status, _c in mailer._route_rows(doc)}
         self.assertEqual(by_label['E'], 'na')
-        self.assertEqual(by_label['후결자'], 'na')
+        # claude 수정 (2026-12-01): 후결자 분리 — R 후결자·제품 후결자 둘 다 해당없음
+        self.assertEqual(by_label['R 후결자'], 'na')
+        self.assertEqual(by_label['제품 후결자'], 'na')
         # 이 경로에 실제로 있는 단계는 해당없음이 아니다
         self.assertEqual(by_label['P'], 'waiting')
 
@@ -2565,16 +2571,22 @@ class PEStageReviewerFlowTest(TestCase):
         r = self.client.post(f'/api/documents/{doc.id}/partial-shot/', {'value': 'MAYBE'}, format='json')
         self.assertEqual(r.status_code, 400, r.content)
 
-    def test_partial_shot_window_closes_after_o_approves(self):
-        """O 담당자 합의가 끝나면 더 이상 수정할 수 없다 — O 는 검토자가 없어 합의 즉시 창이 닫힌다."""
+    # claude 수정 (2026-11-30): O 합의 뒤 잠금 → 변경 허용 + O 대기중 되돌림으로 기대값 변경(사용자 결정)
+    def test_partial_shot_change_after_o_approves_resets_o(self):
+        """O 합의 뒤에도 바꿀 수 있고, 바꾸면 O 가 대기중(담당자 없음)으로 돌아간다."""
         doc = self._advance_to_parallel()
         self._set_detail(doc, {'partial_shot': 'X'})
         self.assertEqual(self._approve_o(doc).status_code, 200)
 
         self.client.force_authenticate(user=self.requester)
         r = self.client.post(f'/api/documents/{doc.id}/partial-shot/', {'value': 'O'}, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-        self.assertEqual(self._get_detail(doc)['partial_shot'], 'X', '거절됐으면 값도 그대로다')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(r.data.get('o_reset'))
+        self.assertEqual(self._get_detail(doc)['partial_shot'], 'O')
+        o = ApprovalStep.objects.get(document=doc, agent='O')
+        self.assertEqual(o.action, 'pending')
+        self.assertIsNone(o.assignee_id)
+        self.assertTrue(o.was_involved, '대기중이 돼도 관여 이력은 남아야 한다(철회 확인 대상)')
 
     def test_same_partial_shot_value_is_not_a_change(self):
         """같은 값으로 다시 저장하면 변경이 아니다."""
@@ -3442,9 +3454,10 @@ class LabProductPostApproverTest(TestCase):
         _approve_pending_system_r(doc)
         r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'R', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
+        # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자는 제품 후결자(PA) 단계로 생성된다
         self.assertTrue(
-            ApprovalStep.objects.filter(document=doc, agent='RA', assignee__loginid='lpl').exists(),
-            '사전 조건: lpl 이 추가 후결자로 등록돼 있어야 한다',
+            ApprovalStep.objects.filter(document=doc, agent='PA', assignee__loginid='lpl').exists(),
+            '사전 조건: lpl 이 제품 후결자로 등록돼 있어야 한다',
         )
 
         self.client.force_authenticate(user=self.requester)
@@ -3531,8 +3544,9 @@ class PostApproverManagementTest(TestCase):
         self.client.force_authenticate(user=self.requester)
         r = self.client.post(f'/api/documents/{doc.id}/add-post-approver/', {'loginid': self.extra_pl1.loginid}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
+        # claude 수정 (2026-12-01): 후결자 분리 — 추가한 후결자는 제품 후결자(PA)
         self.assertTrue(
-            ApprovalStep.objects.filter(document=doc, agent='RA', assignee__loginid=self.extra_pl1.loginid).exists()
+            ApprovalStep.objects.filter(document=doc, agent='PA', assignee__loginid=self.extra_pl1.loginid).exists()
         )
         noti = MailNotification.objects.filter(document=doc, event_type='stage_arrival').first()
         self.assertIsNotNone(noti)
@@ -3639,8 +3653,9 @@ class PostApproverManagementTest(TestCase):
             {'loginid': self.extra_pl1.loginid, 'name': self.extra_pl1.loginid},
             {'loginid': self.extra_pl2.loginid, 'name': self.extra_pl2.loginid},
         ])
+        # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자는 제품 후결자(PA)로 합의한다
         self.client.force_authenticate(user=self.extra_pl1)
-        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'RA', 'comment': ''}, format='json')
+        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'PA', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
         self.client.force_authenticate(user=self.requester)
@@ -4989,9 +5004,9 @@ class PauseAndOtherActionMailTest(TestCase):
         self.assertEqual(sorted(noti.recipients), sorted(['pm_m@c.com', 'pm_a@c.com']))
 
     # ----- resume -----
-    def test_resume_notifies_zone_team_when_agent_is_reset_to_unassigned(self):
-        """(2026-09) resume()이 검토중/지정 방식 담당자(R 등)를 완전히 초기화(담당자 비움)
-        하므로, 재개 알림은 이전 담당자 개인이 아니라 그 팀 전체로 간다."""
+    # claude 수정 (2026-11-30): 재개가 담당자를 비우지 않게 바뀌어(사용자 결정) 지정된 담당자 개인이 받는다
+    def test_resume_keeps_assignee_and_notifies_that_person(self):
+        """재개는 중단 전 상태를 그대로 이어 간다 — 지정된 R 담당자는 그대로이고 재개 알림도 그 사람이 받는다."""
         doc = self._doc(status='pause')
         self._step(doc, 'R', assignee=self.rfg)
         PauseRequest.objects.create(
@@ -5003,10 +5018,10 @@ class PauseAndOtherActionMailTest(TestCase):
         self.assertEqual(res.status_code, 200, res.content)
 
         noti = MailNotification.objects.get(event_type='pause_resumed')
-        self.assertEqual(sorted(noti.recipients), sorted(['pm_r@c.com', 'pm_r2@c.com']))
+        self.assertEqual(noti.recipients, ['pm_r@c.com'])
 
         r_step = ApprovalStep.objects.get(document=doc, agent='R')
-        self.assertIsNone(r_step.assignee)
+        self.assertEqual(r_step.assignee_id, self.rfg.id)
         self.assertEqual(r_step.action, 'pending')
 
     # ----- delete -----
@@ -5027,9 +5042,10 @@ class PauseAndOtherActionMailTest(TestCase):
             self.assertNotIn(f'/approval?id={doc.id}', n.contents)
 
     # ----- remove-post-approver -----
+    # claude 수정 (2026-12-01): 후결자 분리 — 제거 대상 단계는 제품 후결자(PA)
     def test_remove_post_approver_notifies_removed_user(self):
         doc = self._doc()
-        self._step(doc, 'RA', assignee=self.pa)
+        self._step(doc, 'PA', assignee=self.pa)
         res = self._post(self.author, doc, 'remove-post-approver', {'loginid': 'pm_pa'})
         self.assertEqual(res.status_code, 200, res.content)
 
@@ -7890,6 +7906,225 @@ class WriteStepIfChangedTest(TestCase):
         self.assertEqual(stepseqs, ['20'])
 
 
+# claude 수정 (2026-11-30): _write_table_if_changed()(line 없는 DCQ 단독 테이블 6종 변경 감지) 테스트 추가
+class WriteTableIfChangedTest(TestCase):
+    """_write_table_if_changed() — 같은 데이터면 쓰기를 건너뛰어 id(AUTO_INCREMENT)를 소비하지 않는지 검증한다.
+
+    임시 sqlite 엔진에 AUTOINCREMENT id 컬럼을 가진 테이블을 직접 만들어, 재적재 여부를 id 최대값으로도 확인한다.
+    """
+
+    COLS = ['a', 'b']
+
+    def _make_engine(self, with_last_synced=True):
+        from sqlalchemy import create_engine, text
+        from sqlalchemy.pool import StaticPool
+        engine = create_engine('sqlite://', poolclass=StaticPool, connect_args={'check_same_thread': False})
+        extra = ', last_synced TEXT' if with_last_synced else ''
+        with engine.begin() as conn:
+            conn.execute(text(f"CREATE TABLE t (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT{extra})"))
+        return engine
+
+    def _state(self, engine, cols='a, b, last_synced'):
+        from sqlalchemy import text
+        with engine.connect() as conn:
+            rows = sorted(tuple(r) for r in conn.execute(text(f"SELECT {cols} FROM t")).fetchall())
+            max_id = conn.execute(text("SELECT MAX(id) FROM t")).scalar()
+        return rows, max_id
+
+    def _write(self, engine, rows, **kwargs):
+        import pandas as pd
+        from . import scheduler
+        return scheduler._write_table_if_changed(engine, 't', pd.DataFrame(rows, columns=self.COLS), self.COLS, **kwargs)
+
+    def test_first_write_inserts_all_rows(self):
+        engine = self._make_engine()
+        self.assertEqual(self._write(engine, [('1', 'x'), ('2', 'y')]), 2)
+        rows, max_id = self._state(engine, 'a, b')
+        self.assertEqual(rows, [('1', 'x'), ('2', 'y')])
+        self.assertEqual(max_id, 2)
+
+    def test_identical_data_skips_and_keeps_id_and_last_synced(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x'), ('2', 'y')])
+        before = self._state(engine)
+        self.assertIsNone(self._write(engine, [('1', 'x'), ('2', 'y')]))
+        self.assertEqual(self._state(engine), before)
+
+    def test_row_order_difference_is_skipped(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x'), ('2', 'y')])
+        self.assertIsNone(self._write(engine, [('2', 'y'), ('1', 'x')]))
+
+    def test_nan_from_dcq_equals_null_in_db(self):
+        import numpy as np
+        engine = self._make_engine()
+        self._write(engine, [('1', None)])
+        self.assertIsNone(self._write(engine, [('1', np.nan)]))
+
+    def test_non_string_value_equals_stored_string(self):
+        import datetime
+        engine = self._make_engine()
+        self._write(engine, [('1', '2026-01-01')])
+        self.assertIsNone(self._write(engine, [('1', datetime.date(2026, 1, 1))]))
+
+    def test_changed_data_rewrites_and_removes_missing_rows(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x'), ('2', 'y')])
+        self.assertEqual(self._write(engine, [('1', 'x'), ('3', 'z')]), 2)
+        rows, _ = self._state(engine, 'a, b')
+        self.assertEqual(rows, [('1', 'x'), ('3', 'z')])
+
+    def test_duplicate_count_change_is_detected(self):
+        engine = self._make_engine()
+        self._write(engine, [('1', 'x')])
+        self.assertEqual(self._write(engine, [('1', 'x'), ('1', 'x')]), 2)
+
+    def test_without_last_synced_column(self):
+        engine = self._make_engine(with_last_synced=False)
+        self.assertEqual(self._write(engine, [('1', 'x')], with_last_synced=False), 1)
+        self.assertIsNone(self._write(engine, [('1', 'x')], with_last_synced=False))
+        rows, max_id = self._state(engine, 'a, b')
+        self.assertEqual((rows, max_id), ([('1', 'x')], 1))
+
+
+# claude 수정 (2026-11-30): skip 없던 동기화 6종(바코드-품목/MAP 이름/MAP 테이블/공휴일/공정-디자인룰/MAP 예정일)이
+# 같은 데이터 재조회 시 쓰기를 건너뛰는지(id 미소비) 실제 sync 함수로 검증
+class DcqSyncSkipUnchangedTest(TestCase):
+    """DCQ 단독 동기화 6종 — 같은 데이터가 다시 오면 skip, 바뀌면 재적재하는지 검증한다(DCQ·MySQL 없이 임시 sqlite)."""
+
+    DDL = {
+        'api_productbarcode': "n7mto_date TEXT, n7cancel_date TEXT, n7cancel_ok TEXT, n7c_layer_num TEXT, "
+                              "n7prod_code TEXT, n7barcode TEXT, n7material_spec TEXT, last_synced TEXT",
+        'api_mapname': "lineid TEXT, partid TEXT, AAA1 TEXT, AAA2 TEXT, AAA3 TEXT, AAA4 TEXT, AAA5 TEXT, "
+                       "AAA6 TEXT, last_synced TEXT",
+        'api_maptable': "lineid TEXT, partid TEXT, m TEXT, s TEXT, last_synced TEXT",
+        'api_holiday': "date_name TEXT, isholiday TEXT, act_date TEXT",
+        'api_designrule': "process TEXT, design_rule TEXT, last_synced TEXT",
+        'api_mapschedule': "line TEXT, process TEXT, product TEXT, scheduled_date TEXT, last_synced TEXT",
+    }
+
+    def setUp(self):
+        import os
+        import tempfile
+        from sqlalchemy import create_engine, text
+        from . import scheduler
+        self.scheduler = scheduler
+        fd, path = tempfile.mkstemp(suffix='.sqlite3')
+        os.close(fd)
+        self.addCleanup(lambda: os.path.exists(path) and os.remove(path))
+        self.engine = create_engine(f'sqlite:///{path}')
+        with self.engine.begin() as conn:
+            for table, cols in self.DDL.items():
+                conn.execute(text(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY AUTOINCREMENT, {cols})"))
+
+    def _snapshot(self, table):
+        from sqlalchemy import text
+        with self.engine.connect() as conn:
+            rows = sorted(tuple(r) for r in conn.execute(text(f"SELECT * FROM {table}")).fetchall())
+        return rows
+
+    def _run(self, func, dcq_side_effect):
+        import contextlib
+        with patch.object(self.scheduler, 'get_django_engine', return_value=self.engine), \
+                patch.object(self.scheduler, 'external_sync_lock', side_effect=lambda: contextlib.nullcontext()), \
+                patch.object(self.scheduler, 'ensure_dcq_session', return_value='dcq'), \
+                patch.object(self.scheduler, 'get_data_from_dcq', side_effect=dcq_side_effect), \
+                patch.object(self.scheduler, '_send_sync_failure_alert'), \
+                patch.object(self.scheduler.system_r, 'judge_pending'):
+            func()
+
+    def _assert_skip_then_rewrite(self, func, table, make_df_v1, make_df_v2):
+        """v1 두 번 → 두 번째는 id·last_synced 까지 그대로(skip), v2 → 재적재(id 증가)."""
+        self._run(func, make_df_v1)
+        first = self._snapshot(table)
+        self.assertTrue(first, f'{table} 최초 적재가 비었다')
+        self._run(func, make_df_v1)
+        self.assertEqual(self._snapshot(table), first, f'{table} 같은 데이터인데 재적재했다')
+        self._run(func, make_df_v2)
+        second = self._snapshot(table)
+        self.assertNotEqual(second, first)
+        self.assertGreater(max(r[0] for r in second), max(r[0] for r in first), f'{table} 변경 시 재적재되지 않았다')
+
+    def _form_options_dcq(self, barcode, map_name, map_table):
+        def fake(query, dcq_id):
+            if 'n7barcode' in query:
+                return barcode()
+            if 'lineid, partid, AAA1' in query:
+                return map_name()
+            if 'FROM S.D' in query:
+                return map_table()
+            return None
+        return fake
+
+    def _barcode(self, prod='PC1'):
+        import numpy as np
+        import pandas as pd
+        return lambda *a: pd.DataFrame([{
+            'n7mto_date': '', 'n7cancel_date': None, 'n7cancel_ok': 'Y', 'n7c_layer_num': '3',
+            'n7prod_code': prod, 'n7barcode': 'BC1', 'n7material_spec': np.nan,
+        }])
+
+    def _map_name(self, aaa4='1'):
+        import numpy as np
+        import pandas as pd
+        return lambda *a: pd.DataFrame([{
+            'lineid': 'L', 'partid': 'P1', 'AAA1': 'x', 'AAA2': None, 'AAA3': 'z', 'AAA4': aaa4,
+            'AAA5': None, 'AAA6': np.nan,
+        }])
+
+    def _map_table(self, m='M1'):
+        import pandas as pd
+        return lambda *a: pd.DataFrame([{'lineid': 'L', 'partid': 'P1', 'm': m, 's': None}])
+
+    def test_product_barcode(self):
+        self._assert_skip_then_rewrite(
+            self.scheduler.sync_form_options, 'api_productbarcode',
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table()),
+            self._form_options_dcq(self._barcode('PC2'), self._map_name(), self._map_table()),
+        )
+
+    def test_map_name(self):
+        self._assert_skip_then_rewrite(
+            self.scheduler.sync_form_options, 'api_mapname',
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table()),
+            self._form_options_dcq(self._barcode(), self._map_name('2'), self._map_table()),
+        )
+
+    def test_map_table(self):
+        self._assert_skip_then_rewrite(
+            self.scheduler.sync_form_options, 'api_maptable',
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table()),
+            self._form_options_dcq(self._barcode(), self._map_name(), self._map_table('M2')),
+        )
+
+    def test_holiday(self):
+        import pandas as pd
+
+        def holidays(name):
+            return lambda *a: pd.DataFrame([
+                {'date_name': name, 'isholiday': 'Y', 'act_date': '2026-01-01'},
+                {'date_name': '평일', 'isholiday': 'N', 'act_date': '2026-01-02'},
+            ])
+        self._assert_skip_then_rewrite(self.scheduler.sync_holidays, 'api_holiday',
+                                       holidays('신정'), holidays('새해'))
+
+    def test_design_rule(self):
+        import pandas as pd
+
+        def rules(rule):
+            return lambda *a: pd.DataFrame([{'n7process': 'PC', 'n7design_rule': rule}])
+        self._assert_skip_then_rewrite(self.scheduler.sync_design_rule, 'api_designrule',
+                                       rules('DR1'), rules('DR2'))
+
+    def test_map_schedule(self):
+        import pandas as pd
+
+        def schedule(date):
+            return lambda *a: pd.DataFrame([{'line': 'L1', 'date': date, 'process': None, 'product': 'PROD-1'}])
+        self._assert_skip_then_rewrite(self.scheduler.sync_map_schedule, 'api_mapschedule',
+                                       schedule('2026-11-03 09:30:00'), schedule('2026-11-04'))
+
+
 class WriteStepChangeLogTest(TestCase):
     """_write_step_if_changed() 가 line/table_type 을 받으면 diff 를 PhotoStepChangeLog 에
     processid 별로 묶어 기록하는지 검증한다(변경 현황 화면용, 2026-09 추가)."""
@@ -8576,20 +8811,24 @@ class LayerFilterSetTest(TestCase):
         }, format='json')
         self.assertEqual(r.status_code, 201, r.content)
 
-    def test_te_j_cannot_list_or_create_o_filter(self):
+    # claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 목록 조회는 로그인 사용자 전원, 추가는 여전히 팀별
+    def test_te_j_can_list_but_cannot_create_o_filter(self):
         self.client.force_authenticate(user=self.j_user)
         r = self.client.get('/api/layer-filter-sets/', {'table': 'O'})
-        self.assertEqual(r.status_code, 403, r.content)
+        self.assertEqual(r.status_code, 200, r.content)
         r = self.client.post('/api/layer-filter-sets/', {
             'table': 'O', 'label': 'f1', 'words': {'sp': [], 'sd': [], 'pp': []},
         }, format='json')
         self.assertEqual(r.status_code, 403, r.content)
 
-    def test_te_o_can_list_and_create_o_filter_only(self):
+    def test_te_o_can_list_both_tables_but_create_o_only(self):
         self.client.force_authenticate(user=self.o_user)
-        r = self.client.get('/api/layer-filter-sets/', {'table': 'O'})
-        self.assertEqual(r.status_code, 200, r.content)
-        r = self.client.get('/api/layer-filter-sets/', {'table': 'J'})
+        for table in ('O', 'J'):
+            r = self.client.get('/api/layer-filter-sets/', {'table': table})
+            self.assertEqual(r.status_code, 200, r.content)
+        r = self.client.post('/api/layer-filter-sets/', {
+            'table': 'J', 'label': 'f1', 'words': {'sp': [], 'sd': [], 'pp': []},
+        }, format='json')
         self.assertEqual(r.status_code, 403, r.content)
 
     def test_master_can_manage_both_tables(self):
@@ -8614,330 +8853,344 @@ class LayerFilterSetTest(TestCase):
         r = self.client.delete(f'/api/layer-filter-sets/{fs.id}/')
         self.assertEqual(r.status_code, 403, r.content)
 
+    # claude 수정 (2026-11-23): 대상 표(J/O) 변경 권한 회귀 테스트 — TE_J/TE_O 는 불가, MASTER 는 가능
+    def test_te_j_cannot_move_j_filter_to_o_table(self):
+        """TE_J 가 자기 J 필터의 table 을 'O' 로 바꿔 O팀 목록에 넣을 수 없다(권한 우회 차단)."""
+        fs = LayerFilterSet.objects.create(table='J', label='j-filter', words={'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {'table': 'O'}, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        fs.refresh_from_db()
+        self.assertEqual(fs.table, 'J')
+        self.client.force_authenticate(user=self.o_user)
+        r = self.client.get('/api/layer-filter-sets/', {'table': 'O'})
+        self.assertEqual([f['id'] for f in r.json()], [])
+
+    def test_te_o_cannot_move_o_filter_to_j_table(self):
+        fs = LayerFilterSet.objects.create(table='O', label='o-filter', words={'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.client.force_authenticate(user=self.o_user)
+        r = self.client.put(f'/api/layer-filter-sets/{fs.id}/', {
+            'table': 'J', 'label': 'o-filter', 'words': {'sp': ['SP01'], 'sd': [], 'pp': []},
+        }, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        fs.refresh_from_db()
+        self.assertEqual(fs.table, 'O')
+
+    def test_master_can_change_filter_table(self):
+        """MASTER 는 대상 표를 바꿀 수 있다(사용자 결정 2026-11-23 — MASTER 는 모든 것이 가능)."""
+        fs = LayerFilterSet.objects.create(table='J', label='j-filter', words={'sp': [], 'sd': [], 'pp': []})
+        self.client.force_authenticate(user=self.master)
+        r = self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {'table': 'O'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        fs.refresh_from_db()
+        self.assertEqual(fs.table, 'O')
+
+    def test_te_j_can_update_label_and_words_with_same_table(self):
+        """같은 table 을 함께 보내거나 label·words 만 보내는 기존 수정은 계속 허용된다."""
+        fs = LayerFilterSet.objects.create(table='J', label='j-filter', words={'sp': [], 'sd': [], 'pp': []})
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {
+            'table': 'J', 'label': 'renamed', 'words': {'sp': ['SP02'], 'sd': [], 'pp': []},
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        r = self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {'label': 'renamed2'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        fs.refresh_from_db()
+        self.assertEqual((fs.table, fs.label, fs.words['sp']), ('J', 'renamed2', ['SP02']))
+
     def test_list_requires_table_param(self):
         """table 파라미터 없이 목록 조회하면 어느 테이블 권한인지 판정할 수 없어 거부한다."""
         self.client.force_authenticate(user=self.j_user)
         r = self.client.get('/api/layer-filter-sets/')
         self.assertEqual(r.status_code, 403, r.content)
 
-    # ----- apply-layer-filter -----
+    # ----- 자동 적용(2026-11-27 프로세스 전환): 조회 권한·일괄 적용·미리보기·상신 검증 -----
 
-    def test_te_j_applies_j_filter_clears_fields_and_sets_st_x(self):
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01'), self._row(id='r2', sp='SP99')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.data['matched_count'], 1)
-
+    def _rows_of(self, doc, key='jayerRows'):
         doc.refresh_from_db()
-        rows = self._json.loads(doc.additional_notes)['jayerRows']
-        matched = next(row for row in rows if row['id'] == 'r1')
-        unmatched = next(row for row in rows if row['id'] == 'r2')
-        self.assertEqual(matched['st'], 'X')
-        self.assertEqual(matched['new_or_copy'], '')
-        self.assertEqual(matched['product_name'], '')
-        self.assertEqual(matched['step'], '')
-        self.assertEqual(matched['item_id'], '')
-        self.assertEqual(unmatched['st'], 'O', '매칭되지 않은 행은 그대로여야 한다')
+        return {row['id']: row for row in self._json.loads(doc.additional_notes)[key]}
 
-    def test_already_x_row_not_rematched(self):
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01', st='X', new_or_copy='', product_name='', step='', item_id='')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
+    def _create(self, user, table, words, label='f1'):
+        self.client.force_authenticate(user=user)
+        return self.client.post('/api/layer-filter-sets/', {'table': table, 'label': label, 'words': words}, format='json')
 
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.data['matched_count'], 0)
-
-    def test_te_o_cannot_apply_j_filter(self):
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.o_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 403, r.content)
-
-    def test_master_can_apply_either_table(self):
-        fs = LayerFilterSet.objects.create(table='O', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(oayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='O', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.master)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'O', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.data['matched_count'], 1)
-
-    def test_rejected_when_document_not_in_progress(self):
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')], status='approved')
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='approved')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_rejected_when_j_stage_already_approved(self):
-        """문서는 under_review 여도(다른 단계가 남아 있어도) J 단계 자체가 끝났으면 J 필터는 막는다."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')], status='under_review')
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='approved')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_filter_from_wrong_table_rejected(self):
-        fs = LayerFilterSet.objects.create(table='O', label='o-filter', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 404, r.content)
-
-    def test_pl_role_cannot_apply_any_filter(self):
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
+    def test_any_logged_in_user_can_read_but_not_manage(self):
+        """작성 화면이 적용하도록 조회는 전원(PL 포함) 허용, 추가·수정·삭제·미리보기는 팀/MASTER 만."""
+        fs = LayerFilterSet.objects.create(table='J', label='j', words={'sp': ['SP01'], 'sd': [], 'pp': []})
         self.client.force_authenticate(user=self.outsider)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
+        for table in ('J', 'O'):
+            self.assertEqual(self.client.get('/api/layer-filter-sets/', {'table': table}).status_code, 200)
+        self.assertEqual(self.client.get(f'/api/layer-filter-sets/{fs.id}/').status_code, 200)
+        self.assertEqual(self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {'label': 'x'}, format='json').status_code, 403)
+        self.assertEqual(self.client.delete(f'/api/layer-filter-sets/{fs.id}/').status_code, 403)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': ['SP01'], 'sd': [], 'pp': []}}, format='json')
         self.assertEqual(r.status_code, 403, r.content)
 
-    def test_o_filter_apply_does_not_add_item_id_key(self):
-        """O-layer 행에는 원래 item_id 필드가 없다 — 적용해도 새로 생기면 안 된다."""
-        fs = LayerFilterSet.objects.create(table='O', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        o_row = {
-            'id': 'r1', 'process_id': 'P1', 'sp': 'SP01', 'sd': 'SD01', 'pp': 'PP01',
-            'layerid': 'L1', 'st': 'O', 'new_or_copy': '신규', 'product_name': '제품A', 'step': '10',
+    # claude 수정 (2026-11-27): 임시저장·반려 문서는 일괄 적용 대상에서 제외(사용자 결정)
+    def test_create_bulk_applies_by_status_and_team_agreement(self):
+        """추가 저장 시 상신됨·검토중·중단 문서에 적용하되, 이번 회차 J 합의가 끝난 문서·승인 완료·임시저장·반려 문서는 제외."""
+        row = lambda: [self._row(id='r1', sd='GATE'), self._row(id='r2', sd='METAL')]
+        draft = self._make_doc(jayer_rows=row(), status='draft')
+        rejected = self._make_doc(jayer_rows=row(), status='rejected')
+        ApprovalStep.objects.create(document=rejected, agent='J', round=1, action='approved')
+        zone1 = self._make_doc(jayer_rows=row(), status='under_review')
+        ApprovalStep.objects.create(document=zone1, agent='PL', round=1, action='pending')
+        j_pending = self._make_doc(jayer_rows=row(), status='under_review')
+        ApprovalStep.objects.create(document=j_pending, agent='J', round=1, action='pending')
+        paused = self._make_doc(jayer_rows=row(), status='pause')
+        ApprovalStep.objects.create(document=paused, agent='J', round=1, action='pending')
+        j_agreed = self._make_doc(jayer_rows=row(), status='under_review')
+        ApprovalStep.objects.create(document=j_agreed, agent='J', round=1, action='approved')
+        done = self._make_doc(jayer_rows=row(), status='approved')
+
+        r = self._create(self.j_user, 'J', {'sp': [], 'sd': ['gate'], 'pp': []})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.data['applied'], {'document_count': 3, 'row_count': 3})
+
+        for doc in (zone1, j_pending, paused):
+            rows = self._rows_of(doc)
+            self.assertEqual(rows['r1']['st'], 'X', doc.status)
+            self.assertEqual((rows['r1']['new_or_copy'], rows['r1']['product_name'], rows['r1']['step'], rows['r1']['item_id']),
+                             ('미진행', '', '', ''))
+            self.assertEqual(rows['r2']['st'], 'O', '매칭되지 않은 행은 그대로')
+        for doc in (j_agreed, done, draft, rejected):
+            self.assertEqual(self._rows_of(doc)['r1']['st'], 'O', '합의 끝난·승인 완료·임시저장·반려 문서는 바꾸지 않는다')
+
+    def test_agreement_is_judged_on_current_round(self):
+        """1회차 J 합의 후 2회차에 J 단계가 아직 없으면(또는 대기면) 대상이다."""
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='under_review')
+        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='approved')
+        ApprovalStep.objects.create(document=doc, agent='P', round=2, action='pending')
+        self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(self._rows_of(doc)['r1']['st'], 'X')
+
+    def test_partial_team_agreement_still_applies(self):
+        """이번 회차 J 단계가 여럿이면 전원 합의해야 '합의 끝남' — 하나라도 남았으면 대상이다."""
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='under_review')
+        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='approved')
+        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
+        self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(self._rows_of(doc)['r1']['st'], 'X')
+
+    def test_o_filter_touches_only_o_rows_and_adds_no_item_id(self):
+        doc = self._make_doc(
+            jayer_rows=[self._row(id='j1', sp='SP01')],
+            oayer_rows=[{'id': 'o1', 'sp': 'SP01', 'sd': 'SD', 'pp': 'PP', 'st': 'O', 'new_or_copy': '신규',
+                         'product_name': 'A', 'step': '1'}],
+            status='under_review',
+        )
+        r = self._create(self.o_user, 'O', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(r.data['applied']['row_count'], 1)
+        self.assertEqual(self._rows_of(doc)['j1']['st'], 'O', 'O 필터는 J 표를 건드리지 않는다')
+        o1 = self._rows_of(doc, 'oayerRows')['o1']
+        self.assertEqual((o1['st'], o1['new_or_copy']), ('X', '미진행'))
+        self.assertNotIn('item_id', o1)
+
+    def test_x_row_with_other_request_criteria_becomes_not_proceeding(self):
+        """이미 X 지만 요청 기준이 미진행이 아닌(기등록 등) 매칭 행도 X + 미진행으로 바꾼다('자동 미진행'과 같은 규칙)."""
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01', st='X', new_or_copy='기등록')], status='under_review')
+        r = self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(r.data['applied'], {'document_count': 1, 'row_count': 1})
+        self.assertEqual((self._rows_of(doc)['r1']['st'], self._rows_of(doc)['r1']['new_or_copy']), ('X', '미진행'))
+
+    def test_already_x_row_is_not_counted_again(self):
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01', st='X', new_or_copy='미진행')], status='under_review')
+        r = self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(r.data['applied'], {'document_count': 0, 'row_count': 0})
+        self.assertEqual(self._rows_of(doc)['r1']['new_or_copy'], '미진행', '이미 X 인 행(자동 미진행 등)은 건드리지 않는다')
+
+    def test_update_applies_new_keywords(self):
+        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['NOPE'], 'sd': [], 'pp': []})
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', pp='PP_A')], status='under_review')
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {'words': {'sp': ['NOPE'], 'sd': [], 'pp': ['pp_a']}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['applied'], {'document_count': 1, 'row_count': 1})
+        self.assertEqual(self._rows_of(doc)['r1']['st'], 'X')
+
+    def test_delete_does_not_revert_rows(self):
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='under_review')
+        fid = self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []}).data['id']
+        r = self.client.delete(f'/api/layer-filter-sets/{fid}/')
+        self.assertEqual(r.status_code, 204, r.content)
+        self.assertEqual(self._rows_of(doc)['r1']['st'], 'X', '삭제해도 이미 X 가 된 행은 되돌리지 않는다(사용자 결정)')
+
+    def test_corrupted_document_is_skipped_without_blocking_others(self):
+        broken = self._make_doc(status='under_review')
+        broken.additional_notes = '{broken'
+        broken.save(update_fields=['additional_notes'])
+        ok = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='under_review')
+        r = self._create(self.j_user, 'J', {'sp': ['SP01'], 'sd': [], 'pp': []})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self._rows_of(ok)['r1']['st'], 'X')
+
+    def test_preview_counts_without_saving(self):
+        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01'), self._row(id='r2', sp='SP01X')], status='under_review')
+        self._make_doc(jayer_rows=[self._row(id='r1', sp='SP99')], status='under_review')
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': ['sp01'], 'sd': [], 'pp': []}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual((r.data['document_count'], r.data['row_count']), (1, 2))
+        # claude 수정 (2026-11-30): 미리보기 응답에 바뀌는 행 상세(rows)가 추가돼 문서 요약 칸만 비교한다
+        self.assertEqual([{k: d[k] for k in ('id', 'title', 'status', 'row_count')} for d in r.data['documents']],
+                         [{'id': doc.id, 'title': doc.title, 'status': 'under_review', 'row_count': 2}])
+        self.assertEqual(LayerFilterSet.objects.count(), 0, '미리보기는 필터를 저장하지 않는다')
+        self.assertEqual(self._rows_of(doc)['r1']['st'], 'O', '미리보기는 문서를 바꾸지 않는다')
+
+    # claude 수정 (2026-11-30): 미리보기가 바뀌는 행의 바뀌기 전 값·행 번호를 돌려주는지 고정(사용자 요청 — 저장 전 직접 확인)
+    def test_preview_returns_changed_rows_before_values(self):
+        """rows = 바뀌는 행만, 표의 1부터 행 번호 + 바뀌기 전 SP·SD·PP·ST·요청 기준. 이미 X+미진행·안 걸린 행은 빠지고 문서는 그대로."""
+        LayerFilterSet.objects.create(table='J', label='A', words={'sp': [], 'sd': ['GATE'], 'pp': []})
+        doc = self._make_doc(jayer_rows=[
+            self._row(id='keep', sp='SP00', sd='METAL', pp='PP00'),
+            self._row(id='done', sp='SP01', sd='GATE', pp='PP01', st='X', new_or_copy='미진행'),
+            self._row(id='old', sp='SP02', sd='GATE-2', pp='PP02', st='X', new_or_copy='기등록'),
+            self._row(id='new', sp='SP03', sd='POLY', pp='PP-DUMMY'),
+        ], status='under_review')
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': [], 'sd': [], 'pp': ['dummy']}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['documents'][0]['rows'], [
+            {'no': 3, 'sp': 'SP02', 'sd': 'GATE-2', 'pp': 'PP02', 'st': 'X', 'new_or_copy': '기등록'},
+            {'no': 4, 'sp': 'SP03', 'sd': 'POLY', 'pp': 'PP-DUMMY', 'st': 'O', 'new_or_copy': '신규'},
+        ])
+        self.assertEqual(r.data['documents'][0]['row_count'], len(r.data['documents'][0]['rows']))
+        rows = self._rows_of(doc)
+        self.assertEqual((rows['old']['new_or_copy'], rows['new']['st']), ('기등록', 'O'), '미리보기는 문서를 바꾸지 않는다')
+
+    def test_preview_excludes_draft_and_rejected(self):
+        """미리보기 목록에 임시저장·반려 문서는 나오지 않는다(작성자 손에 있는 문서)."""
+        self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='draft')
+        self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='rejected')
+        live = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')], status='under_review')
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': ['SP01'], 'sd': [], 'pp': []}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual([d['id'] for d in r.data['documents']], [live.id])
+
+    def test_preview_respects_team_permission(self):
+        self.client.force_authenticate(user=self.o_user)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': ['A'], 'sd': [], 'pp': []}}, format='json')
+        self.assertEqual(r.status_code, 403, r.content)
+        self.client.force_authenticate(user=self.master)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': ['A'], 'sd': [], 'pp': []}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+    # claude 수정 (2026-11-27): 문자열이 아닌 키워드는 저장 단계에서 400(사용자 결정 — 발견 2 영향 확대로 수정)
+    def test_non_string_keyword_rejected_on_create_and_update(self):
+        """숫자 등 문자열이 아닌 키워드는 생성·수정 모두 400 — 진행 중 문서가 없어도 저장되지 않는다."""
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/', {
+            'table': 'J', 'label': 'bad', 'words': {'sp': [], 'sd': ['GATE', 123], 'pp': []},
+        }, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn('words', r.data)
+        self.assertEqual(LayerFilterSet.objects.count(), 0)
+
+        fs = LayerFilterSet.objects.create(table='J', label='ok', words={'sp': ['SP01'], 'sd': [], 'pp': []})
+        r = self.client.patch(f'/api/layer-filter-sets/{fs.id}/', {'words': {'sp': ['SP01', None], 'sd': [], 'pp': []}}, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+        fs.refresh_from_db()
+        self.assertEqual(fs.words['sp'], ['SP01'], '거부된 수정은 기존 키워드를 바꾸지 않는다')
+
+    def test_non_string_keyword_rejected_on_preview(self):
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': {'sp': [], 'sd': [], 'pp': [1]}}, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+
+    # claude 수정 (2026-11-28): 저장·미리보기가 그 표의 공유 필터 전체를 한 번에 적용하는지 고정(사용자 결정)
+    def test_save_applies_all_filters_of_table_at_once(self):
+        """먼저 만든 필터가 아직 적용되지 않은 문서도, 새 필터 저장 때 공유 필터 전체가 한 번에 적용된다."""
+        LayerFilterSet.objects.create(table='J', label='A', words={'sp': [], 'sd': ['GATE'], 'pp': []})
+        doc = self._make_doc(jayer_rows=[self._row(id='g', sd='GATE'), self._row(id='m', sd='METAL'), self._row(id='d', sd='DUMMY')],
+                             status='under_review')
+        r = self._create(self.j_user, 'J', {'sp': [], 'sd': ['METAL'], 'pp': []}, label='B')
+        self.assertEqual(r.data['applied'], {'document_count': 1, 'row_count': 2})
+        rows = self._rows_of(doc)
+        self.assertEqual([rows[k]['st'] for k in ('g', 'm', 'd')], ['X', 'X', 'O'])
+
+    def test_preview_uses_all_filters_and_replaces_edited_words(self):
+        """미리보기 = 기존 필터 전체 + 입력 키워드. 수정(id) 미리보기는 그 필터의 옛 키워드를 빼고 새 키워드를 쓴다."""
+        LayerFilterSet.objects.create(table='J', label='A', words={'sp': ['SP01'], 'sd': [], 'pp': []})
+        b = LayerFilterSet.objects.create(table='J', label='B', words={'sp': ['OLD'], 'sd': [], 'pp': []})
+        self._make_doc(jayer_rows=[self._row(id='1', sp='SP01'), self._row(id='2', sp='OLD'), self._row(id='3', sp='NEW')],
+                       status='under_review')
+        self.client.force_authenticate(user=self.j_user)
+        new_words = {'sp': ['NEW'], 'sd': [], 'pp': []}
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': new_words, 'id': b.id}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.data['row_count'], 2, 'A(SP01) + 수정 후 B(NEW), 옛 B 키워드(OLD)는 빠진다')
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': new_words}, format='json')
+        self.assertEqual(r.data['row_count'], 3, '새 필터 추가 미리보기 = 기존 A·B 전체 + 새 키워드')
+        r = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': new_words, 'id': 'x'}, format='json')
+        self.assertEqual(r.status_code, 400, r.content)
+
+    def test_preview_count_matches_applied_count(self):
+        LayerFilterSet.objects.create(table='J', label='A', words={'sp': [], 'sd': ['GATE'], 'pp': []})
+        self._make_doc(jayer_rows=[self._row(id='g', sd='GATE'), self._row(id='m', sd='METAL')], status='under_review')
+        self._make_doc(jayer_rows=[self._row(id='m', sd='METAL')], status='pause')
+        words = {'sp': [], 'sd': ['METAL'], 'pp': []}
+        self.client.force_authenticate(user=self.j_user)
+        preview = self.client.post('/api/layer-filter-sets/preview/', {'table': 'J', 'words': words}, format='json').data
+        applied = self._create(self.j_user, 'J', words, label='B').data['applied']
+        self.assertEqual((preview['document_count'], preview['row_count']), (applied['document_count'], applied['row_count']))
+        self.assertEqual(applied, {'document_count': 2, 'row_count': 3})
+
+    def test_per_document_apply_and_reset_api_removed(self):
+        """문서별 적용·초기화 API 는 삭제됐다(사용자 결정 2026-11-27)."""
+        doc = self._make_doc(jayer_rows=[self._row()], status='under_review')
+        self.client.force_authenticate(user=self.master)
+        for path in ('apply-layer-filter', 'reset-layer-filter'):
+            r = self.client.post(f'/api/documents/{doc.id}/{path}/', {'table': 'J'}, format='json')
+            self.assertEqual(r.status_code, 404, path)
+
+
+# claude 수정 (2026-11-27): 상신 시 공유 필터 서버 검증 — 실제 submit API 로 확인(LayerNpSkipIntegrationTest 와 같은 구성)
+@override_settings(POST_APPROVER_LOGINID='')
+class LayerFilterSubmitValidationTest(TestCase):
+    """공유 필터에 걸리는 J/O 행이 ST X + 요청 기준 미진행이 아니면 상신 400(MASTER 예외), 맞으면 통과."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.requester = UserProfile.objects.create(loginid='lfs_req', mail='lfs_req@c.com', role='NONE')
+        self.master = UserProfile.objects.create(loginid='lfs_master', mail='lfs_m@c.com', role='MASTER')
+        self.pl_user = UserProfile.objects.create(loginid='lfs_pl', mail='lfs_pl@c.com', role='PL')
+        LayerFilterSet.objects.create(table='O', label='o', words={'sp': [], 'sd': ['GATE'], 'pp': []})
+
+    def _doc(self, st, noc=''):
+        payload = {
+            'detail': {'line': 'line1', 'process_id': 'PID-1', 'map_type': 'NEW'},
+            'jayerRows': [],
+            'oayerRows': [{'id': 'o1', 'sp': 'S1', 'sd': 'GATE-1', 'pp': 'R1', 'layerid': '', 'st': st, 'new_or_copy': noc}],
         }
-        doc = self._make_doc(oayer_rows=[o_row])
-        ApprovalStep.objects.create(document=doc, agent='O', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.o_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'O', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        doc.refresh_from_db()
-        row = self._json.loads(doc.additional_notes)['oayerRows'][0]
-        self.assertEqual(row['st'], 'X')
-        self.assertNotIn('item_id', row)
-
-    # ----- reset-layer-filter -----
-
-    def test_apply_creates_baseline_and_reset_restores_original_after_multiple_filters(self):
-        """필터를 여러 번 적용해도 baseline 은 최초 상신 시점 값 그대로 남고, 초기화하면 그 값으로 완전히 복원된다."""
-        fs_a = LayerFilterSet.objects.create(table='J', label='fa', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        fs_b = LayerFilterSet.objects.create(table='J', label='fb', words={'sp': ['SP02'], 'sd': [], 'pp': []})
-        original_rows = [
-            self._row(id='r1', sp='SP01'),
-            self._row(id='r2', sp='SP02'),
-            self._row(id='r3', sp='SP99'),
-        ]
-        doc = self._make_doc(jayer_rows=[dict(r) for r in original_rows])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs_a.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs_b.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-
-        doc.refresh_from_db()
-        rows_after_apply = self._json.loads(doc.additional_notes)['jayerRows']
-        self.assertEqual({row['id']: row['st'] for row in rows_after_apply}, {'r1': 'X', 'r2': 'X', 'r3': 'O'})
-
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-
-        doc.refresh_from_db()
-        restored = self._json.loads(doc.additional_notes)['jayerRows']
-        self.assertEqual(restored, original_rows)
-
-    def test_reset_without_prior_apply_is_graceful_not_an_error(self):
-        """되돌릴 baseline이 없으면 에러가 아니라 200 + reset:false로 안내만 한다."""
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertFalse(r.data['reset'])
-
-    def test_apply_with_zero_matches_does_not_create_baseline(self):
-        """매칭 0건이면 아무것도 안 바뀌었으므로 baseline도 만들지 않는다(초기화가 곧바로 가능 상태가 되면 안 됨)."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['NO_MATCH'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.data['matched_count'], 0)
-
-        doc.refresh_from_db()
-        data = self._json.loads(doc.additional_notes)
-        self.assertNotIn('jayerFilterBaseline', data)
-
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertFalse(r.data['reset'], '실제로 바뀐 적이 없으므로 초기화도 할 게 없어야 한다')
-
-    def test_reset_is_repeatable_without_corrupting_baseline(self):
-        """적용→초기화를 반복해도 baseline(상신 시점 값)은 절대 바뀌지 않는다."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        original_row = self._row(id='r1', sp='SP01')
-        doc = self._make_doc(jayer_rows=[dict(original_row)])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        for _ in range(3):
-            r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-                'table': 'J', 'filter_id': fs.id,
-            }, format='json')
-            self.assertEqual(r.status_code, 200, r.content)
-            r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-            self.assertEqual(r.status_code, 200, r.content)
-            doc.refresh_from_db()
-            self.assertEqual(self._json.loads(doc.additional_notes)['jayerRows'], [original_row])
-
-    def test_reset_invalid_after_round_change(self):
-        """반려 후 재상신으로 회차가 바뀌면 이전 회차 baseline 으로는 초기화할 수 없다(에러 아닌 안내)."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(id='r1', sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-
-        # 반려 후 재상신을 흉내낸다: 2회차 J 단계 추가 + 행을 새 상신값으로 갈아끼움
-        ApprovalStep.objects.create(document=doc, agent='J', round=2, action='pending')
-        doc.refresh_from_db()
-        data = self._json.loads(doc.additional_notes)
-        data['jayerRows'] = [self._row(id='r1', sp='SP01', st='O')]
-        doc.additional_notes = self._json.dumps(data)
-        doc.save(update_fields=['additional_notes'])
-
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertFalse(r.data['reset'])
-
-    def test_apply_rejected_when_document_paused(self):
-        """중단(pause) 확정된 문서에는 필터 적용도 막는다(결재 액션과 동일 메시지)."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')], status='pause')
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-        self.assertEqual(r.data['error'], '중단된 문서입니다. 작성자가 재개해야 결재를 진행할 수 있습니다.')
-
-    def test_reset_rejected_when_document_paused(self):
-        """중단(pause) 확정된 문서에는 초기화도 막는다(baseline이 있어도)."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
-        self.assertEqual(r.status_code, 200, r.content)
-
-        doc.status = 'pause'
-        doc.save(update_fields=['status'])
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-        self.assertEqual(r.data['error'], '중단된 문서입니다. 작성자가 재개해야 결재를 진행할 수 있습니다.')
-
-    def test_apply_rejected_while_pause_request_awaiting_confirmation(self):
-        """상신자가 중단을 요청했지만 대상 단계 전원이 아직 확인 전이면(status는 여전히
-        under_review) 그 구간에도 필터 적용을 막아야 한다 — 이게 원래 버그였던 지점."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')], status='under_review')
-        j_step = ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-        PauseRequest.objects.create(
-            document=doc, requester_name='요청자', reason='검토 필요',
-            round=1, state='requested', target_step_ids=[j_step.id],
+        return RequestDocument.objects.create(
+            title='doc', requester=self.requester, requester_name='요청자', requester_email='lfs_req@c.com',
+            requester_department='개발팀', product_name='PROD-1', status='draft',
+            additional_notes=json.dumps(payload, ensure_ascii=False),
         )
 
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
+    def _submit(self, user, doc):
+        self.client.force_authenticate(user=user)
+        return self.client.post(f'/api/documents/{doc.id}/submit/', {'designated_pl_loginid': self.pl_user.loginid}, format='json')
+
+    def test_unapplied_filter_row_rejected(self):
+        r = self._submit(self.requester, self._doc('O'))
         self.assertEqual(r.status_code, 400, r.content)
-        self.assertEqual(doc.status, 'under_review', '재현 전제: 확인 대기 중엔 status가 아직 안 바뀐다')
+        self.assertIn('공유 필터', r.data['error'])
 
-    def test_reset_rejected_while_withdraw_request_awaiting_confirmation(self):
-        """철회 요청 확인 대기 중(status는 여전히 under_review)에도 초기화를 막아야 한다."""
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')], status='under_review')
-        j_step = ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
+    def test_x_without_not_proceeding_is_rejected(self):
+        r = self._submit(self.requester, self._doc('X', '기등록'))
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn('공유 필터', r.data['error'])
 
-        self.client.force_authenticate(user=self.j_user)
-        r = self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {
-            'table': 'J', 'filter_id': fs.id,
-        }, format='json')
+    def test_applied_filter_row_passes(self):
+        r = self._submit(self.requester, self._doc('X', '미진행'))
         self.assertEqual(r.status_code, 200, r.content)
 
-        WithdrawRequest.objects.create(
-            document=doc, requester_name='요청자', reason='철회 사유',
-            round=1, state='requested', target_step_ids=[j_step.id],
-        )
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_reset_role_gate_matches_apply(self):
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-        self.client.force_authenticate(user=self.o_user)
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 403, r.content)
-
-    def test_reset_rejected_when_document_not_in_progress(self):
-        fs = LayerFilterSet.objects.create(table='J', label='f1', words={'sp': ['SP01'], 'sd': [], 'pp': []})
-        doc = self._make_doc(jayer_rows=[self._row(sp='SP01')])
-        ApprovalStep.objects.create(document=doc, agent='J', round=1, action='pending')
-        self.client.force_authenticate(user=self.j_user)
-        self.client.post(f'/api/documents/{doc.id}/apply-layer-filter/', {'table': 'J', 'filter_id': fs.id}, format='json')
-        doc.status = 'approved'
-        doc.save(update_fields=['status'])
-        r = self.client.post(f'/api/documents/{doc.id}/reset-layer-filter/', {'table': 'J'}, format='json')
-        self.assertEqual(r.status_code, 400, r.content)
+    def test_master_is_exempt(self):
+        r = self._submit(self.master, self._doc('O'))
+        self.assertEqual(r.status_code, 200, r.content)
 
 
 class LayerDriftPurposeExclusionTest(TestCase):
@@ -9495,9 +9748,10 @@ class ShouldSkipRStageTest(TestCase):
             self._make_rejection(doc, agent, detail={'line': 'L1'}, jayer_rows=[{'id': 'j1'}])
             self.assertTrue(self.viewset._should_skip_r_stage(doc), f'agent={agent}')
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자 반려는 rejected_agent='PA'(제품 후결자)
     def test_extra_post_approver_reject_unchanged_skips(self):
         doc = self._make_doc(detail={'line': 'L1'})
-        self._make_rejection(doc, 'RA', detail={'line': 'L1'}, rejected_by_loginid='extra_ra')
+        self._make_rejection(doc, 'PA', detail={'line': 'L1'}, rejected_by_loginid='extra_ra')
         self.assertTrue(self.viewset._should_skip_r_stage(doc))
 
     def test_line_to_process_id_change_blocks_skip(self):
@@ -9672,6 +9926,42 @@ class RSkipStageIntegrationTest(TestCase):
         self.assertNotIn('R', teams, f'R 이 없던 회차의 반려 메일은 TE_R 에 가지 않아야 한다: {teams}')
         self.assertIn('J', teams, '아직 합의하지 않은 J 팀은 반려 메일을 받아야 한다')
 
+    # claude 수정 (2026-11-27): CC 적용 여부만 바꿔 재상신하면 R·O 재합의를 생략하는지 고정(사용자 결정)
+    def test_cc_only_change_skips_r_and_o_on_resubmit(self):
+        detail = {'line': 'L1', 'process_id': 'PID-1', 'mshot_change_cc': 'not_exists'}
+        doc = self._make_doc(detail, [{'id': 'j1', 'pp': 'NORMAL'}], [{'id': 'o1', 'st': 'O'}])
+        self._submit_and_reach_zone3(doc)
+        self.client.force_authenticate(user=self.o_user)
+        r = self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'O'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'O'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self._claim_and_reject('J', self.j_user, doc)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+
+        # 요청자가 편집 화면에서 CC 적용 여부만 바꿔 저장 — R 합의 이력이 있어도 잠기지 않는다
+        payload = self._json.loads(doc.additional_notes)
+        payload['detail']['mshot_change_cc'] = 'exists'
+        self.client.force_authenticate(user=self.requester)
+        r = self.client.patch(f'/api/documents/{doc.id}/',
+                              {'additional_notes': self._json.dumps(payload, ensure_ascii=False)}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+        self._resubmit(doc)
+        doc.refresh_from_db()
+        self.assertEqual(doc.r_skip_round, 2, 'CC 적용 여부만 바뀐 재상신은 R 을 생략해야 한다')
+
+        self.client.force_authenticate(user=self.pl_user)
+        r = self.client.post(f'/api/documents/{doc.id}/peer-approve/', {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        agents = set(ApprovalStep.objects.filter(document=doc, round=2).values_list('agent', flat=True))
+        self.assertNotIn('R', agents)
+        self.assertNotIn('RS', agents)
+        self.assertNotIn('O', agents, 'CC 적용 여부만 바뀌면 이미 합의한 O 도 다시 거치지 않아야 한다')
+        self.assertIn('J', agents)
+        self.assertIn('P', agents)
+
     def test_o_reject_changed_map_info_keeps_r_on_resubmit(self):
         detail = {'line': 'L1', 'process_id': 'PID-1', 'map_type': 'NEW'}
         jayer_rows = [{'id': 'j1', 'pp': 'NORMAL'}]
@@ -9737,6 +10027,15 @@ class LayerRowsContentSameTest(TestCase):
 
     def test_empty_and_none_are_same(self):
         self.assertTrue(self._same(None, []))
+
+    # claude 수정 (2026-11-30): J/O '최신값 다시 불러오기'로 id·updated 만 바뀐 표는 같은 내용으로 본다
+    def test_id_only_is_same(self):
+        reloaded = [{**r, 'id': f'new-{r["id"]}'} for r in self.ROWS]
+        self.assertTrue(self._same(self.ROWS, reloaded))
+
+    def test_updated_only_is_same(self):
+        touched = [{**r, 'updated': '26.11.30'} for r in self.ROWS]
+        self.assertTrue(self._same(self.ROWS, touched))
 
 
 @override_settings(POST_APPROVER_LOGINID='')
@@ -9852,6 +10151,17 @@ class RSkipNonContentChangeIntegrationTest(TestCase):
         self._resubmit(doc)
         doc.refresh_from_db()
         self.assertEqual(doc.r_skip_round, 2)
+
+    # claude 수정 (2026-11-30): '최신값 다시 불러오기'로 행 id·updated 만 바뀌고 내용이 같으면 R 생략 유지
+    def test_resubmit_skips_r_when_rows_reloaded_with_new_ids_same_content(self):
+        def mutate(notes):
+            notes['jayerRows'] = [{**r, 'id': f'reload-{r["id"]}', 'updated': '26.11.30', 'loaded': True}
+                                  for r in notes['jayerRows']]
+        doc = self._round1_j_reject()
+        self._save(doc, mutate)
+        self._resubmit(doc)
+        doc.refresh_from_db()
+        self.assertEqual(doc.r_skip_round, 2, '행 id·updated 만 바뀌었으면 R 생략으로 표시돼야 한다')
 
     def test_resubmit_creates_r_when_jayer_content_changed(self):
         def mutate(notes):
@@ -9993,15 +10303,24 @@ class ShouldSkipOStageTest(TestCase):
         self._snapshot(doc, 1, 'P')
         self.assertFalse(self.viewset._should_skip_o_stage(doc, 2))
 
+    # claude 수정 (2026-11-30): 비교 구간에서 Jayer 를 빼고 Partial Shot·TBV/TLV 를 넣었다(사용자 결정)
     def test_compared_section_change_blocks_skip(self):
         cases = {
-            'jayer': ({'jayer': [{'id': 'j1', 'pp': 'A'}]}, {'jayer': [{'id': 'j1', 'pp': 'B'}]}),
             'oayer': ({'oayer': [{'id': 'o1', 'st': 'O'}]}, {'oayer': [{'id': 'o1', 'st': 'X'}]}),
             'map_info': ({'detail': {'map_type': 'NEW'}}, {'detail': {'map_type': 'CLONE'}}),
+            'partial_shot': ({'detail': {'partial_shot': 'O'}}, {'detail': {'partial_shot': 'X'}}),
+            'tbvtlv': ({'detail': {'tbvtlv_thickness': 'TBV'}}, {'detail': {'tbvtlv_thickness': 'TLV'}}),
         }
         for name, (snap_kw, doc_kw) in cases.items():
             doc = self._round1_o_approved_rejected_by('P', snap_kw=snap_kw, doc_kw=doc_kw)
             self.assertFalse(self.viewset._should_skip_o_stage(doc, 2), name)
+
+    def test_jayer_only_change_still_skips(self):
+        """(2026-11-30) Jayer 는 J팀 내용이라 O 생략 비교 대상이 아니다 — Jayer 만 바뀌면 O 를 다시 거치지 않는다."""
+        doc = self._round1_o_approved_rejected_by(
+            'P', snap_kw={'jayer': [{'id': 'j1', 'pp': 'A'}]}, doc_kw={'jayer': [{'id': 'j1', 'pp': 'B'}]},
+        )
+        self.assertTrue(self.viewset._should_skip_o_stage(doc, 2))
 
     def test_uncompared_section_change_still_skips(self):
         """의뢰 상세 line~process_id·Backbone 은 O 의 비교 대상이 아니다."""
@@ -10019,12 +10338,13 @@ class ShouldSkipOStageTest(TestCase):
         self._snapshot(doc, 2, 'R')
         self.assertTrue(self.viewset._should_skip_o_stage(doc, 3))
 
+    # claude 수정 (2026-11-30): 행 id 는 비교에서 빠졌으므로(LAYER_ROW_NON_CONTENT_KEYS) 내용(sp)이 다른 행으로 픽스처 변경
     def test_walks_back_but_compares_with_round_o_approved(self):
         """비교 기준은 O 가 합의한 회차의 스냅샷이다 — 중간 회차와 같아도 그 회차와 다르면 재합의."""
-        doc = self._round1_o_approved_rejected_by('P', snap_kw={'oayer': [{'id': 'o1'}]},
-                                                  doc_kw={'oayer': [{'id': 'o2'}]})
+        doc = self._round1_o_approved_rejected_by('P', snap_kw={'oayer': [{'id': 'o1', 'sp': 'S1'}]},
+                                                  doc_kw={'oayer': [{'id': 'o2', 'sp': 'S2'}]})
         self._step(doc, 'R', 'rejected', 2)
-        self._snapshot(doc, 2, 'R', oayer=[{'id': 'o2'}])
+        self._snapshot(doc, 2, 'R', oayer=[{'id': 'o2', 'sp': 'S2'}])
         self.assertFalse(self.viewset._should_skip_o_stage(doc, 3))
 
     def test_missing_snapshot_does_not_skip(self):
@@ -10230,8 +10550,10 @@ class OSkipStageIntegrationTest(TestCase):
 
 
 @override_settings(POST_APPROVER_LOGINID='')
+# claude 수정 (2026-11-30): 재개 = 중단 전 상태 유지 + 합의한 J/O 는 자기 화면 내용이 바뀌었을 때만 대기중(사용자 결정)
 class OSkipPauseResumeTest(TestCase):
-    """중단→재개 시 이미 합의한 O 를 유지하는지(Case U) — 비교 기준은 중단 확정 시점 스냅샷."""
+    """중단→재개는 중단 전 상태를 그대로 이어 간다. 합의한 J·O 는 자기 화면 내용(J: Jayer 표 /
+    O: Oayer 표·Partial Shot·TBV/TLV)이 중단 확정 시점 스냅샷과 달라졌을 때만 대기중으로 돌아간다."""
 
     def setUp(self):
         from rest_framework.test import APIClient
@@ -10241,12 +10563,14 @@ class OSkipPauseResumeTest(TestCase):
         self.j_user = UserProfile.objects.create(loginid='osp_j', mail='osp_j@c.com', role='TE_J', username='J담당')
         self.o_user = UserProfile.objects.create(loginid='osp_o', mail='osp_o@c.com', role='TE_O', username='O담당')
         self.o_user2 = UserProfile.objects.create(loginid='osp_o2', mail='osp_o2@c.com', role='TE_O', username='O팀원')
-        payload = {'detail': {'map_type': 'NEW'}, 'jayerRows': [{'id': 'j1'}], 'oayerRows': [{'id': 'o1', 'st': 'O'}]}
+        payload = {'detail': {'map_type': 'NEW', 'partial_shot': 'O'},
+                   'jayerRows': [{'id': 'j1'}], 'oayerRows': [{'id': 'o1', 'st': 'O'}]}
         self.doc = RequestDocument.objects.create(
             title='osp', requester=self.author, requester_name='의뢰자', requester_email='osp_a@c.com',
             requester_department='d', product_name='p', status='under_review',
             additional_notes=json.dumps(payload, ensure_ascii=False),
         )
+        self.users = {'P': self.p_user, 'J': self.j_user, 'O': self.o_user}
         for agent, action, user in (('PL', 'approved', self.author), ('R', 'approved', None),
                                     ('P', 'pending', self.p_user), ('J', 'approved', self.j_user),
                                     ('O', 'approved', self.o_user)):
@@ -10263,59 +10587,97 @@ class OSkipPauseResumeTest(TestCase):
 
     def _pause(self):
         self._post(self.author, 'request-pause', {'reason': '사유'})
-        self._post(self.p_user, 'confirm-pause', {'agent': 'P'})
+        pr = PauseRequest.objects.get(document=self.doc, state='requested')
+        for step in ApprovalStep.objects.filter(id__in=pr.target_step_ids):
+            self._post(self.users[step.agent], 'confirm-pause', {'step_id': step.id})
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.status, 'pause')
 
-    def _o_step(self):
-        return ApprovalStep.objects.get(document=self.doc, agent='O', round=1)
+    def _edit(self, mutate):
+        payload = json.loads(self.doc.additional_notes)
+        mutate(payload)
+        self.doc.additional_notes = json.dumps(payload, ensure_ascii=False)
+        self.doc.save()
+
+    def _step(self, agent):
+        return ApprovalStep.objects.get(document=self.doc, agent=agent, round=1)
 
     def _resume_mail_recipients(self):
         return [m for n in MailNotification.objects.filter(event_type='pause_resumed') for m in n.recipients]
+
+    def test_pause_targets_include_agreed_steps_in_same_zone(self):
+        """중단 확인 대상 = 같은 구역(3구역)의 검토중 P + 이미 합의한 J·O(이번 회차). 이전 구역 PL·R 은 아니다."""
+        self._post(self.author, 'request-pause', {'reason': '사유'})
+        pr = PauseRequest.objects.get(document=self.doc, state='requested')
+        agents = sorted(ApprovalStep.objects.filter(id__in=pr.target_step_ids).values_list('agent', flat=True))
+        self.assertEqual(agents, ['J', 'O', 'P'])
 
     def test_confirm_pause_stores_snapshot(self):
         self._pause()
         pr = PauseRequest.objects.get(document=self.doc, state='confirmed')
         self.assertEqual(pr.content_snapshot, self.doc.additional_notes)
 
-    def test_unchanged_resume_keeps_o_approved_and_skips_o_mail(self):
+    def test_unchanged_resume_keeps_every_state(self):
         self._pause()
         self._post(self.author, 'resume')
-        o = self._o_step()
-        self.assertEqual(o.action, 'approved')
-        self.assertEqual(o.assignee_id, self.o_user.id, '유지된 O 는 담당자도 그대로여야 한다')
-        j = ApprovalStep.objects.get(document=self.doc, agent='J', round=1)
-        self.assertEqual(j.action, 'pending', '같은 구역의 다른 합의(J)는 기존처럼 초기화')
+        for agent, user in (('J', self.j_user), ('O', self.o_user)):
+            step = self._step(agent)
+            self.assertEqual(step.action, 'approved', f'{agent} 합의는 그대로여야 한다')
+            self.assertEqual(step.assignee_id, user.id)
+        p = self._step('P')
+        self.assertEqual((p.action, p.assignee_id), ('pending', self.p_user.id), '검토중 P 는 검토중 그대로')
         recipients = self._resume_mail_recipients()
-        self.assertTrue(recipients, '재개 알림 자체는 발송돼야 한다')
-        self.assertNotIn('osp_o@c.com', recipients)
-        self.assertNotIn('osp_o2@c.com', recipients)
+        self.assertIn('osp_p@c.com', recipients)
+        self.assertIn('osp_o@c.com', recipients, '같은 구역 합의 팀도 재개 알림을 받는다(중단 요청 메일과 같은 범위)')
 
-    def test_changed_oayer_resume_resets_o(self):
+    def test_changed_oayer_resume_resets_only_o(self):
         self._pause()
-        payload = json.loads(self.doc.additional_notes)
-        payload['oayerRows'][0]['st'] = 'X'
-        self.doc.additional_notes = json.dumps(payload, ensure_ascii=False)
-        self.doc.save()
+        self._edit(lambda d: d['oayerRows'][0].update(st='X'))
         self._post(self.author, 'resume')
-        o = self._o_step()
+        o = self._step('O')
         self.assertEqual(o.action, 'pending')
         self.assertIsNone(o.assignee_id)
+        self.assertTrue(o.was_involved)
+        self.assertEqual(self._step('J').action, 'approved', 'J 내용은 그대로라 J 합의는 유지')
 
-    def test_legacy_pause_without_snapshot_resets_o(self):
+    def test_changed_partial_shot_during_pause_resets_o(self):
+        self._pause()
+        self._edit(lambda d: d['detail'].update(partial_shot='X'))
+        self._post(self.author, 'resume')
+        self.assertEqual(self._step('O').action, 'pending')
+        self.assertEqual(self._step('J').action, 'approved')
+
+    def test_changed_jayer_resume_resets_only_j(self):
+        self._pause()
+        self._edit(lambda d: d['jayerRows'][0].update(pp='CHANGED'))
+        self._post(self.author, 'resume')
+        j = self._step('J')
+        self.assertEqual((j.action, j.assignee_id, j.was_involved), ('pending', None, True))
+        self.assertEqual(self._step('O').action, 'approved', 'O 화면 내용은 그대로라 O 합의는 유지')
+
+    def test_reset_o_is_still_a_withdraw_target(self):
+        """내용 변경으로 대기중이 된 O 도 관여한 팀이라 철회 확인 대상이다(담당자가 비워져도)."""
+        self._pause()
+        self._edit(lambda d: d['oayerRows'][0].update(st='X'))
+        self._post(self.author, 'resume')
+        self._post(self.author, 'withdraw', {'reason': '불필요'})
+        wr = WithdrawRequest.objects.get(document=self.doc)
+        self.assertIn(self._step('O').id, wr.target_step_ids)
+
+    def test_legacy_pause_without_snapshot_resets_agreed_j_and_o(self):
         self._pause()
         PauseRequest.objects.filter(document=self.doc).update(content_snapshot='')
         self._post(self.author, 'resume')
-        self.assertEqual(self._o_step().action, 'pending')
+        self.assertEqual(self._step('O').action, 'pending')
+        self.assertEqual(self._step('J').action, 'pending')
+        self.assertEqual(self._step('P').assignee_id, self.p_user.id, '검토중 P 는 그대로')
 
 
-# claude 수정 (2026-11-05): Partial Shot 잠금(O 합의 이력, MASTER 예외) 회귀 테스트 — 발견 보고 A3·B1·B2 고정
+# claude 수정 (2026-11-30): Partial Shot 잠금 폐지(사용자 결정) — 언제든 수정 가능, 대신 합의한 O 는 대기중으로
 @override_settings(POST_APPROVER_LOGINID='')
 class PartialShotLockTest(TestCase):
-    """지난 회차를 포함해 O 가 한 번이라도 합의했으면 Partial Shot 은 MASTER 외에는 바꿀 수 없다.
-
-    진행 중 변경 버튼(`partial-shot` API)과 편집 화면 저장(`PATCH /documents/`) 모두 같은 규칙이다.
-    """
+    """Partial Shot 은 O 합의 뒤에도 바꿀 수 있다(2026-11-05 잠금 폐지). 진행 중 변경 버튼으로 바꾸면
+    이번 회차 합의한 O 가 대기중으로 돌아가고, 반려 후 재상신 O 생략(Case U) 비교에도 들어간다."""
 
     def setUp(self):
         from rest_framework.test import APIClient
@@ -10362,78 +10724,68 @@ class PartialShotLockTest(TestCase):
         return self.client.patch(f'/api/documents/{self.doc.id}/',
                                  {'additional_notes': json.dumps(notes, ensure_ascii=False)}, format='json')
 
-    def _locked_flag(self, user):
-        self.client.force_authenticate(user=user)
-        return self.client.get(f'/api/documents/{self.doc.id}/').data['partial_shot_locked']
-
     def _saved(self):
         self.doc.refresh_from_db()
         return json.loads(self.doc.additional_notes)['detail']['partial_shot']
 
-    def test_api_open_before_o_approval(self):
-        self._to_zone3()
-        self.assertFalse(self._locked_flag(self.req))
-        self._post(self.req, 'partial-shot', {'value': 'X'})
-        self.assertEqual(self._saved(), 'X')
+    def _o(self, round_no=1):
+        return ApprovalStep.objects.get(document=self.doc, agent='O', round=round_no)
 
-    def test_api_locked_after_o_approval_in_same_round_but_master_allowed(self):
+    def test_detail_response_has_no_lock_flag(self):
+        self.client.force_authenticate(user=self.req)
+        self.assertNotIn('partial_shot_locked', self.client.get(f'/api/documents/{self.doc.id}/').data)
+
+    def test_api_open_before_o_approval_keeps_o_pending(self):
+        self._to_zone3()
+        r = self._post(self.req, 'partial-shot', {'value': 'X'})
+        self.assertFalse(r.data.get('o_reset', False))
+        self.assertEqual(self._saved(), 'X')
+        self.assertEqual(self._o().action, 'pending')
+
+    def test_api_after_o_approval_resets_o_and_notifies_o_team(self):
         self._to_zone3()
         self._act('O', 'approve')
-        self._post(self.req, 'partial-shot', {'value': 'X'}, expect=400)
+        MailNotification.objects.all().delete()
+        r = self._post(self.req, 'partial-shot', {'value': 'X'})
+        self.assertTrue(r.data['o_reset'])
+        self.assertEqual(self._saved(), 'X')
+        o = self._o()
+        self.assertEqual((o.action, o.assignee_id, o.acted_by_id, o.was_involved), ('pending', None, None, True))
+        arrivals = [m for n in MailNotification.objects.filter(event_type='stage_arrival') for m in n.recipients]
+        self.assertIn('psl_o@c.com', arrivals)
+
+    def test_master_change_after_o_approval_also_resets_o(self):
+        self._to_zone3()
+        self._act('O', 'approve')
         self._post(self.master, 'partial-shot', {'value': 'X'})
-        self.assertEqual(self._saved(), 'X', 'MASTER 는 O 합의 뒤에도 바꿀 수 있어야 한다')
+        self.assertEqual(self._o().action, 'pending')
 
-    def test_api_locked_in_o_skipped_round(self):
-        """A3 — O 생략 회차는 O step 이 없어도 지난 회차 O 합의 이력으로 잠긴다."""
-        self._o_approved_then_p_rejected()
-        self._post(self.req, 'resubmit', {'designated_pl_loginid': self.pl.loginid})
-        self._post(self.pl, 'peer-approve')
-        self.assertTrue(self.doc.is_o_skipped(2))
-        self.assertTrue(self._locked_flag(self.req))
-        self.assertFalse(self._locked_flag(self.master))
-        self._post(self.req, 'partial-shot', {'value': 'X'}, expect=400)
-        self.assertEqual(self._saved(), 'O')
-
-    def test_form_edit_locked_after_reject(self):
-        """B1 — 반려 후 편집 화면 저장에서 Partial Shot 만 막고, 다른 수정은 그대로 허용한다."""
+    def test_form_edit_after_reject_is_allowed_and_o_is_not_skipped(self):
+        """반려 후 편집에서 Partial Shot 을 바꾸면 재상신 때 O 를 생략하지 않는다(Case U 비교에 포함)."""
         self._o_approved_then_p_rejected()
         r = self._patch_partial_shot(self.req, 'X')
-        self.assertEqual(r.status_code, 400, r.content)
-        r = self._patch_partial_shot(self.req, 'O')
-        self.assertEqual(r.status_code, 200, '값이 같으면 저장은 막지 않는다')
-        r = self._patch_partial_shot(self.master, 'X')
         self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(self._saved(), 'X')
+        from .views import RequestDocumentViewSet
+        self.doc.refresh_from_db()
+        self.assertFalse(RequestDocumentViewSet()._should_skip_o_stage(self.doc, 2))
+        r = self._patch_partial_shot(self.req, 'O')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.doc.refresh_from_db()
+        self.assertTrue(RequestDocumentViewSet()._should_skip_o_stage(self.doc, 2), '값을 되돌리면 다시 생략 대상')
 
-    def test_form_edit_locked_during_pause(self):
-        """B2 — 중단 후 편집 화면 저장도 막는다."""
+    def test_form_edit_during_pause_is_allowed(self):
         self._to_zone3()
         self._act('O', 'approve')
         self._post(self.req, 'request-pause', {'reason': '사유'})
-        # claude 수정 (2026-11-22): 확인 대상은 관여한 팀만(대기중 팀 제외) — 대상이 없으면 요청 즉시 pause
         pr = PauseRequest.objects.get(document=self.doc)
-        for agent in ApprovalStep.objects.filter(id__in=pr.target_step_ids).values_list('agent', flat=True):
-            self._post(self.users[agent], 'confirm-pause', {'agent': agent})
+        for step in ApprovalStep.objects.filter(id__in=pr.target_step_ids):
+            self._post(self.users.get(step.agent, self.master), 'confirm-pause', {'step_id': step.id})
         self.doc.refresh_from_db()
         self.assertEqual(self.doc.status, 'pause')
         r = self._patch_partial_shot(self.req, 'X')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_lock_survives_later_o_rejection(self):
-        """O 가 나중 회차에 반려해도 잠금은 풀리지 않는다(사용자 결정 (가))."""
-        self._o_approved_then_p_rejected()
-        # 2회차에 O 본인이 반려한 상태를 만든다(가장 최근 O 판단이 반려)
-        ApprovalStep.objects.create(document=self.doc, agent='O', action='rejected', round=2)
-        r = self._patch_partial_shot(self.req, 'X')
-        self.assertEqual(r.status_code, 400, r.content)
-
-    def test_draft_and_approved_are_not_locked(self):
-        ApprovalStep.objects.create(document=self.doc, agent='O', action='approved', round=1)
-        self.assertFalse(self._locked_flag(self.req), 'draft 는 잠금 대상 상태가 아니다')
-        self.doc.status = 'approved'
-        self.doc.save()
-        r = self._patch_partial_shot(self.master, 'X')
-        self.assertEqual(r.status_code, 200, '승인 완료 문서도 MASTER 는 수정할 수 있다(B4)')
+        self.assertEqual(r.status_code, 200, r.content)
+        self._post(self.req, 'resume')
+        self.assertEqual(self._o().action, 'pending', '중단 중 바뀐 Partial Shot 은 재개 때 O 를 대기중으로 돌린다')
 
 
 class OverseasScopeTest(TestCase):
@@ -10622,12 +10974,28 @@ class MapInfoLockedFieldCoverageTest(TestCase):
         res = self._patch_detail(doc, base, {'mshot_change': '수정'})
         self.assertEqual(res.status_code, 400, res.content)
 
-    def test_mshot_change_cc_is_rejected_when_locked(self):
-        """이 테스트가 실패한다면 MAP_INFO_FIELDS 에서 'mshot_change_cc' 가 다시 빠진 것이다."""
+    # claude 수정 (2026-11-27): CC 적용 여부는 R 검토 대상이 아니라 잠금에서 제외(사용자 결정) — 400 → 200 으로 기대값 변경
+    def test_mshot_change_cc_is_allowed_when_locked(self):
+        """CC 적용 여부(mshot_change_cc)는 MAP 정보 잠금 대상이 아니다 — R 합의 후에도 바꿀 수 있다."""
         base = {'mshot_change': '없음', 'mshot_change_cc': 'not_exists'}
         doc = self._make_locked_doc(base)
         res = self._patch_detail(doc, base, {'mshot_change_cc': 'exists'})
-        self.assertEqual(res.status_code, 400, res.content)
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_mshot_change_cc_stays_in_map_info_fields(self):
+        """잠금·재합의에서만 빠질 뿐 StepMap 소유 필드 목록(mapInfoDefaults 와 같은 키)에는 남아 있어야 한다."""
+        self.assertIn('mshot_change_cc', RequestDocument.MAP_INFO_FIELDS)
+        self.assertNotIn('mshot_change_cc', RequestDocument.MAP_INFO_REVIEWED_FIELDS)
+        self.assertEqual(
+            set(RequestDocument.MAP_INFO_REVIEWED_FIELDS) | {'mshot_change_cc'},
+            set(RequestDocument.MAP_INFO_FIELDS),
+        )
+
+    def test_mshot_change_cc_change_keeps_o_review_same(self):
+        """CC 적용 여부만 바뀌면 O 재합의 생략 비교에서 '같다'로 판정돼야 한다."""
+        prev = {'detail': {'mshot_change_cc': 'not_exists'}, 'jayerRows': [], 'oayerRows': []}
+        changed = {'detail': {'mshot_change_cc': 'exists'}, 'jayerRows': [], 'oayerRows': []}
+        self.assertTrue(RequestDocument.o_review_content_same(prev, changed))
 
     # claude 수정 (2026-11-10): '숫자 확인 필수' 사진(num_check_images) 잠금·O 재합의 비교 회귀 테스트
     def test_num_check_images_is_rejected_when_locked(self):
@@ -10760,9 +11128,10 @@ class MapInfoLockAfterApprovalHistoryTest(TestCase):
         ApprovalStep.objects.create(document=doc, agent='RA', action='approved', round=1, assignee=self.fixed_ra)
         self.assertTrue(doc_permissions.map_info_locked(doc))
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가 후결자 단계는 agent='PA'(제품 후결자)
     def test_not_locked_by_extra_post_approver_approval(self):
         doc = self._doc()
-        ApprovalStep.objects.create(document=doc, agent='RA', action='approved', round=1, assignee=self.extra_ra)
+        ApprovalStep.objects.create(document=doc, agent='PA', action='approved', round=1, assignee=self.extra_ra)
         self.assertFalse(doc_permissions.map_info_locked(doc))
 
     def test_detail_response_exposes_lock_flag(self):
@@ -10943,6 +11312,216 @@ class MapInfoLockLegacyBackfillTest(TestCase):
         saved = RequestDocument.objects.get(pk=doc.pk).get_detail()['detail']
         self.assertNotIn('prodc_scope', saved)
         self.assertNotIn('map_change_reason', saved)
+
+
+# claude 수정 (2026-11-30): MAP 잠금 문서에서 J/O 다시 불러오기로 PP 판정이 바뀐 경우 숫자 확인 변경 허용 검증
+class MapInfoLockNumCheckReloadTest(TestCase):
+    """R 합의 이력으로 MAP 정보가 잠긴 문서에서 J/O 표 PP 가 바뀌어(최신값 다시 불러오기) 숫자 확인 판정
+    (MAP 목적 NEW + PP 에 'pppp')이 달라지면 숫자 확인 3개 필드 변경만 허용한다. 그 밖의 변경은 계속 400."""
+
+    BASE = {'request_purpose': '신규', 'map_type': 'NEW', 'line': 'line1', 'process_id': 'P1'}
+    APPLIES = {'num_check': '해당 있음', 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']}
+    NONE = {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []}
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.author = UserProfile.objects.create(loginid='mlnc_a', mail='mlnc_a@company.com', role='NONE')
+
+    @staticmethod
+    def _notes(detail, pp):
+        return {'detail': detail, 'jayerRows': [{'id': 'j1', 'sp': 'S1', 'pp': pp, 'st': 'O'}],
+                'oayerRows': [], 'bbRows': []}
+
+    def _locked_doc(self, saved_detail, pp):
+        doc = RequestDocument.objects.create(
+            title='숫자 확인 잠금 예외', requester=self.author, requester_name='작성자',
+            requester_email='mlnc_a@company.com', requester_department='개발팀',
+            product_name='PROD-1', status='rejected',
+            additional_notes=json.dumps(self._notes(saved_detail, pp), ensure_ascii=False),
+        )
+        ApprovalStep.objects.create(document=doc, agent='R', action='approved', round=1)
+        return doc
+
+    def _patch(self, doc, detail, pp):
+        self.client.force_authenticate(user=self.author)
+        return self.client.patch(
+            f'/api/documents/{doc.id}/',
+            {'additional_notes': json.dumps(self._notes(detail, pp), ensure_ascii=False)}, format='json',
+        )
+
+    def test_pppp_removed_to_none_with_cleared_values_is_allowed(self):
+        doc = self._locked_doc({**self.BASE, **self.APPLIES}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.NONE}, 'RNEW')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_pppp_removed_but_values_kept_is_rejected(self):
+        doc = self._locked_doc({**self.BASE, **self.APPLIES}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES, 'num_check': '해당 없음'}, 'RNEW')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_pppp_added_to_applies_with_new_values_is_allowed(self):
+        doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'newpppp1')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_applies_without_pppp_is_rejected(self):
+        doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'R2')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_judgement_unchanged_value_edit_is_still_rejected(self):
+        """판정이 그대로(계속 PPPP 있음)면 원래부터 해당 있음이던 값은 계속 잠긴다."""
+        doc = self._locked_doc({**self.BASE, **self.APPLIES}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES, 'num_check_value': '13 이하'}, 'YPPPPY')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_map_type_not_new_is_rejected(self):
+        base = {**self.BASE, 'map_type': 'EXISTING'}
+        doc = self._locked_doc({**base, **self.NONE}, 'R1')
+        res = self._patch(doc, {**base, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_legacy_doc_without_num_check_key_is_rejected(self):
+        """숫자 확인 도입 전 문서는 화면이 판정하지 않으므로 예외도 적용하지 않는다."""
+        doc = self._locked_doc(dict(self.BASE), 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_saved_applies_without_value_can_choose_value(self):
+        """PPPP 가 생겨 '해당 있음'이 된 뒤 값을 고르기 전에 임시저장(자동저장)된 문서도 값을 고를 수 있다."""
+        doc = self._locked_doc({**self.BASE, 'num_check': '해당 있음', 'num_check_value': '', 'num_check_images': []},
+                               'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_saved_over_without_enough_images_can_add_images(self):
+        doc = self._locked_doc({**self.BASE, **self.APPLIES, 'num_check_images': ['a.png']}, 'XPPPPX')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES}, 'XPPPPX')
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_other_map_field_change_still_rejected_with_num_check_transition(self):
+        doc = self._locked_doc({**self.BASE, **self.NONE}, 'R1')
+        res = self._patch(doc, {**self.BASE, **self.APPLIES, 'map_change': '변경 있음'}, 'XPPPPX')
+        self.assertEqual(res.status_code, 400, res.content)
+
+
+# claude 수정 (2026-11-30): 숫자 확인 잠금 예외의 기준 = R 이 마지막으로 합의한 회차의 값 — 저장 후에도 계속 수정 가능한지 검증
+class MapInfoLockNumCheckBaselineTest(TestCase):
+    """기준값(`num_check_baseline`)이 있는 잠긴 문서: R 합의 회차의 숫자 확인 값과 비교한다.
+
+    재현 근거(2026-11-30): 저장본 기준이면 '9 이하'로 한 번 임시저장한 뒤 '13 이상'으로 바꾸는 저장이 400 이었다.
+    """
+
+    BASE = {'request_purpose': '신규', 'map_type': 'NEW', 'line': 'line1', 'process_id': 'P1'}
+    NONE = {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []}
+    UNDER = {'num_check': '해당 있음', 'num_check_value': '9 이하', 'num_check_images': []}
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.author = UserProfile.objects.create(loginid='mlnb_a', mail='mlnb_a@company.com', role='NONE')
+        self.client.force_authenticate(user=self.author)
+
+    @staticmethod
+    def _notes(num, pp):
+        return {'detail': {**MapInfoLockNumCheckBaselineTest.BASE, **num},
+                'jayerRows': [{'id': 'j1', 'sp': 'S1', 'pp': pp}], 'oayerRows': []}
+
+    def _doc(self, num, pp, status='rejected'):
+        doc = RequestDocument.objects.create(
+            title='기준값 테스트', requester=self.author, requester_name='작성자', requester_email='mlnb_a@company.com',
+            requester_department='개발팀', product_name='PROD-1', status=status,
+            additional_notes=json.dumps(self._notes(num, pp), ensure_ascii=False),
+        )
+        return doc
+
+    def _r_round(self, doc, rnd, num, pp, kind='reject'):
+        """rnd 회차에 R 합의 + 그 회차가 반려(또는 중단)로 끝난 스냅샷을 남긴다."""
+        ApprovalStep.objects.create(document=doc, agent='R', action='approved', round=rnd)
+        content = json.dumps(self._notes(num, pp), ensure_ascii=False)
+        if kind == 'reject':
+            RejectionSnapshot.objects.create(
+                document=doc, source_document_id=doc.id, title=doc.title, product_name=doc.product_name,
+                requester_name=doc.requester_name, requester_department=doc.requester_department, round=rnd,
+                rejected_at=timezone.now(), rejected_agent='P', rejected_by_loginid='system', additional_notes=content,
+            )
+        else:
+            PauseRequest.objects.create(document=doc, reason='중단', round=rnd, state='confirmed',
+                                        target_step_ids=[], confirmed_step_ids=[], content_snapshot=content)
+
+    def _patch(self, doc, num, pp):
+        return self.client.patch(f'/api/documents/{doc.id}/',
+                                 {'additional_notes': json.dumps(self._notes(num, pp), ensure_ascii=False)}, format='json')
+
+    def test_baseline_none_value_can_be_changed_after_saving_complete_value(self):
+        """R 이 '해당 없음'으로 합의 → PPPP 생김 → '9 이하' 저장 → '13 이상'+사진 2장으로 다시 저장 → 다시 '9 이하'."""
+        doc = self._doc(self.NONE, 'R_OLD')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        self.assertEqual(self._patch(doc, self.UNDER, 'X_PPPP').status_code, 200)
+        over = {'num_check': '해당 있음', 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']}
+        res = self._patch(doc, over, 'X_PPPP')
+        self.assertEqual(res.status_code, 200, res.content)
+        res = self._patch(doc, {**over, 'num_check_images': ['a.png', 'b.png', 'c.png']}, 'X_PPPP')
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._patch(doc, self.UNDER, 'X_PPPP').status_code, 200)
+
+    def test_baseline_from_pause_snapshot(self):
+        doc = self._doc(self.NONE, 'R_OLD', status='pause')
+        self._r_round(doc, 1, self.NONE, 'R_OLD', kind='pause')
+        self.assertEqual(doc.num_check_baseline()['num_check'], '해당 없음')
+        self.assertEqual(self._patch(doc, self.UNDER, 'X_PPPP').status_code, 200)
+        self.assertEqual(self._patch(doc, {**self.UNDER, 'num_check_value': '13 이상',
+                                           'num_check_images': ['a.png', 'b.png']}, 'X_PPPP').status_code, 200)
+
+    def test_baseline_applies_other_value_is_rejected(self):
+        """R 이 PPPP 상태로 '9 이하'에 합의했으면 다른 값으로 바꿀 수 없다."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.UNDER, 'X_PPPP')
+        res = self._patch(doc, {**self.UNDER, 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']},
+                          'Y_PPPP')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_baseline_applies_restore_after_removed_is_allowed(self):
+        """PPPP 빠짐(해당 없음·값 삭제로 저장) → PPPP 다시 생김 → R 합의 값 그대로 되살리면 허용, 다른 값은 거부."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.UNDER, 'X_PPPP')
+        self.assertEqual(self._patch(doc, self.NONE, 'R_NEW').status_code, 200)
+        other = {**self.UNDER, 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']}
+        self.assertEqual(self._patch(doc, other, 'Z_PPPP').status_code, 400)
+        self.assertEqual(self._patch(doc, self.UNDER, 'Z_PPPP').status_code, 200)
+
+    def test_baseline_uses_latest_r_approved_round(self):
+        """1회차 R 합의('해당 없음') 뒤 2회차 R 합의('해당 있음 9 이하')면 2회차가 기준이다."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        self._r_round(doc, 2, self.UNDER, 'X_PPPP')
+        self.assertEqual(doc.num_check_baseline()['num_check_value'], '9 이하')
+        res = self._patch(doc, {**self.UNDER, 'num_check_value': '13 이상', 'num_check_images': ['a.png', 'b.png']},
+                          'X_PPPP')
+        self.assertEqual(res.status_code, 400, res.content)
+
+    def test_round_without_r_approval_is_not_baseline(self):
+        """R 이 반려한 회차의 스냅샷은 기준이 아니다(그 앞의 R 합의 회차가 기준)."""
+        doc = self._doc(self.UNDER, 'X_PPPP')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        ApprovalStep.objects.create(document=doc, agent='R', action='rejected', round=2)
+        RejectionSnapshot.objects.create(
+            document=doc, source_document_id=doc.id, title=doc.title, product_name=doc.product_name,
+            requester_name=doc.requester_name, requester_department=doc.requester_department, round=2,
+            rejected_at=timezone.now(), rejected_agent='R', rejected_by_loginid='r',
+            additional_notes=json.dumps(self._notes(self.UNDER, 'X_PPPP'), ensure_ascii=False),
+        )
+        self.assertEqual(doc.num_check_baseline()['num_check'], '해당 없음')
+
+    def test_detail_api_exposes_baseline_only_for_locked_doc(self):
+        doc = self._doc(self.NONE, 'R_OLD')
+        self._r_round(doc, 1, self.NONE, 'R_OLD')
+        res = self.client.get(f'/api/documents/{doc.id}/')
+        self.assertEqual(res.data['num_check_baseline'],
+                         {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []})
+        unlocked = self._doc(self.NONE, 'R_OLD', status='draft')
+        self.assertIsNone(self.client.get(f'/api/documents/{unlocked.id}/').data['num_check_baseline'])
 
 
 class FormOptionsLineProcessProductProcessIdTest(TestCase):
@@ -15161,3 +15740,549 @@ class RequestLogMiddlewareTest(TestCase):
         with patch('api.logging_utils.request_logger.info') as info:
             self.client.get('/api/documents/')
         info.assert_not_called()
+
+
+# claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터 서버 저장 API 검증
+class PersonalLayerFilterApiTest(TestCase):
+    """/api/personal-layer-filters/ — 사용자별 개인 J/O 필터·색상 필터 저장·조회·수정·삭제·전체 삭제·일괄 이전."""
+
+    URL = '/api/personal-layer-filters/'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.me = UserProfile.objects.create(loginid='me', mail='me@c.com', role='TE_J')
+        self.other = UserProfile.objects.create(loginid='other', mail='other@c.com', role='TE_J')
+        self.client.force_authenticate(user=self.me)
+
+    def _create(self, kind='filter', table='J', label='필터', words=None):
+        body = {'kind': kind, 'table': table, 'label': label, 'words': words if words is not None else {'sp': ['a']}}
+        return self.client.post(self.URL, body, format='json')
+
+    def test_create_fills_missing_word_fields_and_lists_only_mine(self):
+        r = self._create(label=' 내 필터 ', words={'sp': ['ABC']})
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()['label'], '내 필터')
+        self.assertEqual(r.json()['words'], {'sp': ['ABC'], 'sd': [], 'pp': []})
+        PersonalLayerFilter.objects.create(user=self.other, kind='filter', table='J', label='남의 것', words={})
+        self.assertEqual([f['label'] for f in self.client.get(self.URL).json()], ['내 필터'])
+
+    def test_list_filters_by_kind_and_table_in_creation_order(self):
+        self._create(kind='filter', table='J', label='J1')
+        self._create(kind='color', table='J', label='C1', words={'sp': [{'word': 'a', 'color': '#FF0000'}]})
+        self._create(kind='filter', table='O', label='O1')
+        self._create(kind='filter', table='J', label='J2')
+        labels = [f['label'] for f in self.client.get(self.URL, {'kind': 'filter', 'table': 'J'}).json()]
+        self.assertEqual(labels, ['J1', 'J2'])
+        self.assertEqual([f['label'] for f in self.client.get(self.URL, {'kind': 'color', 'table': 'J'}).json()], ['C1'])
+        self.assertEqual(self.client.get(self.URL, {'kind': 'xxx'}).status_code, 400)
+
+    def test_word_format_validation_by_kind(self):
+        self.assertEqual(self._create(words={'sp': [1]}).status_code, 400)
+        self.assertEqual(self._create(words={'zz': []}).status_code, 400)
+        self.assertEqual(self._create(words={'sp': 'abc'}).status_code, 400)
+        self.assertEqual(self._create(kind='color', words={'sp': ['abc']}).status_code, 400)
+        self.assertEqual(self._create(kind='color', words={'sp': [{'word': 'a', 'color': 1}]}).status_code, 400)
+        self.assertEqual(self._create(label='  ').status_code, 400)
+        self.assertEqual(self._create(kind='bad').status_code, 400)
+        self.assertEqual(self._create(table='X').status_code, 400)
+        self.assertEqual(PersonalLayerFilter.objects.count(), 0)
+
+    def test_no_length_or_count_limit(self):
+        long_label = '가' * 500
+        self.assertEqual(self._create(label=long_label).status_code, 201)
+        for i in range(15):
+            self.assertEqual(self._create(label=f'f{i}').status_code, 201)
+        self.assertEqual(PersonalLayerFilter.objects.filter(user=self.me).count(), 16)
+
+    def test_patch_updates_but_kind_table_are_fixed(self):
+        fid = self._create().json()['id']
+        r = self.client.patch(f'{self.URL}{fid}/', {'label': '새 이름', 'words': {'pp': ['X']}}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['words'], {'sp': [], 'sd': [], 'pp': ['X']})
+        self.assertEqual(self.client.patch(f'{self.URL}{fid}/', {'kind': 'color'}, format='json').status_code, 400)
+        self.assertEqual(self.client.patch(f'{self.URL}{fid}/', {'table': 'O'}, format='json').status_code, 400)
+        self.assertEqual(self.client.patch(f'{self.URL}{fid}/', {'words': {'sp': [3]}}, format='json').status_code, 400)
+
+    def test_cannot_touch_others_filter(self):
+        theirs = PersonalLayerFilter.objects.create(user=self.other, kind='filter', table='J', label='남의 것', words={})
+        self.assertEqual(self.client.get(f'{self.URL}{theirs.id}/').status_code, 404)
+        self.assertEqual(self.client.patch(f'{self.URL}{theirs.id}/', {'label': 'x'}, format='json').status_code, 404)
+        self.assertEqual(self.client.delete(f'{self.URL}{theirs.id}/').status_code, 404)
+        self.assertTrue(PersonalLayerFilter.objects.filter(pk=theirs.pk, label='남의 것').exists())
+
+    def test_delete_one(self):
+        fid = self._create().json()['id']
+        self.assertEqual(self.client.delete(f'{self.URL}{fid}/').status_code, 204)
+        self.assertFalse(PersonalLayerFilter.objects.filter(pk=fid).exists())
+
+    def test_clear_only_that_kind_table_of_mine(self):
+        self._create(kind='filter', table='J', label='지울 것')
+        self._create(kind='filter', table='O', label='O 남김')
+        self._create(kind='color', table='J', label='색 남김', words={})
+        PersonalLayerFilter.objects.create(user=self.other, kind='filter', table='J', label='남의 것', words={})
+        r = self.client.post(f'{self.URL}clear/', {'kind': 'filter', 'table': 'J'}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['deleted'], 1)
+        self.assertEqual(
+            sorted(PersonalLayerFilter.objects.values_list('label', flat=True)), ['O 남김', '남의 것', '색 남김'])
+        self.assertEqual(self.client.post(f'{self.URL}clear/', {'kind': 'filter'}, format='json').status_code, 400)
+
+    def test_import_appends_in_order_after_existing(self):
+        self._create(kind='color', table='O', label='기존', words={})
+        items = [
+            {'label': '첫째', 'words': {'sp': [{'word': 'a', 'color': '#111111'}]}},
+            {'label': '둘째', 'words': {'pp': [{'word': 'b', 'color': '#222222'}], 'sd': []}},
+        ]
+        r = self.client.post(f'{self.URL}import/', {'kind': 'color', 'table': 'O', 'items': items}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual([f['label'] for f in r.json()], ['기존', '첫째', '둘째'])
+        self.assertEqual(r.json()[2]['words'], {'sp': [], 'sd': [], 'pp': [{'word': 'b', 'color': '#222222'}]})
+        self.assertTrue(all(f.user_id == self.me.id for f in PersonalLayerFilter.objects.all()))
+
+    def test_import_is_all_or_nothing(self):
+        items = [{'label': '정상', 'words': {'sp': ['a']}}, {'label': '잘못', 'words': {'sp': [7]}}]
+        r = self.client.post(f'{self.URL}import/', {'kind': 'filter', 'table': 'J', 'items': items}, format='json')
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(PersonalLayerFilter.objects.count(), 0)
+        self.assertEqual(
+            self.client.post(f'{self.URL}import/', {'kind': 'filter', 'table': 'J', 'items': 'x'}, format='json').status_code,
+            400)
+
+    def test_unauthenticated_writes_rejected(self):
+        from rest_framework.test import APIClient
+        anon = APIClient()
+        self.assertIn(anon.post(self.URL, {'kind': 'filter', 'table': 'J', 'label': 'x', 'words': {}}, format='json').status_code,
+                      (401, 403))
+        self.assertIn(anon.post(f'{self.URL}import/', {'kind': 'filter', 'table': 'J', 'items': []}, format='json').status_code,
+                      (401, 403))
+        self.assertEqual(PersonalLayerFilter.objects.count(), 0)
+
+
+# claude 수정 (2026-11-30): 철회 확인 대상 '관여' 판정(사람이 판정·관여한 단계만)과 재개 후 상태 유지 회귀 테스트
+@override_settings(POST_APPROVER_LOGINID='')
+class WithdrawInvolvementJudgmentTest(TestCase):
+    """판정이나 관여를 했던 단계만 철회 확인 대상이다(2026-11-30 사용자 결정).
+
+    - 변경 감지 자동 반려처럼 사람이 처리하지 않은 단계(담당자·처리자 없음)는 관여가 아니다.
+    - MASTER 가 담당자 없이 대신 처리한 단계는 관여다(처리자 기록).
+    - 중단→재개가 검토중 담당자를 비우지 않으므로, 재개 뒤 철회·재중단에서도 그 팀이 빠지지 않는다.
+    """
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        mk = lambda lid, role: UserProfile.objects.create(loginid=lid, mail=f'{lid}@c.com', role=role, username=lid)
+        self.author, self.pl, self.r = mk('wij_a', 'PL'), mk('wij_pl', 'PL'), mk('wij_r', 'TE_R')
+        self.p, self.j1, self.j2, self.o = mk('wij_p', 'TE_P'), mk('wij_j1', 'TE_J'), mk('wij_j2', 'TE_J'), mk('wij_o', 'TE_O')
+        self.master = mk('wij_m', 'MASTER')
+
+    def _doc(self):
+        doc = RequestDocument.objects.create(
+            title='wij', requester=self.author, requester_name='wij_a', requester_email='wij_a@c.com',
+            requester_department='d', product_name='p', status='under_review', designated_pl=self.pl,
+        )
+        steps = {}
+        for agent, action, user in (('PL', 'approved', self.pl), ('R', 'approved', self.r), ('RS', 'approved', None),
+                                    ('P', 'pending', None), ('J', 'pending', None), ('O', 'pending', self.o)):
+            steps[agent] = ApprovalStep.objects.create(
+                document=doc, agent=agent, action=action, round=1,
+                assignee=user, assignee_name=(user.username if user else ''),
+            )
+        return doc, steps
+
+    def _post(self, user, doc, path, payload=None):
+        self.client.force_authenticate(user=user)
+        return self.client.post(f'/api/documents/{doc.id}/{path}/', payload or {}, format='json')
+
+    def _targets(self, model, doc):
+        req = model.objects.filter(document=doc).order_by('-id').first()
+        return sorted(ApprovalStep.objects.filter(id__in=req.target_step_ids).values_list('agent', flat=True))
+
+    def _withdraw_mail(self):
+        return [m for n in MailNotification.objects.filter(event_type='withdraw_requested') for m in n.recipients]
+
+    def test_auto_rejected_unclaimed_step_is_not_a_withdraw_target(self):
+        from . import layer_drift
+        doc, steps = self._doc()
+        changes = [('jayer', '10', 'changed', 'r1', 'l1', 'r2', 'l2')]
+        with patch.object(layer_drift, '_cached_critical_changes', return_value=changes):
+            self.assertTrue(layer_drift.auto_reject_document(doc.id, changes))
+        steps['P'].refresh_from_db()
+        self.assertEqual((steps['P'].action, steps['P'].assignee_id, steps['P'].acted_by_id), ('rejected', None, None))
+        MailNotification.objects.all().delete()
+        res = self._post(self.author, doc, 'withdraw', {'reason': '사유'})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertEqual(self._targets(WithdrawRequest, doc), ['O', 'PL', 'R'])
+        self.assertNotIn('wij_p@c.com', self._withdraw_mail(), '아무도 처리하지 않은 P팀은 철회 요청 메일을 받지 않는다')
+
+    def test_master_acted_unclaimed_step_is_a_withdraw_target(self):
+        doc, steps = self._doc()
+        res = self._post(self.master, doc, 'approve-step', {'agent': 'J'})
+        self.assertEqual(res.status_code, 200, res.content)
+        steps['J'].refresh_from_db()
+        self.assertEqual((steps['J'].assignee_id, steps['J'].acted_by_id), (None, self.master.id))
+        res = self._post(self.author, doc, 'withdraw', {'reason': '사유'})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertIn('J', self._targets(WithdrawRequest, doc))
+        mails = self._withdraw_mail()
+        for addr in ('wij_m@c.com', 'wij_j1@c.com', 'wij_j2@c.com'):
+            self.assertIn(addr, mails)
+
+    def _pause_and_resume(self, doc):
+        self.assertEqual(self._post(self.j1, doc, 'claim-step', {'agent': 'J'}).status_code, 200)
+        self.assertEqual(self._post(self.author, doc, 'request-pause', {'reason': '수정'}).status_code, 200)
+        for user, agent in ((self.j1, 'J'), (self.o, 'O')):
+            self.assertEqual(self._post(user, doc, 'confirm-pause', {'agent': agent}).status_code, 200)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'pause')
+        self.assertEqual(self._post(self.author, doc, 'resume').status_code, 200)
+
+    def test_claimed_steps_stay_claimed_after_resume_and_remain_withdraw_targets(self):
+        doc, steps = self._doc()
+        self._pause_and_resume(doc)
+        for agent, user in (('J', self.j1), ('O', self.o)):
+            steps[agent].refresh_from_db()
+            self.assertEqual((steps[agent].action, steps[agent].assignee_id), ('pending', user.id))
+        self.assertEqual(self._post(self.author, doc, 'withdraw', {'reason': '사유'}).status_code, 200)
+        self.assertEqual(self._targets(WithdrawRequest, doc), ['J', 'O', 'PL', 'R'])
+
+    def test_second_pause_after_resume_asks_claimed_teams(self):
+        doc, _steps = self._doc()
+        self._pause_and_resume(doc)
+        res = self._post(self.author, doc, 'request-pause', {'reason': '또 수정'})
+        self.assertEqual(res.status_code, 200, res.content)
+        self.assertFalse(res.data.get('paused', False), '검토중 팀이 남아 있으니 바로 중단되면 안 된다')
+        self.assertEqual(self._targets(PauseRequest, doc), ['J', 'O'])
+
+
+# claude 수정 (2026-11-30): 재개 시 System R 재판정·O 생략 회차의 O 생성(발견 보고 1·2, 사용자 결정) 회귀 테스트
+@override_settings(POST_APPROVER_LOGINID='')
+class ResumeSystemRAndOSkipRoundTest(TestCase):
+    """중단 중·진행 중에 내용이 바뀌면 그 내용을 검토하는 곳이 다시 본다.
+
+    - System R: R 합의 전(MAP 정보 잠금 전) 중단에서 MAP 정보가 바뀌면 재개 시 RS 를 대기로 되돌려 다시 판정한다.
+    - O 생략 회차(O 단계 없음): O-ayer 화면 내용이 바뀌면 O 단계를 대기중으로 새로 만든다.
+    """
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        mk = lambda lid, role: UserProfile.objects.create(loginid=lid, mail=f'{lid}@c.com', role=role, username=lid)
+        self.author, self.pl, self.r, self.p, self.o = (
+            mk('rso_a', 'PL'), mk('rso_pl', 'PL'), mk('rso_r', 'TE_R'), mk('rso_p', 'TE_P'), mk('rso_o', 'TE_O'))
+
+    def _doc(self, steps, detail=None, oayer=None):
+        notes = {'detail': dict({'map_type': 'NEW', 'map_value_x': '10', 'partial_shot': 'O'}, **(detail or {})),
+                 'jayerRows': [{'id': 'j1', 'st': 'O'}], 'oayerRows': oayer or [{'id': 'o1', 'st': 'O'}]}
+        doc = RequestDocument.objects.create(
+            title='rso', requester=self.author, requester_name='rso_a', requester_email='rso_a@c.com',
+            requester_department='d', product_name='p', status='under_review', designated_pl=self.pl,
+            additional_notes=json.dumps(notes, ensure_ascii=False),
+        )
+        made = {}
+        for agent, action, user, rnd in steps:
+            made[(agent, rnd)] = ApprovalStep.objects.create(
+                document=doc, agent=agent, action=action, round=rnd,
+                assignee=user, assignee_name=(user.username if user else ''),
+            )
+        return doc, made
+
+    def _post(self, user, doc, path, data=None):
+        self.client.force_authenticate(user=user)
+        r = self.client.post(f'/api/documents/{doc.id}/{path}/', data or {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r
+
+    def _edit(self, doc, fn):
+        doc.refresh_from_db()
+        notes = json.loads(doc.additional_notes)
+        fn(notes)
+        doc.additional_notes = json.dumps(notes, ensure_ascii=False)
+        doc.save()
+
+    def _pause_r_zone(self):
+        doc, steps = self._doc([('PL', 'approved', self.pl, 1), ('R', 'pending', self.r, 1), ('RS', 'approved', None, 1)])
+        self._post(self.author, doc, 'request-pause', {'reason': '수정'})
+        self._post(self.r, doc, 'confirm-pause', {'agent': 'R'})
+        return doc, steps
+
+    def test_resume_rejudges_system_r_when_map_info_changed(self):
+        doc, steps = self._pause_r_zone()
+        self._edit(doc, lambda n: n['detail'].update(map_value_x='20'))
+        self._post(self.author, doc, 'resume')
+        rs = steps[('RS', 1)]
+        rs.refresh_from_db()
+        self.assertEqual((rs.action, rs.acted_by_name, rs.comment), ('pending', '', ''))
+
+    def test_resume_keeps_system_r_when_map_info_unchanged(self):
+        doc, steps = self._pause_r_zone()
+        self._edit(doc, lambda n: n['oayerRows'][0].update(st='X'))
+        self._post(self.author, doc, 'resume')
+        steps[('RS', 1)].refresh_from_db()
+        self.assertEqual(steps[('RS', 1)].action, 'approved')
+
+    def _o_skipped_round(self):
+        """1회차 O 합의·P 반려 → 2회차 3구역(P 대기, O 생략)인 진행 중 문서."""
+        return self._doc([
+            ('PL', 'approved', self.pl, 1), ('R', 'approved', self.r, 1), ('O', 'approved', self.o, 1),
+            ('P', 'rejected', self.p, 1),
+            ('PL', 'approved', self.pl, 2), ('R', 'approved', self.r, 2), ('P', 'pending', self.p, 2),
+        ])
+
+    def test_partial_shot_change_in_o_skipped_round_creates_o(self):
+        doc, _ = self._o_skipped_round()
+        self.assertTrue(doc.is_o_skipped(2))
+        MailNotification.objects.all().delete()
+        r = self._post(self.author, doc, 'partial-shot', {'value': 'X'})
+        self.assertTrue(r.data['o_reset'])
+        o = ApprovalStep.objects.get(document=doc, agent='O', round=2)
+        self.assertEqual((o.action, o.assignee_id, o.is_parallel), ('pending', None, True))
+        self.assertIsNotNone(o.due_date)
+        self.assertFalse(doc.is_o_skipped(2))
+        arrivals = [m for n in MailNotification.objects.filter(event_type='stage_arrival') for m in n.recipients]
+        self.assertIn('rso_o@c.com', arrivals)
+
+    def _pause_o_skipped_round(self):
+        doc, _ = self._o_skipped_round()
+        self._post(self.author, doc, 'request-pause', {'reason': '수정'})
+        self._post(self.p, doc, 'confirm-pause', {'agent': 'P'})
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'pause')
+        return doc
+
+    def test_resume_creates_o_when_oayer_changed_in_o_skipped_round(self):
+        doc = self._pause_o_skipped_round()
+        self._edit(doc, lambda n: n['oayerRows'][0].update(st='X'))
+        self._post(self.author, doc, 'resume')
+        self.assertEqual(ApprovalStep.objects.get(document=doc, agent='O', round=2).action, 'pending')
+
+    def test_resume_does_not_create_o_when_only_jayer_changed(self):
+        doc = self._pause_o_skipped_round()
+        self._edit(doc, lambda n: n['jayerRows'][0].update(st='X'))
+        self._post(self.author, doc, 'resume')
+        self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='O', round=2).exists())
+
+
+# claude 수정 (2026-12-01): 수정·재상신 때 제목 번호가 바뀌던 문제(T_2 → T_4) 회귀 테스트
+class UniqueTitleKeepOnUpdateTest(TestCase):
+    """같은 기본 제목의 문서가 여럿일 때 수정(PATCH) 해도 자기 제목 번호를 유지한다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='req', mail='req@c.com', role='PL')
+        self.client.force_authenticate(user=self.user)
+        self.docs = [self._make(t) for t in ('T', 'T_2', 'T_3')]
+
+    def _make(self, title):
+        return RequestDocument.objects.create(
+            title=title, requester=self.user, requester_name='요청자', requester_email='req@c.com',
+            requester_department='dept', product_name='P', status='draft',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': []}),
+        )
+
+    def _patch_title(self, doc, title):
+        r = self.client.patch(f'/api/documents/{doc.id}/', {'title': title}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        return doc.title
+
+    def test_numbered_doc_keeps_its_number(self):
+        self.assertEqual(self._patch_title(self.docs[1], 'T'), 'T_2')
+        self.assertEqual(self._patch_title(self.docs[2], 'T'), 'T_3')
+
+    def test_base_doc_keeps_base_title(self):
+        self.assertEqual(self._patch_title(self.docs[0], 'T'), 'T')
+
+    def test_changed_base_title_gets_new_title(self):
+        self.assertEqual(self._patch_title(self.docs[1], 'U'), 'U')
+
+    def test_changed_base_title_taken_gets_next_number(self):
+        self._make('U')
+        self.assertEqual(self._patch_title(self.docs[1], 'U'), 'U_2')
+
+    def test_create_still_numbers_duplicates(self):
+        r = self.client.post('/api/documents/', {
+            'title': 'T', 'requester_name': '요청자', 'requester_email': 'req@c.com',
+            'requester_department': 'dept', 'product_name': 'P',
+            'additional_notes': json.dumps({'detail': {}, 'jayerRows': []}),
+        }, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(RequestDocument.objects.get(id=r.data['id']).title, 'T_4')
+
+
+# claude 수정 (2026-12-01): 후결자 분리(R 후결자 RA / 제품 후결자 PA) 동작·데이터 마이그레이션 검증
+@override_settings(POST_APPROVER_LOGINID='splitfixed')
+class PostApproverSplitTest(TestCase):
+    """고정 후결자는 RA(R 후결자), 작성자가 지정한 후결자는 PA(제품 후결자)로 분리된다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from .views import RequestDocumentViewSet
+        self.client = APIClient()
+        self.viewset = RequestDocumentViewSet()
+        self.requester = UserProfile.objects.create(loginid='sp_req', mail='sp_req@c.com', role='NONE')
+        self.pl_user = UserProfile.objects.create(loginid='sp_pl', mail='sp_pl@c.com', role='PL')
+        self.r_user = UserProfile.objects.create(loginid='sp_r', mail='sp_r@c.com', role='TE_R')
+        self.fixed = UserProfile.objects.create(loginid='splitfixed', mail='sp_fix@c.com', role='TE_R')
+        self.extra1 = UserProfile.objects.create(loginid='sp_e1', mail='sp_e1@c.com', role='PL')
+        self.extra2 = UserProfile.objects.create(loginid='sp_e2', mail='sp_e2@c.com', role='PL')
+
+    def _only_map_to_zone3(self, post_approvers):
+        doc = RequestDocument.objects.create(
+            title='split-doc', requester=self.requester, requester_name='요청자',
+            requester_email='sp_req@c.com', requester_department='dept', product_name='PROD-1', status='draft',
+            additional_notes=json.dumps({'detail': {
+                'request_purpose': RequestDocument.ONLY_MAP_PURPOSE,
+                'post_approvers': [{'loginid': u.loginid, 'name': u.loginid} for u in post_approvers],
+            }, 'jayerRows': []}),
+        )
+        self.client.force_authenticate(user=self.requester)
+        r = self.client.post(f'/api/documents/{doc.id}/submit/',
+                             {'designated_pl_loginid': self.pl_user.loginid}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.client.force_authenticate(user=self.pl_user)
+        r = self.client.post(f'/api/documents/{doc.id}/peer-approve/', {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.client.force_authenticate(user=self.r_user)
+        r = self.client.post(f'/api/documents/{doc.id}/assign-step/', {
+            'agent': 'R', 'assignee_loginid': self.r_user.loginid, 'assignee_name': self.r_user.loginid,
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        _approve_pending_system_r(doc)
+        r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'R', 'comment': ''}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        return doc
+
+    def _approve(self, doc, user, agent):
+        self.client.force_authenticate(user=user)
+        return self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': agent, 'comment': ''}, format='json')
+
+    def test_zone3_creates_ra_for_fixed_and_pa_for_product(self):
+        doc = self._only_map_to_zone3([self.extra1, self.extra2])
+        steps = sorted(ApprovalStep.objects.filter(document=doc, agent__in=('RA', 'PA'))
+                       .values_list('agent', 'assignee__loginid'))
+        self.assertEqual(steps, [('PA', 'sp_e1'), ('PA', 'sp_e2'), ('RA', 'splitfixed')])
+        subjects = {tuple(n.recipients)[0]: n.subject
+                    for n in MailNotification.objects.filter(document=doc, event_type='stage_arrival') if n.recipients}
+        self.assertEqual(subjects['sp_fix@c.com'], f'[후결 요청] {doc.title}')
+        self.assertEqual(subjects['sp_e1@c.com'], f'[sp_e1님] [결재 요청] {doc.title}')
+
+    def test_final_approval_needs_both_ra_and_pa(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        r = self._approve(doc, self.fixed, 'RA')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        r = self._approve(doc, self.extra1, 'PA')
+        self.assertEqual(r.status_code, 200, r.content)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'approved')
+
+    def test_product_post_approver_cannot_approve_ra(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        r = self._approve(doc, self.extra1, 'RA')
+        self.assertEqual(r.status_code, 400, r.content)
+
+    def test_pause_zone3_contains_ra_and_pa(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        self.assertEqual(doc.pause_zones()[-1], ('RA', 'PA'))
+        general = RequestDocument.objects.create(
+            title='g', requester=self.requester, requester_name='요청자', product_name='P',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': []}),
+        )
+        self.assertIn('PA', general.pause_zones()[-1])
+
+    def test_withdraw_confirm_ra_fixed_only_pa_any_product_approver(self):
+        doc = self._only_map_to_zone3([self.extra1, self.extra2])
+        ra = ApprovalStep.objects.get(document=doc, agent='RA')
+        pa_e1 = ApprovalStep.objects.get(document=doc, agent='PA', assignee=self.extra1)
+        self.assertTrue(self.viewset._can_confirm_extra_zone(self.fixed, ra))
+        self.assertFalse(self.viewset._can_confirm_extra_zone(self.extra1, ra))
+        self.assertFalse(self.viewset._can_confirm_extra_zone(self.fixed, pa_e1))
+        self.assertTrue(self.viewset._can_confirm_extra_zone(self.extra1, pa_e1))
+        self.assertTrue(self.viewset._can_confirm_extra_zone(self.extra2, pa_e1))
+
+    def test_map_lock_only_by_ra(self):
+        doc = self._only_map_to_zone3([self.extra1])
+        ApprovalStep.objects.filter(document=doc, agent__in=('R', 'RV')).update(action='rejected')
+        self.assertTrue(self._approve(doc, self.extra1, 'PA').status_code == 200)
+        doc = RequestDocument.objects.get(pk=doc.pk)
+        self.assertFalse(doc.has_map_info_approval())
+        ApprovalStep.objects.filter(document=doc, agent='RA').update(action='approved')
+        doc = RequestDocument.objects.get(pk=doc.pk)
+        self.assertTrue(doc.has_map_info_approval())
+
+
+@override_settings(POST_APPROVER_LOGINID='migfixed')
+class PostApproverSplitMigrationTest(TestCase):
+    """0071 데이터 마이그레이션 — 고정이 아닌 RA 를 PA 로 옮기고, 되돌리면 PA 를 RA 로 돌린다."""
+
+    def setUp(self):
+        import importlib
+        self.mig = importlib.import_module('api.migrations.0071_split_post_approver_pa')
+        self.fixed = UserProfile.objects.create(loginid='migfixed', mail='mf@c.com', role='TE_R')
+        self.extra = UserProfile.objects.create(loginid='migextra', mail='me@c.com', role='PL')
+        self.doc = RequestDocument.objects.create(
+            title='mig', requester_name='요청자', product_name='P',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': []}),
+        )
+
+    def _apps(self):
+        from django.apps import apps
+        return apps
+
+    def test_forwards_and_backwards(self):
+        ra_fixed = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=self.fixed)
+        ra_extra = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=self.extra)
+        ra_orphan = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=None)
+        steps_json = json.dumps([
+            {'id': ra_fixed.id, 'agent': 'RA', 'assignee_loginid': 'migfixed'},
+            {'id': ra_extra.id, 'agent': 'RA', 'assignee_loginid': 'migextra'},
+        ], ensure_ascii=False)
+        rej_extra = RejectionSnapshot.objects.create(
+            document=self.doc, source_document_id=self.doc.id, title='mig', product_name='P', requester_name='요청자',
+            rejected_at=timezone.now(), rejected_agent='RA', rejected_by_loginid='migextra', approval_steps=steps_json,
+        )
+        rej_fixed = RejectionSnapshot.objects.create(
+            document=self.doc, source_document_id=self.doc.id, title='mig', product_name='P', requester_name='요청자',
+            rejected_at=timezone.now(), rejected_agent='RA', rejected_by_loginid='migfixed',
+        )
+        ws = WithdrawSnapshot.objects.create(
+            source_document_id=999, title='mig', approval_steps=steps_json,
+            delete_path=WithdrawSnapshot.PATH_CONFIRMED, deleted_at=timezone.now(),
+            confirmations=[{'step_id': ra_extra.id, 'agent': 'RA'}, {'step_id': ra_fixed.id, 'agent': 'RA'}],
+        )
+        wr = WithdrawRequest.objects.create(
+            document=self.doc, reason='r', confirmed_by=[{'step_id': ra_extra.id, 'agent': 'RA'}],
+        )
+
+        self.mig.forwards(self._apps(), None)
+        agent = lambda s: ApprovalStep.objects.get(pk=s.pk).agent  # noqa: E731
+        self.assertEqual((agent(ra_fixed), agent(ra_extra), agent(ra_orphan)), ('RA', 'PA', 'RA'))
+        rej_extra.refresh_from_db()
+        rej_fixed.refresh_from_db()
+        self.assertEqual((rej_extra.rejected_agent, rej_fixed.rejected_agent), ('PA', 'RA'))
+        self.assertEqual([s['agent'] for s in json.loads(rej_extra.approval_steps)], ['RA', 'PA'])
+        ws.refresh_from_db()
+        self.assertEqual([s['agent'] for s in json.loads(ws.approval_steps)], ['RA', 'PA'])
+        self.assertEqual([c['agent'] for c in ws.confirmations], ['PA', 'RA'])
+        wr.refresh_from_db()
+        self.assertEqual(wr.confirmed_by[0]['agent'], 'PA')
+
+        self.mig.backwards(self._apps(), None)
+        self.assertEqual((agent(ra_fixed), agent(ra_extra), agent(ra_orphan)), ('RA', 'RA', 'RA'))
+        rej_extra.refresh_from_db()
+        self.assertEqual(rej_extra.rejected_agent, 'RA')
+        self.assertEqual([s['agent'] for s in json.loads(rej_extra.approval_steps)], ['RA', 'RA'])
+        wr.refresh_from_db()
+        self.assertEqual(wr.confirmed_by[0]['agent'], 'RA')
+
+    @override_settings(POST_APPROVER_LOGINID='')
+    def test_noop_when_fixed_loginid_empty(self):
+        step = ApprovalStep.objects.create(document=self.doc, agent='RA', assignee=self.extra)
+        self.mig.forwards(self._apps(), None)
+        step.refresh_from_db()
+        self.assertEqual(step.agent, 'RA')

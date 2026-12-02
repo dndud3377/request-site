@@ -36,9 +36,9 @@ APScheduler 기반 백그라운드 동기화 작업 문서. 관련 코드: `back
 |-------|------|------|------|
 | `sync_rtdb_options` | **10분** | `sync_rtdb_options()` | 라인1·3~5·`nv` 의 공정-품목 / 품목-공정ID / 스텝 (RTDB 단독) 동기화 (`nv` 는 스텝 제외). 실패 시 실패 목록을 모아 **RTDB 동기화 실패** 알림 메일 1통 발송 |
 | `sync_form_options` | **10분** (2026-11-16, 이전 1시간) | `sync_form_options()` | 바코드-품목 / MAP 이름 / MAP 테이블 + **라인2 공정-품목 / 품목-공정ID** (DCQ 단독) 동기화. 실패 시 실패 목록을 모아 **DCQ 동기화 실패** 알림 메일 1통 발송. 끝에서 **System R(RS) 판정**(2026-11-13, `system_r.judge_pending()` — 2026-11-12 '숫자 확인 값 ↔ AAA4 자동 반려'를 대체. DCQ 세션 확보 실패로 중단되면 판정하지 않는다). **주기 변경(2026-11-16)**: PL 합의 뒤 RS 판정 대기를 최대 1시간 → 최대 10분으로 줄이려고 잡 전체를 10분으로 바꿨다(사용자 결정 — MAP 이름만 분리하지 않고 5종 전체). 상수 `scheduler.SYNC_FORM_OPTIONS_INTERVAL_MINUTES`. DCQ 조회·장애 알림 메일이 그만큼(최대 6배) 늘고, 한 번 도는 시간이 10분을 넘으면 `max_instances=1` 로 다음 회차를 건너뛴다 |
-| `sync_holidays` | 매일 02:00 | `sync_holidays()` | 공휴일 동기화 (act_date UNIQUE → 날짜 기준 중복 제거 후 저장). 실패 시 **DCQ 동기화 실패** 알림 메일 발송 |
-| `sync_design_rule` | 매일 02:00 | `sync_design_rule()` | 공정-디자인룰(DCQ `S.M`) 동기화 → `api_designrule` 전체 갱신. 실패 시 **DCQ 동기화 실패** 알림 메일 발송 |
-| `sync_map_schedule` | 매일 02:00 | `sync_map_schedule()` | 라인-제품 예정일(DCQ `sd.tg`) 동기화 → `api_mapschedule` 전체 갱신(날짜만 저장). 결재현황 MAP 목적 `MM/DD 예정` 뱃지용. 실패·빈 결과 시 기존 데이터를 지우지 않고 **DCQ 동기화 실패** 알림 메일 발송(구분 `-` / 대상 `MAP 예정일`). `HEAVY_SYNC_JOB_IDS` 포함 → 개발 환경에서는 실행되지 않는다. 상세는 `docs/MAP_COMPLETION_MAIL.md` §10 |
+| `sync_holidays` | 매일 02:00 | `sync_holidays()` | 공휴일 동기화 (act_date UNIQUE → 날짜 기준 중복 제거 후 저장, 같으면 skip — 2026-11-30). 실패 시 **DCQ 동기화 실패** 알림 메일 발송 |
+| `sync_design_rule` | 매일 02:00 | `sync_design_rule()` | 공정-디자인룰(DCQ `S.M`) 동기화 → `api_designrule` 변경 시에만 전체 갱신(같으면 skip — 2026-11-30). 실패 시 **DCQ 동기화 실패** 알림 메일 발송 |
+| `sync_map_schedule` | 매일 02:00 | `sync_map_schedule()` | 라인-제품 예정일(DCQ `sd.tg`) 동기화 → `api_mapschedule` 변경 시에만 전체 갱신(날짜만 저장, 같으면 skip — 2026-11-30). 결재현황 MAP 목적 `MM/DD 예정` 뱃지용. 실패·빈 결과 시 기존 데이터를 지우지 않고 **DCQ 동기화 실패** 알림 메일 발송(구분 `-` / 대상 `MAP 예정일`). `HEAVY_SYNC_JOB_IDS` 포함 → 개발 환경에서는 실행되지 않는다. 상세는 `docs/MAP_COMPLETION_MAIL.md` §10 |
 | `process_mail_queue` | 1분 | `process_mail_queue()` | 결재 알림 메일 큐 발송 |
 | `check_map_completion_mail` | **10분** | `pop3_mail.check_map_completion_mail()` | POP3 메일함의 '완료 알림' 메일 제목 ↔ MAP 목적 'NEW' 상신 문서 product_name 매칭. `HEAVY_SYNC_JOB_IDS`에 포함되어 개발 환경(`SKIP_SCHEDULER=true`)에서는 실행되지 않는다. 상세는 `docs/MAP_COMPLETION_MAIL.md` 참고 |
 | `delete_stale_drafts` | 매일 03:00 (2026-11-22 추가) | `delete_stale_drafts()` | **오래된 임시저장 자동 삭제.** `status='draft'` 이고 마지막 임시저장(`updated_at`) 후 `DRAFT_RETENTION_DAYS`(**60일**)가 지난 문서를 삭제한다(복구 불가, CASCADE). 반려·중단·진행 중·승인 문서는 대상 아님. 메일 없이 문서마다 `[DELETE_STALE_DRAFT]` 서버 로그만 남긴다. `updated_at` 은 임시저장·20분 자동저장(PATCH) 때 갱신되고 '그룹 지정'(`save(update_fields=['shared_group'])`)으로는 갱신되지 않는다. 외부 DB 가 필요 없어 **개발(`start_mail_only`)에서도 실행**한다(사용자 결정). 하루 1회라 실제 삭제는 60일이 된 다음 03:00(최대 약 하루 늦음). 배포 후 첫 실행에서 이미 60일이 지난 임시저장은 바로 삭제된다(사용자 결정 — 유예 없음). 화면 안내 문구는 `request.draft_retention_notice` (`docs/REQUEST.md` 2026-11-22 절). 테스트 `api/tests.py::StaleDraftCleanupTest` |
@@ -167,8 +167,8 @@ response.json() → data
 
 ### MAP 이름 (`api_mapname`, DCQ 단독)
 
-`sync_form_options()` 안에서 `X.Y` 테이블을 조회해 `api_mapname` 을 갱신한다(변경 감지 없이 매 사이클
-전체 `DELETE → INSERT`). 라인 필터는 `utils.LINE_TO_LINEID_MAP` 의 `lineid` 값들로 구성한다.
+`sync_form_options()` 안에서 `X.Y` 테이블을 조회해 `api_mapname` 을 갱신한다(2026-11-30부터 변경 감지 후
+다를 때만 전체 `DELETE → INSERT` — `_write_table_if_changed()`, 아래 "쓰기 전략" 절). 라인 필터는 `utils.LINE_TO_LINEID_MAP` 의 `lineid` 값들로 구성한다.
 
 | 대상 테이블 | DCQ 소스 | 조회 컬럼 |
 |-------------|----------|-----------|
@@ -189,8 +189,8 @@ AAA5 ↔ 문서 Map Option, AAA6 ↔ MAP 목적 CLONE. 불일치는 반려가 �
 
 ### MAP 테이블 (`api_maptable`, DCQ 단독)
 
-`sync_form_options()` 안에서 `S.D` 테이블을 조회해 `api_maptable` 을 갱신한다(변경 감지 없이 매 사이클
-전체 `DELETE → INSERT`, MAP 이름과 동일 패턴). 원본 쿼리에 `WHERE` 필터가 없어 4개 컬럼 모두 값이
+`sync_form_options()` 안에서 `S.D` 테이블을 조회해 `api_maptable` 을 갱신한다(2026-11-30부터 변경 감지 후
+다를 때만 전체 `DELETE → INSERT`, MAP 이름과 동일 패턴). 원본 쿼리에 `WHERE` 필터가 없어 4개 컬럼 모두 값이
 없을 수 있다고 보고 `MapTable` 모델에서 전부 `null=True, blank=True` 로 저장한다.
 
 | 대상 테이블 | DCQ 소스 | 조회 컬럼 |
@@ -263,7 +263,7 @@ AAA5 ↔ 문서 Map Option, AAA6 ↔ MAP 목적 CLONE. 불일치는 반려가 �
 - 스텝 기반 API(`job-file-layer` / `ovl-layer` / `layer-ids` / `bb-external`)는 `views.py` 의 `model_map` 에
   `nv` 가 없으므로 **항상 빈 목록**을 반환한다(스텝 테이블이 없으므로 의도된 동작).
 
-### 쓰기 전략 (변경 감지, `_write_if_changed` / `_write_step_if_changed`)
+### 쓰기 전략 (변경 감지, `_write_if_changed` / `_write_step_if_changed` / `_write_table_if_changed`)
 
 RTDB 소스(라인1·3~5·nv)와 DCQ 소스(라인2)가 같은 방식을 쓴다. 대상별 키 컬럼 집합을 현재
 테이블 값과 비교해 **동일하면 skip, 다르면 트랜잭션 내에서 `DELETE(line) → INSERT`** 로
@@ -283,6 +283,35 @@ RTDB 소스(라인1·3~5·nv)와 DCQ 소스(라인2)가 같은 방식을 쓴다.
   (2026-08까지는 변경 감지 없이 매 사이클 무조건 전체 갱신했으나, 2026-09부터 위 "스텝 조회
   건수 급감 감지" 절의 건수 검증과 함께 변경 감지도 함께 적용한다.)
   쓰기 대상 DataFrame 은 eqptype 으로 걸러진 것이다 — 아래 "스텝 eqptype 기준 테이블 분리" 절 참고.
+- **`line` 컬럼이 없는 DCQ 단독 테이블 6종(2026-11-30 추가)** 은 `_write_table_if_changed()` 로 테이블 전체를
+  비교한다 — 동일하면 skip, 다르면 해당 테이블 **전체 `DELETE` → `to_sql`**. 그 전에는 변경 감지 없이 매 회차
+  무조건 전체 재적재했다.
+
+  | 잡 | 대상 테이블 | 비교 키(상수) |
+  |----|-------------|---------------|
+  | `sync_form_options` | `api_productbarcode` | `PRODUCT_BARCODE_COLUMNS` (7개) |
+  | `sync_form_options` | `api_mapname` | `MAP_NAME_COLUMNS` (`lineid`·`partid`·`AAA1`~`AAA6`) |
+  | `sync_form_options` | `api_maptable` | `MAP_TABLE_COLUMNS` (`lineid`·`partid`·`m`·`s`) |
+  | `sync_holidays` | `api_holiday` | `HOLIDAY_COLUMNS` (`last_synced` 컬럼 없음 → `with_last_synced=False`) |
+  | `sync_design_rule` | `api_designrule` | `DESIGN_RULE_COLUMNS` |
+  | `sync_map_schedule` | `api_mapschedule` | `MAP_SCHEDULE_COLUMNS` |
+
+  - **배경**: 같은 데이터인데도 매 회차 `DELETE → INSERT` 를 반복해 `id`(AUTO_INCREMENT)가 계속 소비됐고,
+    운영 DB 에서 `id` 가 **INT** 로 남아 있는 테이블이 최대치(2,147,483,647)를 넘어 적재가 실패했다.
+    `sync_form_options` 가 2026-11-16부터 10분 주기가 되면서 소비 속도가 6배가 됐다.
+    ⚠️ 저장소 마이그레이션은 전부 `BigAutoField`(BIGINT)로 기록돼 있지만 운영 MySQL 실제 컬럼은 일부 **INT** 다
+    (마이그레이션 상태와 실제 스키마 드리프트 — 과거 `0016_fix_usergroup_pk_bigint` 와 같은 유형). 실제 타입은
+    운영 DB 에서 `SHOW CREATE TABLE` 로 확인해야 한다.
+  - **한계**: skip 은 *같을 때*만 id 를 아낀다. 데이터가 바뀌는 회차에는 여전히 전체 행 수만큼 id 를 소비하며,
+    이미 올라간 AUTO_INCREMENT 값을 되돌리지도 않는다. INT 컬럼 자체는 이 변경으로 해결되지 않는다.
+  - **비교 방식**: 행 단위 비교이며 순서는 무시하고 중복 건수까지 본다(`Counter`). 비교할 때만 값을 정규화한다
+    (`_normalize_compare_value()` — NULL/NaN/NaT → `None`, 나머지 → 문자열). DCQ 결과의 NaN 과 DB 의 NULL,
+    `date` 객체와 저장된 날짜 문자열을 같은 값으로 보기 위해서다. 저장되는 값은 바꾸지 않는다.
+  - skip 되면 `last_synced` 도 갱신되지 않는다 — 이 6종의 `last_synced` 는 "마지막으로 **내용이 바뀐** 시각"이다
+    (scheduler 밖에서 이 값을 읽는 코드는 없다, 2026-11-30 확인).
+  - 로그: 같으면 `[scheduler] <대상> 변경 없음 - skip`, 다르면 기존과 같은 `<대상> N건 동기화 완료`.
+  - 테스트: `api/tests.py::WriteTableIfChangedTest`(헬퍼), `DcqSyncSkipUnchangedTest`(6종 실제 sync 함수 —
+    같은 데이터 재조회 시 id·`last_synced` 불변, 변경 시 재적재).
 
 > ⚠️ **2026-08 한때 변경했다가 되돌림**: RTDB 가 간헐적으로 비정상적으로 적은 데이터를 반환하는
 > 문제 대응으로, RTDB 소스 3개 테이블만 "테이블에 없는 키만 INSERT하고 기존 행은 절대 삭제하지

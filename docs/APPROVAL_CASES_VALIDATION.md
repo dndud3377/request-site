@@ -8,6 +8,11 @@
 > 기준 문서 `docs/APPROVAL.md` / 기준 코드 `backend/api/views.py`·`backend/api/models.py`
 > 실행 도구 **`scripts/approval_cases/`** (개발환경 HTTP 러너, 실제 DB 값으로 상신)
 >
+>
+> 🔀 **(2026-12-01) 후결자 분리**: 고정 후결자 = `RA`(R 후결자), 작성자가 지정한 후결자 = `PA`(제품 후결자).
+> 아래 표의 "RA" 중 **추가 후결자를 가리키는 것은 PA 로 읽는다**. 경로 식의 `RA` 는 `RA ∥ PA`(PA 는 지정했을 때만)다.
+> 최종 승인은 RA + PA 전원 합의. 상세는 `docs/APPROVAL.md` Case N-2.
+>
 > ⚠️ 여기 적힌 "기대 동작"은 코드와 문서를 대조해 정리한 것이다. 검증자는 각 케이스를
 > **실행 결과로** 확인하고, 어긋나면 **고치지 말고 §9 형식으로 보고**한다(프로젝트 규칙 K).
 
@@ -17,7 +22,7 @@
 
 | 용어 | 뜻 |
 |---|---|
-| **제품담당자** | `UserProfile.role == 'PL'`. 의뢰서를 **작성·상신**하고, 결재선에서는 `PL`(검토)·`SA`(영업/기술지원 합의자)·`RA`(추가 후결자)로 참여한다. 상신 모달의 동료 PL·후결자·통보처 후보는 모두 PL 만 노출된다. |
+| **제품담당자** | `UserProfile.role == 'PL'`. 의뢰서를 **작성·상신**하고, 결재선에서는 `PL`(검토)·`SA`(영업/기술지원 합의자)·`PA`(제품 후결자, 2026-12-01 전엔 `RA`)로 참여한다. 상신 모달의 동료 PL·후결자·통보처 후보는 모두 PL 만 노출된다. |
 | **TE_\*** | 검토·합의를 맡는 실무 팀. `TE_R`→`R`/`RV`/`RA`(고정), `TE_P`→`P`/`PV`, `TE_J`→`J`, `TE_O`→`O`, `TE_E`→`E`/`EV`. (`models.py:28`, `models.py:260`) |
 | **MASTER** | 모든 단계를 대신 처리할 수 있는 관리자. 모든 권한 케이스의 예외 축이다. |
 | **단계(step)** | `ApprovalStep` 1행 = 결재선 1칸이자 이력. `round`(회차)로 재상신을 구분하고 화면은 항상 `max(round)`만 본다. |
@@ -42,7 +47,7 @@
 | A6 | R 검토자(RV) | 없음 / 1명 | `assign_step`(`views.py:1089`) | R 합의 후 RV 까지 기다림 |
 | A7 | P 검토자(PV) | 0명 / N명(**선택**) | `approve_step` `reviewer_loginids` | P 완료 = 담당자 + PV 전원(AND) |
 | A8 | E 검토자(EV) | **1명 이상 필수** | `views.py:871~885` | 비어 있으면 **400** |
-| A9 | 후결자(RA) | 고정 1명(`POST_APPROVER_LOGINID`) + 추가 0~N | `views.py:1540` | 병렬 종단 경로 |
+| A9 | 후결자(RA·PA) | R 후결자 `RA` 고정 1명(`POST_APPROVER_LOGINID`) + 제품 후결자 `PA` 0~N(2026-12-01 분리) | `views.py:1540` | 병렬 종단 경로 |
 | A10 | 추가 후결자 필수 | C가문(`only_prodc=Yes`) 또는 `연구소 제품` | `models.py:177` `requires_post_approver()` | 상신 시 1명 이상 필수 |
 | A11 | 진행 중 이벤트 | 없음 / 중단(pause) / 철회 요청 | Case M / Case J | 결재 **동결** 또는 문서 삭제 |
 | A12 | 종단 트리거 | 마지막 합의 단계가 무엇인가 | `views.py:961~1001`, `933~944` | 트리거 누락 시 문서 **영구 정지** |
@@ -228,7 +233,7 @@
 | R-13 | 일반 경로 | J 도착 메일이 R 합의 시점, 미배정이면 TE_J 전원 | `views.py:1661` |
 | R-14 | `Only MAP` + RA 있음 | P/J/O/E 없음, RA 만, `under_review` | `views.py:1642` |
 | R-15 | `Only MAP` + RA 0명 | **R/RV 합의 400**, R step pending 유지(2026-10-27 B-04 수정). 고정 후결자가 필수 설정이라 러너는 SKIP — `OnlyMapPostApproverRequiredTest` 로 검증 | `views.py` `approve_step` |
-| R-16 | `MAP 삭제` | PL 합의 직후 **P·J·O** 병렬(R 은 아직 없음), E·RA·**RS** 없음 | `views.py:2490` `_create_map_delete_edit_parallel` |
+| R-16 | `MAP 삭제` | PL 합의 직후 **P·J·O** 병렬(R 은 아직 없음), E·RA·PA·**RS** 없음 | `views.py:2490` `_create_map_delete_edit_parallel` |
 | R-17 | 일반 + PL 합의 | R·**RS** 함께 생성, RS 는 담당자 없음 | `views.py` `_open_stage_after_pl` |
 | R-18 | R 합의, RS 대기 | 병렬 단계 미생성 → MASTER RS 합의 시 P·J·O 생성 | `views.py` `_advance_if_r_zone_complete` |
 | R-19 | TE_R 이 RS 합의·반려 | 403 (MASTER 만 수동 처리) | `views.py` `_can_act_on_step` |
@@ -282,7 +287,7 @@
 | F-11 | RT-6 | P(2구역 마지막) | R 생성 → R 합의 시 approved | `views.py:2518` `_map_delete_edit_zone2_complete`, `2534` `_create_map_delete_edit_r_stage` |
 | F-12 | RT-6 | R | approved | 〃 |
 | F-13 | RT-6 | PV 미합의 | R 미생성·approved 아님(PV 합의 후 R 생성) | `views.py:2518` |
-| F-14 | 추가 후결자 | 일부만 합의 | approved 아님 | `views.py:978` |
+| F-14 | R 후결자 + 제품 후결자 (2026-12-01) | R 후결자(RA)만 합의, 제품 후결자(PA) 미합의 | approved 아님 | `approve_step` 최종 판정(RA+PA) |
 | F-15 | 승인 시 | approved·notify_approved 메일 | `views.py:1005` |
 
 ### 3.7 그룹 X — 반려·재상신 16건
@@ -303,8 +308,9 @@
 | X-12 | O 합의 후 P 반려 → Oayer 변경 재상신 | O 재생성(대기) | Case U |
 | X-13 | O 합의 후 **고정 후결자** 반려 → 무변경 재상신 | R 재생성(Case T) + **O 미생성**(Case U) — 두 규칙이 다르다 | Case T·U |
 | X-14 | 'MAP 삭제': O 합의 후 P 반려 → 무변경 재상신 | 2구역 P·J 만 생성, P·J 완료 시 R 생성 | Case U |
-| X-15 | O 합의 후 반려 → 편집 저장으로 Partial Shot 변경 (2026-11-05) | 작성자 **400**, MASTER 200 | REQUEST.md 2026-11-05 |
-| X-16 | O 생략 회차 → 진행 중 Partial Shot 변경 버튼 | `partial_shot_locked=true`, 작성자 **400**, MASTER 200 | 〃 |
+| X-15 | O 합의 후 반려 → 편집 저장으로 Partial Shot 변경 → 재상신 (2026-11-30 변경) | 편집 **200**, 재상신 2회차에 O **다시 생성**(Case U 비교에 Partial Shot 포함) | REQUEST.md 2026-11-30 |
+| X-16 | 3구역 O 합의 → 진행 중 Partial Shot 변경 버튼 (2026-11-30 변경) | **200**, `o_reset=true`, O **대기중(담당자 없음)** | APPROVAL.md Case U |
+| X-17 | O 생략 회차 → 진행 중 Partial Shot 변경 버튼 (2026-11-30) | **200**, `o_reset=true`, 그 회차에 O 단계 **새로 생성(대기중)** | APPROVAL.md Case U |
 
 ### 3.8 그룹 M — 중단(PAUSE) 11건 / 3.9 그룹 W — 철회 16건
 
@@ -319,10 +325,13 @@
 | M-07 | 재개 | 기한이 멈춘 달력일수만큼 연장 |
 | M-08 | 요청 확인 대기 중 결재 진행 | 선점·합의 **400**(`_blocked_progress_response`), 요청 `requested` 유지 |
 | M-09 | pause 문서 철회 | 400 |
-| M-10 | 3구역 중단(O 합의 완료) → 무변경 재개 (2026-11-04) | O `approved` 유지(담당자 그대로), 나머지 구역 단계는 초기화 |
+| M-10 | 3구역 중단(O 합의 완료) → 무변경 재개 (2026-11-04) | O `approved` 유지(담당자 그대로). 2026-11-30 부터 나머지 단계도 초기화하지 않는다 |
 | M-11 | 3구역 중단(O 합의 완료) → Oayer 변경 후 재개 | O `pending`(담당자 비움) — 기존 동작 |
 | M-12 | 2구역 R 담당자 지정 전 중단 요청 (2026-11-22) | 확인할 관여 팀 0팀 → 즉시 `pause`(`paused=true`) |
 | M-13 | 1회차 J 반려 → 2회차 3구역(J 대기) 중단 요청 (2026-11-23) | J 는 중단 확인 대상 아님(검토중·지정 단계만) |
+| M-14 | 3구역 J 검토중·O 합의 → 중단 → 무변경 재개 (2026-11-30) | 중단 확인 대상에 J·O 포함, 재개 후 J 는 **같은 담당자 검토중**, O **합의 유지** |
+| M-15 | 3구역 J·O 합의 → 중단 → Jayer 만 변경 후 재개 (2026-11-30) | J 만 **대기중**(담당자 없음, `was_involved`), O **합의 유지** |
+| M-16 | 2구역 R 지정·System R 합의 → 중단 → MAP 정보 변경 후 재개 (2026-11-30) | System R **대기**(다음 주기 재판정) |
 | W-01 | draft 철회 | 즉시 삭제(`deleted=true`) |
 | W-02 | rejected(PL 반려) 철회 | 사유 없으면 400 / 요청 생성(`deleted=false`, `rejected` 유지) → PL 확인 시 삭제 (2026-11) — MASTER 는 상태 무관 즉시 삭제 |
 | W-03 | approved 철회 | MASTER 만, 그 외 403 |
@@ -352,11 +361,11 @@
 |---|---|---|---|
 | A-01 | 담당자 아닌 사용자 합의 | 403 | `views.py:209` |
 | A-02 | MASTER | 모든 단계 처리 가능 | `views.py:209`, `827` |
-| A-03 | RA/PV/EV | 본인 assignee step 만 | `views.py:827~838` |
+| A-03 | RA/PA/PV/EV | 본인 assignee step 만(제품 후결자는 RA 처리 불가, 2026-12-01) | `views.py:827~838` |
 | A-04 | J/O/E/P | 팀 공동 합의(assignee 필터 없음) | `views.py:839~847` |
-| A-05 | 후결자 추가 | 작성자/MASTER + 병렬 진입 후 | `views.py:1985` |
+| A-05 | 후결자 추가 | 작성자/MASTER + 병렬 진입 후 → **PA** step 생성(2026-12-01) | `views.py` `add_post_approver` |
 | A-06 | 고정 후결자 제거 | 거절 | 〃 |
-| A-07 | 합의한 RA 제거 | 400 | 〃 |
+| A-07 | 합의한 제품 후결자(PA) 제거 | 400 | 〃 |
 | A-08 | Only MAP 총원 0 | 400 | 〃 |
 | A-09 | C가문/연구소 추가분 0 | 400 | 〃 |
 | A-10 | 일반 문서 추가분 0 | 허용 | 〃 |
@@ -547,10 +556,10 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 ## 7. 검증 시 빠지기 쉬운 함정
 
 1. **회차(round)를 안 본다** — 모든 판정은 `max(round)` 기준(`views.py:305`).
-2. **트리거와 조건은 다르다** — 최종 승인은 `agent in ('P','PV','J','O','E','EV','RA')` 합의에서만
+2. **트리거와 조건은 다르다** — 최종 승인은 `agent in ('P','PV','J','O','E','EV','RA','PA')` 합의에서만
    판정된다. `R`·`RV` 는 병렬 전환만 하고, `MAP 삭제` 는 **별도 분기**(`views.py:933`)로 판정한다.
 3. **"없으면 통과" 규칙** — SA 없음 / E 없음 / RA 없음 / 검토자 없음 / J 없음(skip)은 전부 통과.
-   단 **`Only MAP` 의 RA 만은 `len(ra_steps) > 0` 을 요구**한다(`views.py:982`). 이 비대칭을 뭉뚱그리지 말 것.
+   단 **`Only MAP` 의 후결자(RA+PA)만은 `len(ra_steps) > 0` 을 요구**한다(`views.py:982`). 이 비대칭을 뭉뚱그리지 말 것.
 4. **반려는 pending step 을 지우지 않는다** — 잔여 pending 은 이력이고, 진행은 상태 가드로 막는다.
 5. **철회는 되돌릴 수 없다** — 확인 완료 = 문서 삭제. 실 데이터로 시도하지 말 것.
 6. **E 의 400 은 쓰기 이전에** 나야 한다(`@transaction.atomic` 은 예외에만 롤백). 응답 코드뿐 아니라

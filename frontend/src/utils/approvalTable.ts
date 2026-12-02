@@ -35,25 +35,36 @@ export const SYSTEM_R_AGENT = 'RS';
 
 // claude 수정 (2026-11-22): 철회·중단 확인 대상이 '관여한 팀'만으로 바뀌어(대기중 팀 제외), 대상이 0팀이면 서버가 즉시 처리한다 —
 // 모달에서 '바로 삭제/중단된다'고 미리 알리기 위해 서버와 같은 규칙으로 대상 존재 여부를 판정한다.
+// claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 각각의 팀·확인 대상으로 본다
 /** 철회·중단 확인 대상 판정에 쓰는 2·3구역 팀 agent — 백엔드 `_ZONE_MAIN_AGENTS` 와 같다 */
-const ZONE_MAIN_AGENTS: AgentType[] = ['R', 'P', 'J', 'O', 'E', 'RA'];
-/** 후결자 — 자동 지정이어도 항상 확인 대상(2026-11-22 사용자 결정) */
-const POST_APPROVER_AGENT: AgentType = 'RA';
+const ZONE_MAIN_AGENTS: AgentType[] = ['R', 'P', 'J', 'O', 'E', 'RA', 'PA'];
+/** 후결자(R 후결자·제품 후결자) — 자동 지정이어도 항상 확인 대상(2026-11-22 사용자 결정) */
+const POST_APPROVER_AGENTS: AgentType[] = ['RA', 'PA'];
+/** 3구역 병렬 단계 진입 판정에 쓰는 agent(일반·Only MAP) */
+const PARALLEL_ENTRY_AGENTS: AgentType[] = ['P', 'O', 'E', 'RA', 'PA'];
 
-/** 그 단계에 팀이 관여했는가 — 담당자 없는 대기중(pending)만 관여하지 않은 것으로 본다 */
-const wasStepInvolved = (s: ApprovalStepFrontend): boolean => !(s.action === 'pending' && !s.assignee_loginid);
+// claude 수정 (2026-11-30): 관여 판정을 서버 `_step_was_involved` 와 같게 — 담당자·처리자·관여 이력 중 하나라도 있어야 관여
+/**
+ * 그 단계에 사람이 판정·관여한 흔적이 있는가 — 담당자(검토중·지정) / 처리자(MASTER·팀원 대신 처리) /
+ * `was_involved`(합의 뒤 내용 변경으로 대기중이 된 J/O). 변경 감지 자동 반려처럼 사람이 처리하지 않은 단계는 관여가 아니다.
+ */
+const wasStepInvolved = (s: ApprovalStepFrontend): boolean =>
+  !!s.assignee_loginid || !!s.acted_by_loginid || !!s.was_involved;
+/** 중단 확인 대상이 되는 단계 상태 — 진행 중 + 이미 합의(백엔드 `_PAUSE_TARGET_ACTIONS`) */
+const PAUSE_TARGET_ACTIONS: ApprovalStepFrontend['action'][] = ['pending', 'approved'];
 
 /** 1구역 agent — 백엔드 `RequestDocument.PAUSE_ZONE_1_AGENTS` 와 같다 */
 const ZONE_1_AGENTS: AgentType[] = ['PL', 'SA'];
 
+// claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 판정을 loginid 비교 대신 agent(RA/PA)로 한다
 /**
  * 진행 중 문서의 철회(`forWithdraw=true`)·중단(`false`) 요청 시 확인할 팀이 하나라도 있는가.
- * - 중단(2026-11-23, 백엔드 `request_pause`): 현재 회차 pending 단계(System R 제외) 중 담당자가 있는(검토중·지정) 단계만.
- *   이전 회차 관여 여부는 보지 않는다.
+ * - 중단(2026-11-30, 백엔드 `_pause_target_steps`): 지금 진행 중인 단계가 속한 구역의 현재 회차 단계(System R 제외) 중
+ *   관여한 진행 중·합의 단계. 이전 회차 관여 여부는 보지 않는다.
  * - 철회(백엔드 `_involved_pending_steps`): 현재 회차 pending 단계(System R 제외) 중
- *   담당자가 있거나 RA 이거나, 같은 팀이 이전 회차에 관여한 단계
+ *   담당자가 있거나 후결자(RA·PA)이거나, 같은 팀이 이전 회차에 관여한 단계
  * - 철회는 추가로(백엔드 `_in_progress_withdraw_target_steps`, 2026-11-22 — 이 문서에 한 번이라도 관여한 팀 전부):
- *   최신 회차 PL·SA 중 담당자 있는 단계, 2·3구역 팀(R·P·J·O·E·RA) 중 어느 회차든 관여한 단계
+ *   최신 회차 PL·SA 중 담당자 있는 단계, 2·3구역 팀(R·P·J·O·E·RA·PA) 중 어느 회차든 관여한 단계
  * 화면 안내용 판정이며, 실제 처리는 서버가 최종 판단한다.
  */
 export const hasInvolvedConfirmTarget = (steps: ApprovalStepFrontend[], forWithdraw: boolean): boolean => {
@@ -61,13 +72,21 @@ export const hasInvolvedConfirmTarget = (steps: ApprovalStepFrontend[], forWithd
   const pending = steps.filter(
     (s) => (s.round ?? 1) === maxRound && s.action === 'pending' && s.agent !== SYSTEM_R_AGENT
   );
-  // claude 수정 (2026-11-23): 중단은 지금 검토중·지정된(담당자 있는) 단계만 확인 대상
-  if (!forWithdraw) return pending.some((s) => !!s.assignee_loginid);
+  // claude 수정 (2026-11-30): 중단은 이번 회차·이번 구역에서 관여한 단계(진행 중 + 이미 합의)가 확인 대상
+  if (!forWithdraw) {
+    const zones = new Set(pending.map((s) => s.zone_index ?? null));
+    const pendingAgents = new Set(pending.map((s) => s.agent));
+    return steps.some((s) => (s.round ?? 1) === maxRound
+      && s.agent !== SYSTEM_R_AGENT
+      && PAUSE_TARGET_ACTIONS.includes(s.action)
+      && (s.zone_index != null ? zones.has(s.zone_index) : pendingAgents.has(s.agent))
+      && wasStepInvolved(s));
+  }
   const priorInvolvedAgents = new Set(
     steps.filter((s) => (s.round ?? 1) < maxRound && wasStepInvolved(s)).map((s) => s.agent)
   );
   const hasCurrent = pending.some(
-    (s) => !!s.assignee_loginid || s.agent === POST_APPROVER_AGENT || priorInvolvedAgents.has(s.agent)
+    (s) => wasStepInvolved(s) || POST_APPROVER_AGENTS.includes(s.agent) || priorInvolvedAgents.has(s.agent)
   );
   if (hasCurrent) return true;
 
@@ -193,32 +212,20 @@ export const getMapPurposeKey = (detail: DocDetailFields): string =>
 export const getDocSubmittedDate = (doc: RequestDocument): string =>
   doc.submitted_at ?? doc.created_at ?? '';
 
+// claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 구분을 loginid 비교 대신 agent(RA/PA)로 한다
 /**
  * 단계 라벨. 검토자·후결자도 '검토자'/'후결자' 가 아니라 **그 단계의 이름**으로 표기한다(2026-08).
  * - `RV`(R단계 검토자) → `RFG` — 담당자든 검토자든 같은 R 단계다.
- * - `RA` 중 고정 후결자(.env POST_APPROVER_LOGINID)는 RFG 팀 1명이므로 → `RFG 후결`(2026-09,
- *   예전엔 실제 RFG(R) 단계와 같은 `RFG` 를 그대로 썼다)
- * - `RA` 중 PL 이 지정한 추가 후결자 → `추가후결자`
+ * - `RA`(고정 후결자, RFG 팀) → `R 후결자` / `PA`(작성자가 지정한 PL) → `제품 후결자`
  * PV/EV 는 병렬 그리드에서만 나타나고 거기서 이미 담당 단계명을 유지하므로 여기 오지 않는다.
  */
-const stageLabel = (agent: string, t: TFunction, isFixedPostApprover = false): string => {
+const stageLabel = (agent: string, t: TFunction): string => {
   if (agent === 'PV' || agent === 'EV') return t('approval.stage_reviewer' as any);
   if (agent === 'RV') return t('approval.agent_R' as any);
-  if (agent === 'RA') {
-    return isFixedPostApprover ? t('approval.stage_post_fixed' as any) : t('approval.stage_post_extra' as any);
-  }
+  if (agent === 'RA') return t('approval.stage_post_fixed' as any);
+  if (agent === 'PA') return t('approval.stage_post_extra' as any);
   return t(`approval.agent_${agent}` as any);
 };
-
-/** 이 step 의 담당자가 고정 후결자인지 (목록 응답의 post_approver_fixed_loginid 와 비교) */
-const isFixedPostApproverStep = (
-  step: { agent: string; assignee_loginid?: string },
-  fixedLoginid: string,
-): boolean => step.agent === 'RA' && !!fixedLoginid && step.assignee_loginid === fixedLoginid;
-
-/** 문서의 고정 후결자 loginid (설정이 비어 있으면 빈 문자열 = 전부 추가 후결자로 본다) */
-const fixedPostApproverLoginid = (doc: RequestDocument): string =>
-  (doc.post_approver_fixed_loginid ?? '').trim();
 
 // TE_O/TE_E/TE_P는 담당자 지정 불필요(검토중 방식) — 나머지 단계에서 담당자 미지정 시 'unassigned' 반환
 export const getDisplayStatus = (doc: RequestDocument): string => {
@@ -242,6 +249,7 @@ export interface LastRejectionInfo {
   rejectedAt?: string;
 }
 
+// claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 판정을 loginid 비교 대신 agent(RA/PA)로 한다
 /**
  * 재상신된 문서에서 가장 최근에 반려됐던 회차·단계 1건만 반환한다(전체 회차를 나열하지 않는다).
  * 재상신은 항상 직전 회차의 반려로만 일어나므로(round+1) currentRound-1 회차만 보면 된다.
@@ -252,13 +260,12 @@ export const getLastRejectionInfo = (doc: RequestDocument, t: TFunction): LastRe
   const currentRound = getCurrentRound(doc);
   if (currentRound <= 1) return null;
   const prevRound = currentRound - 1;
-  const fixedLoginid = fixedPostApproverLoginid(doc);
   const rejectedSteps = (doc.approval_steps ?? []).filter(
     (s) => (s.round ?? 1) === prevRound && s.action === 'rejected'
   );
   if (rejectedSteps.length === 0) return null;
   const label = Array.from(new Set(
-    rejectedSteps.map((s) => stageLabel(s.agent, t, isFixedPostApproverStep(s, fixedLoginid)))
+    rejectedSteps.map((s) => stageLabel(s.agent, t))
   )).join(' · ');
   const rejectedAt = rejectedSteps
     .map((s) => s.acted_at)
@@ -271,20 +278,21 @@ export const getLastRejectionInfo = (doc: RequestDocument, t: TFunction): LastRe
 // 최종 완료 예상일: max(path0_end(R), path1_end, path2_end, path3_end(후결자))
 // 단계별 완료예정일은 화면에서 제거했지만(2026-08), 이 '최종 완료예정' 한 칸은 남으므로
 // step.due_date 자체는 계속 사용한다.
+// claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 판정을 loginid 비교 대신 agent(RA/PA)로 한다
 export const getFinalCompletionDate = (doc: RequestDocument): string => {
   // 반려된 문서는 잔여 pending step 의 due_date 가 남아 있어도 진행 예정이 아니다.
   if (doc.status === 'rejected') return '-';
   const maxRound = getCurrentRound(doc);
   const currentSteps = (doc.approval_steps ?? []).filter(s => (s.round ?? 1) === maxRound);
-  // 병렬 단계(P/O/E/RA)가 시작돼야 최종 완료예정 산출 가능
-  const parallelPresent = currentSteps.some(s => ['P', 'O', 'E', 'RA'].includes(s.agent));
+  // 병렬 단계(P/O/E/RA/PA)가 시작돼야 최종 완료예정 산출 가능
+  const parallelPresent = currentSteps.some(s => PARALLEL_ENTRY_AGENTS.includes(s.agent));
   if (!parallelPresent) return '-';
 
   const pStep = currentSteps.find(s => s.agent === 'P');
   const jStep = currentSteps.find(s => s.agent === 'J');
   const oStep = currentSteps.find(s => s.agent === 'O');
   const eStep = currentSteps.find(s => s.agent === 'E');
-  const raSteps = currentSteps.filter(s => s.agent === 'RA');
+  const raSteps = currentSteps.filter(s => POST_APPROVER_AGENTS.includes(s.agent));
   // MAP 삭제 경로에서는 R 이 2구역(P·J·O) 완료 후에만 생성되는 3구역이라, 2구역 진행 중에는
   // R 이 아직 없어 path0 후보가 비어 있다(2구역이 끝나 R 이 생성된 뒤에야 후보에 포함된다) —
   // 이 기간의 '최종 완료예정'은 2구역까지만 반영해 실제보다 이르게 보일 수 있다(알려진 한계).
@@ -303,7 +311,7 @@ export const getFinalCompletionDate = (doc: RequestDocument): string => {
   // path1: P.due.
   const path1End: string | null = pStep?.due_date ?? null;
 
-  // path3: 후결자(RA) 최대 due
+  // path3: 후결자(RA·PA) 최대 due
   const raDates = raSteps.map(s => s.due_date).filter(Boolean) as string[];
   const path3End = raDates.length > 0 ? raDates.reduce((a, b) => (a > b ? a : b)) : null;
 
@@ -317,9 +325,9 @@ export const getFinalCompletionDate = (doc: RequestDocument): string => {
  * '현재 단계' 칸 안에 3행 2열 고정 그리드를 그린다.
  *
  *   1열                     2열
- *   후결자(고정 RA)         PHPSI(P)
+ *   R 후결자(RA)            PHPSI(P)
  *   JOB(J)                  OVL(O)
- *   MASK(E)                 추가후결자(RA)
+ *   MASK(E)                 제품 후결자(PA)
  *
  * 6칸은 항상 같은 자리에 있고, 이 문서의 결재 경로에 없는 단계는 '해당없음'으로 남는다.
  * (예전에는 존재하는 경로만 행으로 만들어서, 비대상 단계와 이미 끝난 단계가 화면에서 사라졌다.)
@@ -378,16 +386,15 @@ export const resolvePathStatus = (
   return pendingStep.assignee_loginid ? 'under_review' : 'unassigned';
 };
 
-// claude 수정 (2026-11-12): 반려된 단계 등 처리된 단계는 실제 처리자(대신 처리한 MASTER·팀원) 이름을 우선 표시
+// claude 수정 (2026-12-01): 처리자 이름 우선 표시(2026-11-12) + 후결자 분리로 고정 후결자 loginid 인자 제거
 const buildStageText = (
   step: { agent: string; assignee_name?: string; assignee_loginid?: string; acted_by_name?: string } | undefined,
   isDone: boolean,
   t: TFunction,
-  fixedLoginid = '',
 ): string => {
   if (isDone) return t('common.status_approved');
   if (!step) return t('common.status_approved');
-  const label = stageLabel(step.agent, t, isFixedPostApproverStep(step, fixedLoginid));
+  const label = stageLabel(step.agent, t);
   // claude 수정 (2026-11-13): System R 은 처리자 이름도 'System R' 이라 이름을 붙이지 않는다(MASTER 수동 처리 포함 — 상세에서 확인)
   if (step.agent === SYSTEM_R_AGENT) return label;
   const name = step.acted_by_name || step.assignee_name;
@@ -453,12 +460,13 @@ const buildCell = (spec: CellSpec, pauseTargetIds: number[]): StageCell => {
   return withChip({ slot, label, state: 'review', name: showName ? joinNames(nameSteps) : undefined });
 };
 
+// claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 판정을 loginid 비교 대신 agent(RA/PA)로 한다
 /**
  * 병렬 합의 단계의 6칸을 계산한다. 반환 배열은 항상 GRID_SLOT_ORDER 순서·길이 6.
  *
  * 'MAP 삭제'는 2구역(P·J·O)에만 이 그리드를 쓴다 — R은 2구역 완료 후에 열리는 3구역
  * 단독 관문이라 이 그리드에는 아예 나타나지 않고, `getDocTableRows`가 별도의 단일 행으로
- * 보여준다(RA_FIXED는 MDE에 후결자가 없어 자연히 해당없음으로 남는다).
+ * 보여준다(RA_FIXED·RA_EXTRA 는 MDE에 후결자가 없어 자연히 해당없음으로 남는다).
  */
 const buildParallelGrid = (
   doc: RequestDocument,
@@ -467,12 +475,9 @@ const buildParallelGrid = (
 ): StageCell[] => {
   const of = (agent: string) => currentSteps.filter(s => s.agent === agent);
 
-  // 고정 후결자(.env POST_APPROVER_LOGINID)와 PL 이 지정한 추가 후결자를 분리한다.
-  // 고정 loginid 를 못 받은 경우(설정 없음)엔 전부 추가 후결자로 본다.
-  const fixedLoginid = fixedPostApproverLoginid(doc);
-  const raSteps = of('RA');
-  const fixedRaSteps = fixedLoginid ? raSteps.filter(s => s.assignee_loginid === fixedLoginid) : [];
-  const extraRaSteps = fixedLoginid ? raSteps.filter(s => s.assignee_loginid !== fixedLoginid) : raSteps;
+  // R 후결자(RA, .env 고정)와 제품 후결자(PA, 작성자가 지정한 PL)는 agent 로 나뉜다(2026-12-01 분리).
+  const fixedRaSteps = of('RA');
+  const extraRaSteps = of('PA');
 
   // 중단 '요청중'(확정 전) 대상 단계에만 칩을 붙인다. 확정(pause)된 문서는 아래에서 전 칸을 덮는다.
   const pauseTargetIds = doc.pause_request?.state === 'requested'
@@ -485,8 +490,7 @@ const buildParallelGrid = (
       slot: 'P', label: t('approval.agent_P' as any),
       main: of('P'), reviewers: of('PV'), showName: true,
     },
-    // 고정 후결자는 .env 로 지정하는 RFG 팀 1명이라 단계명에 RFG 를 담아 `RFG 후결`로 쓴다
-    // (2026-08 도입, 2026-09 부터 실제 RFG(R) 단계 라벨과 구분하기 위해 `RFG 후결`로 변경).
+    // R 후결자는 .env 로 지정하는 RFG 팀 1명이다(라벨 `R 후결자`, 2026-12-01 통일).
     // MAP 삭제는 후결자를 아예 만들지 않아 fixedRaSteps 가 항상 비어 자연히 해당없음이 된다.
     RA_FIXED: {
       slot: 'RA_FIXED', label: t('approval.stage_post_fixed' as any),
@@ -552,6 +556,7 @@ const buildRStageGrid = (
 const toPausedGrid = (cells: StageCell[]): StageCell[] =>
   cells.map(({ slot, label }) => ({ slot, label, state: 'pause' as const }));
 
+// claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 판정을 loginid 비교 대신 agent(RA/PA)로 한다
 export const getDocTableRows = (doc: RequestDocument, t: TFunction): DocTableRow[] => {
   const maxRound = getCurrentRound(doc);
   const currentSteps = (doc.approval_steps ?? []).filter(s => (s.round ?? 1) === maxRound);
@@ -559,11 +564,11 @@ export const getDocTableRows = (doc: RequestDocument, t: TFunction): DocTableRow
   // 'MAP 삭제'는 2구역(P·J·O)이 먼저 병렬로 열리고, 셋 다 합의해야 3구역(R)이 열린다 —
   // 일반 경로(R이 먼저 열리고 그 다음 병렬)와 순서가 반대라 병렬 진입 판정을 따로 본다.
   const mdeZone3Open = isMde && currentSteps.some(s => s.agent === 'R');
-  // 병렬 단계(P/O/E/RA) 시작 여부. 일반 경로 기준이며, MAP 삭제는 2구역(P·J·O) 존재로 판정한다
+  // 병렬 단계(P/O/E/RA/PA) 시작 여부. 일반 경로 기준이며, MAP 삭제는 2구역(P·J·O) 존재로 판정한다
   // (3구역이 열린 뒤에도 2구역 step 은 currentSteps 에 남아 있으므로 이 값과 별개로 다룬다).
   const parallelPresent = isMde
     ? currentSteps.some(s => ['P', 'J', 'O'].includes(s.agent))
-    : currentSteps.some(s => ['P', 'O', 'E', 'RA'].includes(s.agent));
+    : currentSteps.some(s => PARALLEL_ENTRY_AGENTS.includes(s.agent));
 
   // 중단(PAUSE): 병렬 진입 후면 그리드 전 칸을 PAUSE 로, 그 이전이면 기존 단일 행으로 보여준다.
   if (doc.status === 'pause') {
@@ -586,9 +591,8 @@ export const getDocTableRows = (doc: RequestDocument, t: TFunction): DocTableRow
       }];
     }
     const pending = currentSteps.filter(s => s.action === 'pending');
-    const fixedLoginid = fixedPostApproverLoginid(doc);
     const stageText = pending.length > 0
-      ? pending.map(s => stageLabel(s.agent, t, isFixedPostApproverStep(s, fixedLoginid))).join(' / ')
+      ? pending.map(s => stageLabel(s.agent, t)).join(' / ')
       : '-';
     return [{ pathKey: 'single', stageText, isDone: false, pathStatus: 'pause' }];
   }
@@ -599,9 +603,8 @@ export const getDocTableRows = (doc: RequestDocument, t: TFunction): DocTableRow
   // 반려됐는지 알 수 있도록) 상태는 항상 rejected 로 고정한다.
   if (doc.status === 'rejected') {
     const rejectedSteps = currentSteps.filter(s => s.action === 'rejected');
-    const rejectedFixedLoginid = fixedPostApproverLoginid(doc);
     const stageText = rejectedSteps.length > 0
-      ? rejectedSteps.map(s => buildStageText(s, false, t, rejectedFixedLoginid)).join(' / ')
+      ? rejectedSteps.map(s => buildStageText(s, false, t)).join(' / ')
       : '-';
     return [{ pathKey: 'single', stageText, isDone: true, pathStatus: 'rejected' }];
   }

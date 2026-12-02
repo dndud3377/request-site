@@ -43,13 +43,18 @@ import {
   DocumentDesignRuleOverride,
   ValidationSystemValue,
   PartialShotValue,
+  PartialShotUpdateResponse,
   LayerFilterSet,
+  LayerFilterSaveResult,
+  LayerFilterPreview,
   MapInfo,
   NumCheckConfig,
   LayerNpKeywords,
   PersonalMarkCategory,
   PersonalFilterPreset,
   PersonalFilterPresetInput,
+  PersonalLayerFilterKind,
+  PersonalLayerFilterResponse,
   PhotoStepChangeListResponse,
   PhotoStepChangeTableType,
   LayerDriftResponse,
@@ -403,33 +408,15 @@ const updateValidationSystem = async (docId: number, value: ValidationSystemValu
   return { data };
 };
 
+// claude 수정 (2026-11-30): O 합의 뒤에도 변경 가능 — 합의한 O 가 대기중으로 돌아가면 응답 o_reset=true
 /**
  * 진행 중 문서의 Partial Shot 계측 필요 값을 상신자 본인이 변경한다.
- * O 담당자 합의가 끝나기 전까지만 가능 — `updateValidationSystem`과 동일 구조.
+ * 이번 회차 O 가 합의한 상태에서 바꾸면 서버가 O 를 대기중으로 되돌리고 `o_reset: true` 를 준다.
  */
 const updatePartialShot = async (docId: number, value: PartialShotValue) => {
-  const data = await post<{ message: string }>(
+  const data = await post<PartialShotUpdateResponse>(
     `/documents/${docId}/partial-shot/`,
     { value }
-  );
-  return { data };
-};
-
-/** 결재 상세페이지에서 J/O-layer 공유 필터를 적용 — 매칭된 행의 st를 'X'로 바꾼다. */
-const applyLayerFilter = async (docId: number, table: 'J' | 'O', filterId: number) => {
-  const data = await post<{ message: string; matched_count: number; document: RequestDocument }>(
-    `/documents/${docId}/apply-layer-filter/`,
-    { table, filter_id: filterId }
-  );
-  return { data };
-};
-
-/** 결재 상세페이지에서 이번 회차에 적용한 J/O-layer 필터를 상신 시점 값으로 전부 초기화한다.
- * 되돌릴 내용이 없으면 reset:false로 응답한다(에러 아님 — 안내 토스트만 다르게 띄우기 위함). */
-const resetLayerFilter = async (docId: number, table: 'J' | 'O') => {
-  const data = await post<{ message: string; reset: boolean; document: RequestDocument }>(
-    `/documents/${docId}/reset-layer-filter/`,
-    { table }
   );
   return { data };
 };
@@ -681,8 +668,6 @@ export const documentsAPI = {
   rejectStep,
   updateValidationSystem,
   updatePartialShot,
-  applyLayerFilter,
-  resetLayerFilter,
   assignStep,
   addPostApprover,
   removePostApprover,
@@ -736,6 +721,30 @@ export const filterPresetsAPI = {
   delete: (id: number): Promise<void> => request(`/filter-presets/${id}/`, { method: 'DELETE' }),
   reorder: (ids: number[]): Promise<PersonalFilterPreset[]> =>
     post<PersonalFilterPreset[]>('/filter-presets/reorder/', { ids }),
+};
+
+// claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터 API — 종전 localStorage 저장을 서버(본인 것만)로 옮긴다
+type PersonalLayerWords<K extends PersonalLayerFilterKind> = PersonalLayerFilterResponse<K>['words'];
+
+export const personalLayerFiltersAPI = {
+  list: <K extends PersonalLayerFilterKind>(kind: K, table: 'J' | 'O'): Promise<PersonalLayerFilterResponse<K>[]> =>
+    get<PersonalLayerFilterResponse<K>[]>(`/personal-layer-filters/?kind=${kind}&table=${table}`),
+  create: <K extends PersonalLayerFilterKind>(
+    kind: K, table: 'J' | 'O', label: string, words: PersonalLayerWords<K>,
+  ): Promise<PersonalLayerFilterResponse<K>> =>
+    post<PersonalLayerFilterResponse<K>>('/personal-layer-filters/', { kind, table, label, words }),
+  update: <K extends PersonalLayerFilterKind>(
+    id: number, label: string, words: PersonalLayerWords<K>,
+  ): Promise<PersonalLayerFilterResponse<K>> =>
+    patch<PersonalLayerFilterResponse<K>>(`/personal-layer-filters/${id}/`, { label, words }),
+  delete: (id: number): Promise<void> => request(`/personal-layer-filters/${id}/`, { method: 'DELETE' }),
+  clear: (kind: PersonalLayerFilterKind, table: 'J' | 'O'): Promise<{ deleted: number }> =>
+    post<{ deleted: number }>('/personal-layer-filters/clear/', { kind, table }),
+  /** localStorage 에 남아 있던 목록을 순서대로 서버 목록 뒤에 덧붙이고, 그 표의 내 전체 목록을 돌려준다. */
+  importItems: <K extends PersonalLayerFilterKind>(
+    kind: K, table: 'J' | 'O', items: { label: string; words: PersonalLayerWords<K> }[],
+  ): Promise<PersonalLayerFilterResponse<K>[]> =>
+    post<PersonalLayerFilterResponse<K>[]>('/personal-layer-filters/import/', { kind, table, items }),
 };
 
 // ===== 디자인룰 수동 매핑 API (쓰기는 MASTER 전용) =====
@@ -871,14 +880,18 @@ export const changeStatusAPI = {
 
 // ===== 결재 상세페이지 J/O-layer 공유 필터 API =====
 
+// claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 저장 전 미리보기 추가, 추가·수정 응답에 일괄 적용 결과(applied) 포함
 export const layerFilterSetsAPI = {
   list: (table: 'J' | 'O'): Promise<LayerFilterSet[]> =>
     get<LayerFilterSet[] | { results: LayerFilterSet[] }>(`/layer-filter-sets/?table=${table}`)
       .then((data) => (Array.isArray(data) ? data : data.results ?? [])),
-  create: (table: 'J' | 'O', label: string, words: LayerFilterSet['words']): Promise<LayerFilterSet> =>
-    post<LayerFilterSet>('/layer-filter-sets/', { table, label, words }),
-  update: (id: number, label: string, words: LayerFilterSet['words']): Promise<LayerFilterSet> =>
-    patch<LayerFilterSet>(`/layer-filter-sets/${id}/`, { label, words }),
+  create: (table: 'J' | 'O', label: string, words: LayerFilterSet['words']): Promise<LayerFilterSaveResult> =>
+    post<LayerFilterSaveResult>('/layer-filter-sets/', { table, label, words }),
+  update: (id: number, label: string, words: LayerFilterSet['words']): Promise<LayerFilterSaveResult> =>
+    patch<LayerFilterSaveResult>(`/layer-filter-sets/${id}/`, { label, words }),
+  // claude 수정 (2026-11-28): 수정 미리보기는 수정 중인 필터 id 를 보내 그 필터의 옛 키워드 대신 새 키워드로 계산한다
+  preview: (table: 'J' | 'O', words: LayerFilterSet['words'], id: number | null = null): Promise<LayerFilterPreview> =>
+    post<LayerFilterPreview>('/layer-filter-sets/preview/', id === null ? { table, words } : { table, words, id }),
   delete: (id: number): Promise<void> => request(`/layer-filter-sets/${id}/`, { method: 'DELETE' }),
 };
 

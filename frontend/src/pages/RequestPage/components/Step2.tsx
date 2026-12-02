@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import AutocompleteInput from '../../../components/AutocompleteInput';
 import { JayerRow, FilterSet, GuideFeatureKey, ValidationSystemValue } from '../../../types';
-import { ST_CELL_COLOR, VALIDATION_CELL_COLOR, VS_NA, isRowInactive, NOC_NEW, NOC_BORROW, NOC_NOT_PROCEEDING, NOC_REGISTERED, NOC_LAYER_DELETE, AUTO_BORROW_HIGHLIGHT_COLOR } from '../constants';
+import { ST_CELL_COLOR, VALIDATION_CELL_COLOR, VS_NA, isRowInactive, NOC_NEW, NOC_BORROW, NOC_NOT_PROCEEDING, NOC_REGISTERED, NOC_LAYER_DELETE, AUTO_BORROW_HIGHLIGHT_COLOR, AUTO_CHANGE_FLASH_CLASS } from '../constants';
 import { isValidationKeywordRow, stripDateBracket, formatMultiItemId, nocOptionsForSt, isNocEditable } from '../helpers';
 import { ValidationSystemBadge, ValidationSystemToggle } from '../../../components/ValidationSystem';
 import { CellSelectionApi } from '../../../hooks/useCellSelection';
@@ -22,8 +22,12 @@ interface Step2Props {
   cellSel: CellSelectionApi;
   /** claude 수정 (2026-11-12): '다음'·'상신' 때 요청 기준이 '차용'으로 자동 변경된 행 id — 그 요청 기준 칸을 강조한다 */
   autoBorrowRowIds?: ReadonlySet<string>;
+  /** claude 수정 (2026-11-28): 방금 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행 id — 그 행을 빨간 박스로 잠깐 강조한다 */
+  autoChangeFlashRowIds?: ReadonlySet<string>;
   /** claude 수정 (2026-11-16): '자동 미진행' 키워드로 ST X·미진행이 돼 잠긴 행 id — ST·요청 기준 칸을 비활성으로 두고 이유를 툴팁으로 보여 준다 */
   npLockedRowIds?: ReadonlySet<string>;
+  /** claude 수정 (2026-11-27): 공유 필터로 ST X·미진행이 돼 잠긴 행 id — ST·요청 기준 칸을 비활성으로 두고 이유를 툴팁으로 보여 준다 */
+  sharedFilterLockedRowIds?: ReadonlySet<string>;
   /** 이 스텝 전체를 훑는 하이라이트 가이드 투어 배지 (섹션 제목 옆) */
   GuideTourBadge: React.ReactNode;
   GuideBadge: React.FC<{ fk: GuideFeatureKey; tk: string }>;
@@ -33,6 +37,10 @@ interface Step2Props {
   onValidationSystemChange: (value: ValidationSystemValue) => void;
   /** claude 수정 (2026-10-20): 참조 요청서 '없음' 변경전/변경후 표가 켜져 있어 st 를 표가 정하는가 — st 칸·st 일괄 버튼·필터 적용을 잠근다 */
   stLocked: boolean;
+  /** claude 수정 (2026-11-30): '최신값 다시 불러오기' 버튼 클릭(확인 모달을 연다) — 넘기지 않으면 버튼을 그리지 않는다(가이드 투어) */
+  onReloadLatest?: () => void;
+  /** 라인·조리법이 없어 다시 불러올 수 없는가 */
+  reloadLatestDisabled?: boolean;
 }
 
 const ST_OPTIONS = ['O', 'O (D)', 'X'];
@@ -51,13 +59,17 @@ const Step2: React.FC<Step2Props> = ({
   handleJayerChange,
   cellSel,
   autoBorrowRowIds = EMPTY_ID_SET,
+  autoChangeFlashRowIds = EMPTY_ID_SET,
   npLockedRowIds = EMPTY_ID_SET,
+  sharedFilterLockedRowIds = EMPTY_ID_SET,
   GuideTourBadge,
   GuideBadge,
   validationSystem,
   vsNotApplicable,
   onValidationSystemChange,
   stLocked,
+  onReloadLatest,
+  reloadLatestDisabled = false,
 }) => {
   const { t } = useTranslation();
   // claude 수정 (2026-10-20): 잠긴 버튼·칸은 마우스 이벤트를 받지 않게 해 감싼 요소의 툴팁이 뜨게 한다.
@@ -91,6 +103,19 @@ const Step2: React.FC<Step2Props> = ({
           <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>
             {t('request.active_total_count', { active: jayerRows.filter(r => !isRowInactive(r.st)).length, total: jayerRows.length })}
           </span>
+          {/* claude 수정 (2026-11-30): 마스터 DB 최신값으로 이 표를 다시 불러온다(변경 감지 자동 반려 문서 수정용) */}
+          {onReloadLatest && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="reload-latest-jayer"
+              disabled={reloadLatestDisabled}
+              title={t('request.reload_latest_hint')}
+              onClick={onReloadLatest}
+            >
+              ↻ {t('request.reload_latest')}
+            </button>
+          )}
         </span>
       </div>
       {/* 일괄 설정 툴바 */}
@@ -175,6 +200,9 @@ const Step2: React.FC<Step2Props> = ({
               // claude 수정 (2026-11-16): '자동 미진행' 키워드 잠금 — ST·요청 기준 칸 비활성 + 이유 툴팁(마우스 이벤트를 칸이 받도록 입력은 pointer-events 끔)
               const npLocked = npLockedRowIds.has(row.id);
               const npLockTitle = npLocked ? t('request.np_keyword_locked_title') : undefined;
+              // claude 수정 (2026-11-27): 공유 필터 잠금 — ST·요청 기준 칸 비활성 + 이유 툴팁('자동 미진행' 잠금이 먼저 보인다)
+              const sfLocked = sharedFilterLockedRowIds.has(row.id);
+              const sfLockTitle = sfLocked ? t('request.shared_filter_locked_title') : undefined;
               const itemIdError = errors[`jayer_noc_${row.id}_item_id`];
               const regBg = '#e5e7eb';
               // 편집 셀 공통 props: 셀 선택(드래그/Ctrl) + 선택 하이라이트
@@ -190,7 +218,7 @@ const Step2: React.FC<Step2Props> = ({
               return (
                 <tr
                   key={row.id}
-                  className={mappedJayerRowIds.has(row.id) ? 'row-mapped' : ''}
+                  className={[mappedJayerRowIds.has(row.id) ? 'row-mapped' : '', autoChangeFlashRowIds.has(row.id) ? AUTO_CHANGE_FLASH_CLASS : ''].filter(Boolean).join(' ')}
                 >
                   <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>{idx + 1}</td>
                   <td style={{ backgroundColor: greyBg ? regBg : undefined }}><input value={row.updated ?? ''} readOnly style={{ background: greyBg ? regBg : undefined, color: '#666' }} /></td>
@@ -199,16 +227,16 @@ const Step2: React.FC<Step2Props> = ({
                   <td {...cellProps('sd', greyBg ? regBg : undefined)}><input value={row.sd} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleJayerChange(row.id, 'sd', e.target.value)} style={{ backgroundColor: greyBg ? regBg : undefined }} /></td>
                   <td {...cellProps('layerid', greyBg ? regBg : undefined)}><input value={row.layerid ?? ''} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleJayerChange(row.id, 'layerid', e.target.value)} style={{ backgroundColor: greyBg ? regBg : undefined }} /></td>
                   <td {...cellProps('pp', greyBg ? regBg : undefined)}><input value={row.pp} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleJayerChange(row.id, 'pp', e.target.value)} style={{ backgroundColor: greyBg ? regBg : isValidationKeywordRow(row.pp) ? VALIDATION_CELL_COLOR : undefined }} /></td>
-                  <td {...cellProps('st', greyBg ? regBg : undefined)} data-tour="jayer-sync-cols" className={stError ? 'field-error-target' : undefined} title={npLockTitle ?? stLockTitle}>
+                  <td {...cellProps('st', greyBg ? regBg : undefined)} data-tour="jayer-sync-cols" className={stError ? 'field-error-target' : undefined} title={npLockTitle ?? sfLockTitle ?? stLockTitle}>
                     <AutocompleteInput
                       value={row.st}
                       onChange={(v) => handleJayerChange(row.id, 'st', v)}
                       options={ST_OPTIONS}
                       // claude 수정 (2026-11-06): ST 를 먼저 고르도록 순서를 강제해, 요청 기준(기등록/layer삭제/미진행)으로 ST 를 'X' 에 잠그지 않는다.
-                      disabled={stLocked || npLocked}
+                      disabled={stLocked || npLocked || sfLocked}
                       inputStyle={{
                         backgroundColor: greyBg ? regBg : ST_CELL_COLOR[row.st],
-                        ...(stLocked || npLocked ? { pointerEvents: 'none' as const } : {}),
+                        ...(stLocked || npLocked || sfLocked ? { pointerEvents: 'none' as const } : {}),
                         ...(stError ? { border: '1px solid var(--danger)' } : {}),
                       }}
                       dropdownFontSize="0.7rem"
@@ -216,15 +244,15 @@ const Step2: React.FC<Step2Props> = ({
                       disableFilter
                     />
                   </td>
-                  <td {...cellProps('new_or_copy')} data-tour="jayer-sync-cols" className={nocError ? 'field-error-target' : undefined} title={npLockTitle ?? (autoBorrowed ? t('request.auto_borrow_cell_title') : undefined)} data-auto-borrow={autoBorrowed ? 'true' : undefined}>
+                  <td {...cellProps('new_or_copy')} data-tour="jayer-sync-cols" className={nocError ? 'field-error-target' : undefined} title={npLockTitle ?? sfLockTitle ?? (autoBorrowed ? t('request.auto_borrow_cell_title') : undefined)} data-auto-borrow={autoBorrowed ? 'true' : undefined}>
                     <AutocompleteInput
                       value={row.new_or_copy}
                       onChange={(v) => handleJayerChange(row.id, 'new_or_copy', v)}
                       // claude 수정 (2026-11-06): ST 를 고른 뒤에만 입력 — ST 공란이면 비활성. ST 가 O 계열이면 신규/차용, X 면 기등록/layer삭제/미진행
                       options={nocOptionsForSt(row.st)}
-                      disabled={!isNocEditable(row.st) || npLocked}
+                      disabled={!isNocEditable(row.st) || npLocked || sfLocked}
                       inputStyle={{
-                        ...(npLocked ? { pointerEvents: 'none' as const } : {}),
+                        ...(npLocked || sfLocked ? { pointerEvents: 'none' as const } : {}),
                         backgroundColor: row.new_or_copy === '차용' ? '#93c5fd' : row.new_or_copy === 'layer삭제' ? '#fef08a' : undefined,
                         ...(autoBorrowed ? { outline: `2px solid ${AUTO_BORROW_HIGHLIGHT_COLOR}`, outlineOffset: '-2px', fontWeight: 700 } : {}),
                         ...(nocError ? { border: '1px solid var(--danger)' } : {}),

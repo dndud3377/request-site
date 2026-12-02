@@ -575,6 +575,24 @@ select.form-control option {
   }
 }
 
+/* claude 수정 (2026-11-28): 의뢰서 작성 J/O 표 — '다음'·'상신' 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행을
+   빨간 박스로 잠깐 강조했다가 사라지게 한다(field-error-flash 와 같은 색·길이). 클래스는 AUTO_CHANGE_FLASH_MS 뒤에 떼어진다. */
+tr.row-auto-change-flash {
+  animation: row-auto-change-flash 1.5s ease-out;
+  outline-offset: -2px;
+}
+
+@keyframes row-auto-change-flash {
+  0%, 40% {
+    outline: 2px solid var(--danger);
+    background-color: rgba(220, 53, 69, 0.08);
+  }
+  100% {
+    outline: 2px solid transparent;
+    background-color: transparent;
+  }
+}
+
 .form-actions {
   display: flex;
   gap: 12px;
@@ -2385,6 +2403,9 @@ select.form-control option {
 }
 
 /* MAP 유형 선택 토글 버튼 (테두리·글자색만 변경) */
+/* claude 수정 (2026-11-27): MAP 정보 잠금 구간(StepMap MapInfoLockArea, display:contents fieldset) — 예전 영역 전체 opacity·pointer-events 를 구간 자식별로 적용 */
+.map-info-locked > * { pointer-events: none; opacity: 0.6; }
+
 .map-type-btn {
   padding: 6px 18px;
   border-radius: 6px;

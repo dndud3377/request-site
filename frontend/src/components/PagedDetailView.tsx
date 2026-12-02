@@ -749,14 +749,16 @@ const fmtFinalEntries = (entries: any): string => {
   return entries.join(' | ');
 };
 
+// claude 수정 (2026-12-01): 비고 TARGET 도 이력 문자열에 포함한다(TARGET 만 바뀌어도 변경으로 보이게)
 const fmtTbvtlvEntries = (v: any): string => {
   if (!Array.isArray(v) || v.length === 0) return '';
   return v.map((e: any) => {
     const sds = (e?.sds ?? []).join(', ');
+    const target = e?.target ? ` TARGET:${e.target}` : '';
     const body = e?.noteRows?.length
       ? e.noteRows.map((r: any) => `(${r.x || '-'},${r.y || '-'}:${r.used || '-'})`).join(' ')
       : (e?.note || '');
-    return `[${sds}] ${body}`.trim();
+    return `[${sds}]${target} ${body}`.trim();
   }).join(' / ');
 };
 
@@ -782,13 +784,14 @@ const buildTbvtlvTable = (entries: any, t: TFunction): DiffTable | null => {
     const sds = (e?.sds ?? []).join(', ');
     if (e?.noteRows?.length) {
       e.noteRows.forEach((r: any, i: number) => {
-        rows.push([sds, String(i + 1), String(r?.x ?? ''), String(r?.y ?? ''), String(r?.used ?? '')]);
+        // claude 수정 (2026-12-01): TARGET 열 추가 — 미니 표는 칸 합치기가 없어 SD 묶음 첫 행에만 적는다. No 헤더는 i18n 키(ILS)
+        rows.push([sds, String(i + 1), String(r?.x ?? ''), String(r?.y ?? ''), i === 0 ? String(e?.target ?? '') : '', String(r?.used ?? '')]);
       });
     } else {
-      rows.push([e?.note ? `${sds} (${e.note})` : sds, '-', '-', '-', '-']);
+      rows.push([e?.note ? `${sds} (${e.note})` : sds, '-', '-', '-', '-', '-']);
     }
   }
-  return rows.length > 0 ? { headers: [t('request.tbvtlv_sd_select'), 'No', 'X', 'Y', t('request.tbvtlv_used')], rows } : null;
+  return rows.length > 0 ? { headers: [t('request.tbvtlv_sd_select'), t('request.tbvtlv_no'), 'X', 'Y', t('request.tbvtlv_target'), t('request.tbvtlv_used')], rows } : null;
 };
 
 /** 탭 목록에서 '기타' 탭을 찾는 식별자(전체 export 캡처용). */
@@ -1143,6 +1146,34 @@ function ExtraLayerTable({
           </tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+// claude 수정 (2026-11-27): 공유 필터가 자동 적용으로 바뀌어 버튼이 없어지면서 무엇이 적용 중인지 안 보이던 것을 표시
+/**
+ * 공유 필터 툴바의 저장된 필터 이름 칩 — 누를 수 없는 표시 전용. 마우스를 올리면 칸별 키워드를 툴팁으로 보여 준다.
+ * 필터가 없으면 '저장된 필터가 없습니다.' 문구.
+ */
+function SharedFilterChips({ sets }: { sets: LayerFilterSet[] }) {
+  const { t } = useTranslation();
+  if (sets.length === 0) {
+    return <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>{t('request.filter_saved_empty')}</span>;
+  }
+  const fieldLabels: [keyof LayerFilterSet['words'], string][] = [
+    ['sp', t('request.filter_sp_label')], ['sd', t('request.filter_sd_label')], ['pp', t('request.filter_pp_label')],
+  ];
+  return (
+    <>
+      {sets.map((fs) => (
+        <span
+          key={fs.id}
+          title={fieldLabels.filter(([k]) => fs.words[k].length > 0).map(([k, label]) => `${label}: ${fs.words[k].join(', ')}`).join('\n')}
+          style={{ display: 'inline-block', padding: '2px 8px', borderRadius: 10, fontSize: '0.7rem', background: 'var(--bg-secondary)', border: '1px solid var(--border)', color: 'var(--text-primary)', cursor: 'default' }}
+        >
+          {fs.label || t('request.filter_unnamed')}
+        </span>
+      ))}
     </>
   );
 }
@@ -1674,24 +1705,19 @@ export interface PagedDetailViewProps {
    *  - true(이력 조회): **한 번이라도 바뀌었으면** 강조·버튼, 모달은 회차별 전체.
    */
   historyMode?: boolean;
+  // claude 수정 (2026-11-27): 공유 필터가 자동 적용으로 바뀌어 필터별 적용·초기화 버튼을 없애고 '필터 관리'만 남긴다
   /**
-   * 결재 상세페이지 J/O-layer 공유 필터. 넘기지 않으면(HistoryPage 등) 툴바 자체가 뜨지 않는다.
-   * 사용 가능 여부(canUse*)·목록·적용/관리 핸들러 모두 호출부(ApprovalPage)가 소유한다 —
-   * 이 컴포넌트는 API를 직접 호출하지 않는 순수 표시 컴포넌트라는 기존 원칙을 그대로 따른다.
+   * 결재 상세페이지 J/O-layer 공유 필터 관리 버튼. 넘기지 않으면(HistoryPage 등) 툴바 자체가 뜨지 않는다.
+   * 공유 필터는 저장하는 순간 진행 중 문서에 자동 적용되므로 이 화면에는 '필터 관리'만 있다.
+   * 노출 조건(canUse*)·관리 핸들러는 호출부(ApprovalPage)가 소유한다(순수 표시 컴포넌트 원칙).
    */
   canUseJayerFilter?: boolean;
   canUseOayerFilter?: boolean;
+  /** claude 수정 (2026-11-27): 지금 적용 중인 공유 필터 목록 — 툴바에 이름 칩(표시 전용, 키워드는 툴팁)으로 보여 준다 */
   jayerLayerFilterSets?: LayerFilterSet[];
   oayerLayerFilterSets?: LayerFilterSet[];
-  onApplyJayerLayerFilter?: (filterId: number) => void;
-  onApplyOayerLayerFilter?: (filterId: number) => void;
   onOpenJayerFilterManage?: () => void;
   onOpenOayerFilterManage?: () => void;
-  /** 이번 회차에 필터를 적용한 적이 있어 "초기화"(상신 시점 값으로 복원) 버튼을 보여줄지 여부. */
-  canResetJayerFilter?: boolean;
-  canResetOayerFilter?: boolean;
-  onResetJayerLayerFilter?: () => void;
-  onResetOayerLayerFilter?: () => void;
 
   /**
    * 결재 상세페이지 J/O-layer "색상 적용" — 위 공유 필터(데이터를 실제로 바꿈)와 달리 매칭된
@@ -1730,10 +1756,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   reviewItems, historyMode = false,
   canUseJayerFilter = false, canUseOayerFilter = false,
   jayerLayerFilterSets, oayerLayerFilterSets,
-  onApplyJayerLayerFilter, onApplyOayerLayerFilter,
   onOpenJayerFilterManage, onOpenOayerFilterManage,
-  canResetJayerFilter = false, canResetOayerFilter = false,
-  onResetJayerLayerFilter, onResetOayerLayerFilter,
   canUseJayerColorFilter = false, canUseOayerColorFilter = false,
   jayerColorFilterSets, oayerColorFilterSets,
   activeJayerColorFilterIds, activeOayerColorFilterIds,
@@ -2456,6 +2479,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
         textItem('request.partid_selection', fmtDiffVal(d?.partid_selection)),
         textItem('request.process_id', fmtDiffVal(d?.process_id)),
         textItem('request.customer_name', fmtDiffVal(d?.customer_name)),
+        // claude 수정 (2026-11-30): '모든 이력 확인' 비교에 '모델명' 추가
+        textItem('request.model_name', fmtDiffVal(d?.model_name)),
         textItem('request.customer_requirement', fmtDiffVal(d?.customer_requirement)),
         textItem('request.bb_status', buildBbValue(d ?? {})),
         textItem('request.change_purpose_note', fmtDiffVal(d?.change_purpose_note)),
@@ -2529,17 +2554,21 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 <Chip key={item.label} label={item.label} value={item.value} changed={item.changed} fieldKey={item.fieldKey} buildValue={item.buildValue} />
               ))}
             </div>
-            {(detail.customer_name || detail.customer_requirement) && (
+            {/* claude 수정 (2026-11-30): '모델명' 칩 추가 — 고객/업체명 1 : 모델명 1 : 요구 사항 2 (입력 화면과 같은 비율) */}
+            {(detail.customer_name || detail.model_name || detail.customer_requirement) && (
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
                 {detail.customer_name && (
                   <Chip
                     label={t('request.customer_name')}
                     value={detail.customer_name}
-                    // 요구사항이 없으면 고객/업체명을 전체 폭 + 텍스트 가운데로 표시
-                    style={detail.customer_requirement ? undefined : { ...chipFull, textAlign: 'center' }}
+                    // 고객/업체명 하나만 있으면 전체 폭 + 텍스트 가운데로 표시
+                    style={detail.model_name || detail.customer_requirement ? undefined : { ...chipFull, textAlign: 'center' }}
                     changed={changedFields.has('customer_name')}
                     fieldKey="customer_name"
                   />
+                )}
+                {detail.model_name && (
+                  <Chip label={t('request.model_name')} value={detail.model_name} changed={changedFields.has('model_name')} fieldKey="model_name" />
                 )}
                 {detail.customer_requirement && (
                   <Chip label={t('request.customer_requirement')} value={detail.customer_requirement} style={chipWide} changed={changedFields.has('customer_requirement')} fieldKey="customer_requirement" />
@@ -3276,19 +3305,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
           {canUseJayerFilter && (
             <div className="wizard-table-toolbar" style={{ marginBottom: 8 }}>
               <span className="wizard-table-toolbar-label">{t('request.layer_filter_apply_label')}:</span>
-              {(jayerLayerFilterSets ?? []).map((fs) => (
-                <button key={fs.id} type="button" className="th-header-btn" onClick={() => onApplyJayerLayerFilter?.(fs.id)}>
-                  {fs.label}
-                </button>
-              ))}
+              <SharedFilterChips sets={jayerLayerFilterSets ?? []} />
               <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenJayerFilterManage}>
                 {t('request.layer_filter_manage_btn')}
               </button>
-              {canResetJayerFilter && (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={onResetJayerLayerFilter}>
-                  {t('approval.layer_filter_reset_btn')}
-                </button>
-              )}
             </div>
           )}
           {canUseJayerColorFilter && (
@@ -3385,19 +3405,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                   {canUseOayerFilter && (
                     <div className="wizard-table-toolbar" style={{ marginBottom: 8 }}>
                       <span className="wizard-table-toolbar-label">{t('request.layer_filter_apply_label')}:</span>
-                      {(oayerLayerFilterSets ?? []).map((fs) => (
-                        <button key={fs.id} type="button" className="th-header-btn" onClick={() => onApplyOayerLayerFilter?.(fs.id)}>
-                          {fs.label}
-                        </button>
-                      ))}
+                      <SharedFilterChips sets={oayerLayerFilterSets ?? []} />
                       <button type="button" className="btn btn-secondary btn-sm" onClick={onOpenOayerFilterManage}>
                         {t('request.layer_filter_manage_btn')}
                       </button>
-                      {canResetOayerFilter && (
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={onResetOayerLayerFilter}>
-                          {t('approval.layer_filter_reset_btn')}
-                        </button>
-                      )}
                     </div>
                   )}
                   {canUseOayerColorFilter && (
@@ -3486,6 +3497,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_no')}</th>
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_x')}</th>
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_y')}</th>
+                                    {/* claude 수정 (2026-12-01): TARGET 열 — SD 묶음당 한 칸(rowSpan), 이전 저장분은 '—' */}
+                                    <th style={tbvDetailThStyle}>{t('request.tbvtlv_target')}</th>
                                     <th style={tbvDetailThStyle}>{t('request.tbvtlv_used')}</th>
                                   </tr>
                                 </thead>
@@ -3495,6 +3508,9 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                                       <td style={{ ...tbvDetailTdStyle, color: 'var(--text-muted)', fontWeight: 600 }}>{i + 1}</td>
                                       <td style={tbvDetailTdStyle}>{row.x || '—'}</td>
                                       <td style={tbvDetailTdStyle}>{row.y || '—'}</td>
+                                      {i === 0 && (
+                                        <td style={{ ...tbvDetailTdStyle, verticalAlign: 'middle' }} rowSpan={entry.noteRows?.length}>{entry.target || '—'}</td>
+                                      )}
                                       <td style={tbvDetailTdStyle}>{row.used}</td>
                                     </tr>
                                   ))}
@@ -3619,7 +3635,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     } catch { return []; }
   })();
 
-  // 상신 시 지정한 추가 후결자(only_prodc=YES 등). RA 단계는 R 합의 후에야 생성되므로,
+  // 상신 시 지정한 제품 후결자(only_prodc=YES 등). PA 단계는 R 합의 후에야 생성되므로,
   // 그 전에도 이미 정해진 사람을 결재 경로 탭에 미리 보여주기 위해 이름만 읽는다.
   const extraPostApprovers: { loginid: string; name: string }[] = (() => {
     try {
@@ -3725,14 +3741,15 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     if (isOnlyMap && ['P', 'J', 'O', 'E'].includes(agent)) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
-    // MAP 삭제은 RA(후결자)를 아예 만들지 않는다 — 없이도 fallback 을 타면
+    // MAP 삭제은 후결자(RA·PA)를 아예 만들지 않는다 — 없이도 fallback 을 타면
     // '대기'로 보여 영원히 끝나지 않는 단계처럼 오해를 준다(E 처럼 명시적 na 분기 필요).
-    if (isMapDeleteEdit && agent === 'RA') {
+    // claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 같은 na 분기
+    if (isMapDeleteEdit && (agent === 'RA' || agent === 'PA')) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
-    // ADI CD 변경은 R·O·RA 를 아예 만들지 않는다 — 없이도 fallback 을 타면 '대기'로 보여
+    // ADI CD 변경은 R·O·RA·PA 를 아예 만들지 않는다 — 없이도 fallback 을 타면 '대기'로 보여
     // 영원히 끝나지 않는 단계처럼 오해를 준다(위 두 분기와 같은 이유의 명시적 na 분기).
-    if (isAdiCdChange && ['R', 'O', 'RA'].includes(agent)) {
+    if (isAdiCdChange && ['R', 'O', 'RA', 'PA'].includes(agent)) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
     // 'Overlay 변경' 단독 문서는 J step 이 아예 없다 — 명시하지 않으면 아래 fallback 이
@@ -3765,10 +3782,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
         if (isMapDeleteEdit) {
           out.push({ status: 'waiting', label: t('approval.step_pending'), roleLabel: t('approval.role_agreer' as any) });
         } else {
-          // 반려 후 재상신 시 2구역(R)이 생략된 회차는 R step 자체가 없다 — 3구역(P/J/O/E/RA)
+          // 반려 후 재상신 시 2구역(R)이 생략된 회차는 R step 자체가 없다 — 3구역(P/J/O/E/RA/PA)
           // step 이 이미 있는데 R 이 없으면 '대기'가 아니라 '해당없음'이다(백엔드 is_r_skipped 와 동일).
           const zone3Exists = allSteps.some(
-            (s) => (s.round ?? 1) === round && ['P', 'J', 'O', 'E', 'RA'].includes(s.agent)
+            (s) => (s.round ?? 1) === round && ['P', 'J', 'O', 'E', 'RA', 'PA'].includes(s.agent)
           );
           // claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 J 와 함께 R 도 빠진다(백엔드 skip_r_stage) — PL 단계부터 '해당없음'
           if (zone3Exists || skipJStage) {
@@ -3791,7 +3808,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       const rsSteps = allSteps.filter((s) => s.agent === 'RS' && (s.round ?? 1) === round);
       if (rsSteps.length > 0) return rsSteps.map(stepToInfo);
       const roundHasLaterStage = allSteps.some(
-        (s) => (s.round ?? 1) === round && ['R', 'P', 'J', 'O', 'E', 'RA'].includes(s.agent)
+        (s) => (s.round ?? 1) === round && ['R', 'P', 'J', 'O', 'E', 'RA', 'PA'].includes(s.agent)
       );
       if (roundHasLaterStage || skipJStage) return [{ status: 'na', label: t('approval.step_na') }];
       return [{ status: 'waiting', label: t('approval.step_pending') }];
@@ -3810,20 +3827,20 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       reviewSteps.forEach((s) => out.push({ ...stepToInfo(s), roleLabel: t('approval.stage_reviewer' as any) }));
       return out;
     }
-    // 후결자(RA): R 합의 후에야 실제 step 이 생기지만, 그 전에도 이미 정해진 사람
-    // (고정 후결자·상신 시 지정한 추가 후결자)이 있으면 '대기중'만 보이지 않도록 이름을 미리 보여준다.
-    if (agent === 'RA') {
-      const raSteps = allSteps.filter((s) => s.agent === 'RA' && (s.round ?? 1) === round);
-      if (raSteps.length > 0) return raSteps.map(stepToInfo);
-      if (round === maxRound && doc.status === 'under_review') {
-        const preview: StepDisplayInfo[] = [];
-        if (doc.post_approver_fixed_name) {
-          preview.push({ status: 'waiting', label: t('approval.step_pending'), assignee: doc.post_approver_fixed_name });
-        }
-        extraPostApprovers.forEach((pa) => {
-          if (pa?.name) preview.push({ status: 'waiting', label: t('approval.step_pending'), assignee: pa.name });
-        });
-        if (preview.length > 0) return preview;
+    // 후결자: R 합의 후에야 실제 step 이 생기지만, 그 전에도 이미 정해진 사람이 있으면
+    // '대기중'만 보이지 않도록 이름을 미리 보여준다.
+    // claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)는 고정 후결자, 제품 후결자(PA)는 상신 시 지정한 사람을 각자 행에서 보여준다
+    if (agent === 'RA' || agent === 'PA') {
+      const paSteps = allSteps.filter((s) => s.agent === agent && (s.round ?? 1) === round);
+      if (paSteps.length > 0) return paSteps.map(stepToInfo);
+      const previewNames = agent === 'RA'
+        ? [doc.post_approver_fixed_name ?? '']
+        : extraPostApprovers.map((pa) => pa?.name ?? '');
+      const names = previewNames.filter((name) => !!name);
+      // 제품 후결자는 지정했을 때만 생기는 단계라, 지정한 사람이 없으면 '해당없음'이다(SA 와 같은 기준).
+      if (agent === 'PA' && names.length === 0) return [{ status: 'na', label: t('approval.step_na') }];
+      if (round === maxRound && doc.status === 'under_review' && names.length > 0) {
+        return names.map((name) => ({ status: 'waiting' as const, label: t('approval.step_pending'), assignee: name }));
       }
       return [{ status: 'waiting', label: t('approval.step_pending') }];
     }
@@ -3896,6 +3913,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     // claude 수정 (2026-11-13): System R(RS) 행 라벨
     RS: t('approval.agent_RS' as any),
     RA: t('approval.agent_RA' as any),
+    // claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA) 행 라벨
+    PA: t('approval.agent_PA' as any),
     P: t('approval.agent_P'),
     J: t('approval.agent_J'),
     O: t('approval.agent_O'),
@@ -3906,17 +3925,17 @@ type Page = { label: string; content: React.ReactNode; key?: string };
   // (2026-09) 예전엔 PL→SA→R→RA→P→J→O→E 고정 순서였다. 'MAP 삭제'는 R이 2구역(P·J·O)이
   // 아니라 그 다음 3구역 단독 관문이라, 고정 순서로는 R이 실제보다 앞서 표시됐다. 이제 문서
   // 타입별 실제 구역 순서를 그대로 따른다 — 일반 문서는 결과적으로 예전과 같은 순서다.
-  // claude 수정 (2026-11-13): 일반·Only MAP 의 2구역에 System R(RS) 추가(R 과 병렬). MAP 삭제·ADI CD 변경은 해당없음 묶음
+  // claude 수정 (2026-12-01): 3구역에 제품 후결자(PA) 추가(후결자 분리). 2구역 System R(RS)은 2026-11-13 추가, MAP 삭제·ADI CD 변경은 해당없음 묶음
   const ZONE_AGENT_KEYS: string[][] = isMapDeleteEdit
     ? [['PL', 'SA'], ['P', 'J', 'O'], ['R']]
     : isAdiCdChange
     ? [['PL', 'SA'], ['P', 'J']]
     : isOnlyMap
-    ? [['PL', 'SA'], ['R', 'RS'], ['RA']]
-    : [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA']];
+    ? [['PL', 'SA'], ['R', 'RS'], ['RA', 'PA']]
+    : [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA', 'PA']];
 
   const zonedKeys = new Set(ZONE_AGENT_KEYS.flat());
-  const naGroupKeys = ['PL', 'SA', 'R', 'RS', 'RA', 'P', 'J', 'O', 'E'].filter((k) => !zonedKeys.has(k));
+  const naGroupKeys = ['PL', 'SA', 'R', 'RS', 'RA', 'PA', 'P', 'J', 'O', 'E'].filter((k) => !zonedKeys.has(k));
 
   // 구역 라벨 없이 순서만 필요한 값이라면 AGENT_GROUPS.flatMap(g => g.agents) 로 펼치면 된다.
   const AGENT_GROUPS: Array<{ zoneNumber?: number; agents: Array<{ key: string; label: string }> }> = [
@@ -4039,8 +4058,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
               <div key={key} style={teamRowStyle}>
             <div style={teamLabelStyle}>{label}</div>
             <div style={historyListStyle}>
-              {/* claude 수정 (2026-11-13): MAP 삭제·ADI CD 변경은 System R(RS)이 없어 '해당없음' 한 줄로 표시 */}
-              {(key === 'E' && !hasPlel) || (isOnlyMap && ['P', 'J', 'O', 'E'].includes(key)) || (isMapDeleteEdit && key === 'RA') || (skipJStage && key === 'J') || (isAdiCdChange && ['R', 'O', 'RA'].includes(key)) || ((isMapDeleteEdit || isAdiCdChange) && key === 'RS') ? (
+              {/* claude 수정 (2026-12-01): 후결자 분리로 PA 도 MAP 삭제·ADI CD 변경 '해당없음'. System R(RS) 해당없음은 2026-11-13 */}
+              {(key === 'E' && !hasPlel) || (isOnlyMap && ['P', 'J', 'O', 'E'].includes(key)) || (isMapDeleteEdit && ['RA', 'PA'].includes(key)) || (skipJStage && key === 'J') || (isAdiCdChange && ['R', 'O', 'RA', 'PA'].includes(key)) || ((isMapDeleteEdit || isAdiCdChange) && key === 'RS') ? (
                 <div style={historyItemStyle(false)}>
                   <span style={{ ...statusBadgeStyle('na') }}>{t('approval.step_na')}</span>
                 </div>

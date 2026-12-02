@@ -39,14 +39,14 @@
 
 | 필드 | 의미 |
 |------|------|
-| `agent` | `PL`(검토) / `SA`(영업·기술지원 합의자, 2026-08) / `R` / `RV`(검토자) / `P` / `PV`(검토자, 2026-07) / `J` / `O` / `E` / `EV`(검토자, 2026-07) / `RA`(후결자) |
+| `agent` | `PL`(검토) / `SA`(영업·기술지원 합의자, 2026-08) / `R` / `RV`(검토자) / `RS`(System R, 2026-11-13) / `P` / `PV`(검토자, 2026-07) / `J` / `O` / `E` / `EV`(검토자, 2026-07) / `RA`(R 후결자 — 고정 후결자) / `PA`(제품 후결자 — 작성자가 지정한 후결자, 2026-12-01 분리, 아래 **Case N-2**) |
 | `action` | `pending`(대기) / `approved`(합의) / `rejected`(반려) / `skip`(건너뜀, EV 전용) |
 | `assignee` / `assignee_name` | 담당자 |
 | `round` | **상신 회차**(재상신 시 +1). 화면은 항상 max(round)만 표시 |
-| `is_parallel` | 병렬 단계 여부(O/E/RA/SA에 사용) |
+| `is_parallel` | 병렬 단계 여부(O/E/RA/PA/SA에 사용) |
 | `due_date` | 완료 예정일(영업일 계산) |
 | `acted_at` / `comment` | 처리 시각 / 의견 |
-| `review_started_at` | 대기중→검토중 전환 시각(2026-10-05). 검토중 클릭·R 지정·결재 경로 변경으로 새로 추가된 PL·재개(PL/SA/RA) 때 기록, 검토중 취소·재개(R/P/J/O/E) 때 비움. 상세는 문서 끝 "요청서 상세 모달 — 검토중 시각 표시 + CC 적용 여부 이동" 절 |
+| `review_started_at` | 대기중→검토중 전환 시각(2026-10-05). 검토중 클릭·R 지정·결재 경로 변경으로 새로 추가된 PL 때 기록, 검토중 취소·합의한 J/O 의 내용 변경 되돌림(2026-11-30) 때 비움(재개는 더 이상 건드리지 않는다). 상세는 문서 끝 "요청서 상세 모달 — 검토중 시각 표시 + CC 적용 여부 이동" 절 |
 
 > 별도 "이력 테이블"은 없다. ApprovalStep 자체가 결재선이자 이력이며, `round`로 회차를
 > 구분하고 `acted_at`/`comment`로 처리 내역을 남긴다.
@@ -128,7 +128,7 @@
 draft ──(상신)──▶ PL 검토 ──(합의)──▶ R ──(합의)──▶ ┌─ P[검토중,+검토자PV] ─────────────────┐
                      │                              ├─ J[검토중] ───────────────────────────┤
                      │                              ├─ O, E[검토중,+검토자EV] ─────────────┤─▶ 모두 합의 시 approved
-                     │                              └─ RA(후결자) ─────────────────────────┘
+                     │                              └─ RA(R 후결자) + PA(제품 후결자) ──────┘
                      └─(반려)─▶ rejected ──(재상신, round+1)──▶ PL 검토 …
 
 어느 단계든 반려 → rejected
@@ -141,7 +141,8 @@ draft ──(상신)──▶ PL 검토 ──(합의)──▶ R ──(합의)
                                                   (E·후결자(RA) 없음 — R 은 2구역 다음 3구역 단독 관문, 2026-09)
 ```
 
-핵심: **PL → R → (P[→검토자 PV]) ∥ (J) ∥ (O, E[→검토자 EV]) ∥ (RA)**. R 합의 후 네 경로가 **병렬** 진행된다.
+핵심: **PL → R → (P[→검토자 PV]) ∥ (J) ∥ (O, E[→검토자 EV]) ∥ (RA ∥ PA)**. R 합의 후 네 경로가 **병렬** 진행된다.
+후결자는 2026-12-01 부터 **R 후결자(RA, 고정)** 와 **제품 후결자(PA, 작성자 지정)** 두 agent 로 나뉜다(Case N-2).
 
 > **(2026-11-13) 2구역 = R(→RV) ∥ System R(RS)**: 일반·Only MAP 경로는 PL 전원 합의 시 R 과 함께 시스템 검증 단계
 > **System R** 이 생기고, **R(+RV)과 RS 가 모두 합의해야** 3구역(Only MAP 은 RA)이 열린다. RS 는 MAP 이름 동기화(10분, 2026-11-16 이전 1시간)마다
@@ -354,7 +355,7 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
     반려 메일의 '반려한 본인 제외'는 처리자 기준이다(대신 반려한 MASTER 는 빠지고, 선점만 한 A 는 팀 메일로 받는다).
   - 이력 조회 MY 탭은 담당자 **또는 처리자**인 문서를 보여 준다. 결재 현황 목록 '현재 단계'·목록 엑셀 다운로드의 **반려 표시**(`반려됨 영업/기술지원 합의자(이름)`)도 처리자 이름을 쓴다(`approvalTable.ts` `buildStageText`). 진행 중 단계 이름은 처리자가 없어 그대로다.
   - 외부 조회 API 응답(`approval_steps`)에도 `acted_by_*` 필드가 추가된다(`docs/EXTERNAL_API.md`).
-  - 재개(resume)로 단계를 대기로 되돌리면 처리자도 비운다.
+  - 합의한 J/O 를 내용 변경으로 대기중으로 되돌리면(재개·진행 중 Partial Shot 변경, 2026-11-30) 처리자도 비운다. 재개 자체는 더 이상 단계를 되돌리지 않는다.
   - **기존 데이터**: 아래 2026-09 방식으로 담당자가 이미 처리자로 덮어쓰인 J·O·E·P 단계는 처리자가 비어 있어 담당자(=당시
     처리자)를 그대로 보여 준다 — 화면·판정 모두 변화 없음. 원래 선점자는 그때 덮어써져 복구할 수 없다.
   - 2026-11-11 의 코멘트 앞 `[MASTER 이름 대신 처리]` 표시는 처리자 이름이 직접 보이게 되어 제거했다(머지 전 브랜치에만 있던 동작).
@@ -412,6 +413,15 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 (2026-11-22 — 대기중 팀 제외, 관여한 팀이 없으면 즉시 삭제). 삭제된 의뢰서는 **철회 이력**
 (`WithdrawSnapshot`, 이력 조회 '철회' 탭, MASTER 전용)에 남는다(2026-11-22).
 모델 `WithdrawRequest`(`models.py`), 마이그레이션 `0020`.
+
+> ✅ **(2026-11-30 사용자 결정) '관여' 판정 = 사람이 판정·관여한 흔적이 있는 단계만** (`views.py` `_step_was_involved`, 화면 `utils/approvalTable.ts` `wasStepInvolved` 동일)
+>
+> - 관여: **담당자(assignee)** 가 있다(검토중 선점·지정·상신 시 지정) / **처리자(acted_by)** 가 있다(MASTER·팀원이 담당자 없이 대신 합의·반려) / **`was_involved`** 가 켜져 있다(합의한 J·O 가 내용 변경으로 대기중이 되며 담당자가 비워짐 — Case M, 마이그레이션 `0069`).
+> - 관여 아님: 아무도 잡지 않은 대기중 단계, **변경 감지 자동 반려**(`layer_drift.auto_reject_document` — 담당자 없는 대기 단계를 반려로 찍는다)·System R 판정처럼 사람이 처리하지 않은 단계. 예전엔 "대기중이 아니면 관여"로 봐서, 자동 반려된 미선점 팀(P 등)이 반려 문서 철회의 확인 대상이 되고 팀 전원이 철회 요청 메일을 받았다(재현 확인).
+> - 적용 위치: 진행 중 문서 철회(`_involved_pending_steps`, 1구역, `_extra_zone_target_steps`), 반려 문서 철회(1구역, `_extra_zone_target_steps`), 중단 확인 대상(`_pause_target_steps`).
+> - 재개가 더 이상 담당자를 비우지 않으므로(Case M 2026-11-30), **중단→재개 뒤 철회해도 중단 전 검토중이던 팀이 빠지지 않는다**(예전엔 재개 초기화로 J·O 가 '관여 안 한 대기 팀'이 돼 철회 확인·메일에서 빠졌다 — 재현 확인).
+> - 예외(사용자 확인): 2026-11-12 이전에 MASTER 가 지정 없이 대신 합의한 R 등은 담당자·처리자가 모두 비어 자동 처리와 구분되지 않아 관여로 보지 않는다.
+> - 테스트: `backend/api/tests.py::WithdrawInvolvementJudgmentTest`(4건), `OSkipPauseResumeTest.test_reset_o_is_still_a_withdraw_target`, `frontend/src/utils/approvalTable.test.ts`.
 
 - ✅ 권한(요청 자격): MASTER / 의뢰자 PL 본인 / 지정 PL 본인 / **문서에 지정된 공유 그룹
   (`shared_group`)의 멤버**(`can_withdraw`). 그 외 호출은 403.
@@ -771,6 +781,24 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 
 진행 중(under_review) 결재를 작성자가 **중단 요청** → 현재 단계 팀이 **확인 또는 거부** → (확인 전원 완료 시) 문서 `pause` 전이 → 작성자가 **수정 후 재개** 하는 흐름. 모델 `PauseRequest`(`models.py`), 마이그레이션 `0006`(모델 생성)·`0025`(2026-08, `state` choices 에 `rejected` 추가).
 
+> ✅ **(2026-11-30 사용자 결정) 중단 = 현재 상태를 그대로 둔 채 잠시 멈춤.** 아래 이전 규칙 중 이 블록과 다른 것은 이 블록이 우선한다.
+>
+> | 항목 | 2026-11-30 규칙 | 이전 규칙 |
+> |---|---|---|
+> | 중단 확인 대상 | **이번 회차·이번 구역에서 관여한 단계** — 진행 중인 검토중·지정 단계 + **같은 구역에서 이미 합의한 단계**(예: 3구역 O 합의, J 검토중 → J·O 모두 확인). System R 제외, 이전 회차 관여는 보지 않음(철회와 다름) — `views.py` `_pause_target_steps` | 진행 중 단계 중 담당자 있는 단계만(2026-11-23) |
+> | 중단 확인·거부 | 대상 목록(`target_step_ids`)이 기준 — 이미 합의한 단계도 확인·거부할 수 있다(`confirm_pause`·`reject_pause` 의 `action='pending'` 조건 삭제). 화면 [중단 확인] 버튼·MASTER 대신 확인 후보도 같다 | 대기 단계만 |
+> | 재개 | **초기화하지 않는다** — 검토중·지정 담당자, 검토자(RV/PV/EV) 행, 합의 상태 모두 그대로 이어진다 | 구역 전체를 대기중으로 초기화(2026-09) |
+> | 재개 예외 | **합의한 J·O 의 자기 화면 내용이 중단 중에 바뀌었으면 그 팀만 대기중**(담당자·처리자 비움, `was_involved=True`). J = 'Step 3 · J-ayer 정보'의 Jayer 표(Validation System 은 E팀 값이라 제외) / O = 'Step 4 · O-ayer 정보' 전체(Oayer 표·Partial Shot·TBV/TLV). 비교 기준은 중단 확정 시점 스냅샷(`PauseRequest.content_snapshot`), 스냅샷이 없는 옛 중단 건은 바뀐 것으로 본다 — `_reset_jo_if_content_changed`, `RequestDocument.j_page_content_same`/`o_page_content_same`. 검토중(합의 전) J·O 는 바뀐 내용을 보고 판단하므로 그대로 | 재개 시 O 만 Case U 비교로 유지 |
+> | R | MAP 정보는 R 합의 뒤 잠겨(`map_info_locked`) 바뀌지 않으므로 해당 없음. 바꾸려면 MAP 삭제 후 새 요청서 | — |
+> | System R | 이번 회차 **합의한 RS** 의 판정 입력(MAP 정보 Step 2 전체·요청 목적·라인~조리법)이 스냅샷과 다르면 RS 를 **대기로 되돌려** 스케줄러가 다시 판정한다(`_reset_system_r_if_map_changed`, 발견 보고 1 — 사용자 결정 2026-11-30). R 합의 뒤엔 MAP 정보가 잠겨 실제로는 R 합의 전 중단에서만 일어난다 | 구역 초기화로 늘 재판정 |
+> | O 생략 회차 | 이번 회차가 O 생략 회차(Case U, P 는 있는데 O 없음)이고 O-ayer 화면 내용이 스냅샷과 다르면 **O 단계를 대기중으로 새로 만든다**(`_create_o_if_skipped_and_changed`, 기한 6영업일, 재개 알림에 포함). 바뀐 뒤에도 O 표가 Case V(전부 미진행·0행)면 만들지 않는다 | 생성하지 않음(O 가 바뀐 내용을 못 봤다) |
+> | 'MAP 삭제' | J/O 표를 쓰지 않으므로(작성 화면에서 J-ayer·O-ayer 단계 진입 불가, 저장 시 빈 표) 재합의 판정·O 생성이 일어나지 않는다 | — |
+> | 재개 메일 | 구역 전체(합의 팀 포함, 중단 요청 메일과 같은 범위). 문구 "결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. (합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)" | "재개되었습니다. 확인 후 재합의 부탁드립니다." |
+>
+> 테스트: `backend/api/tests.py::OSkipPauseResumeTest`(재개 상태 유지·J/O 재합의 8건), `WithdrawInvolvementJudgmentTest`(재개 후 철회·재중단),
+> `ResumeSystemRAndOSkipRoundTest`(System R 재판정·O 생략 회차 O 생성), `frontend/src/utils/approvalTable.test.ts`(중단 대상 같은 구역 합의 단계).
+> 러너 M-14·M-15·M-16·X-17.
+
 - **중단 요청 (`request_pause`)**: 작성자 본인(또는 MASTER) + `status == 'under_review'` + **활성 중단요청 없음** + **철회 요청 확인 대기 아님**(2026-11-22, Case J '철회·중단 요청은 동시에 걸리지 않는다')일 때. **사유(reason) 필수**. 요청 시점의 현재(pending) 결재 단계 중 **관여한 팀의 단계** id 를 `target_step_ids` 로 기록한다(2026-11-22, 아래 "관여한 팀만 확인"). 상태 뱃지는 **확인 완료 전까지 그대로 유지**(검토중), 목록 현재단계 칸에 '중단 요청중' 칩만 표시.
   - ✅ **메일 수신 범위는 구역 전체(2026-09)**: `target_step_ids`(확인 대상, pending)는 그대로지만, **메일 수신자는 그 단계가 속한 구역(CLAUDE.md "용어 정리" 표의 1/2/3구역) 전체**로 넓힌다(`RequestDocument.pause_zones`/`pause_zone_for_agent`, `mailer._pause_zone_step_ids`). 같은 구역에서 이미 합의를 마친 사람도 중단 사실을 알아야 하기 때문이다(합의를 마쳤다고 확인 의무가 생기지는 않는다 — 확인 대상은 그대로 pending만). 단계별로 담당자가 지정돼 있으면 그 사람에게만(개인 메일), 미배정이면 담당 팀 전체에게(팀 메일) 가는 기존 규칙(`resolve_withdraw_target_recipients`)은 그대로다.
 - ✅ **(2026-11-23) 검토중·지정된 단계만 확인 + 0팀이면 즉시 중단** — 중단 확인 대상은 **현재 진행 중 단계 중 담당자가 있는
@@ -809,12 +837,19 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
       - **조건**: 지난 회차를 포함해 **R(+RV) 전원 합의 회차가 하나라도 있거나, 고정 후결자(`settings.POST_APPROVER_LOGINID`) RA 가 합의한 적이 있으면** 잠근다(`RequestDocument.has_map_info_approval` — `approval_steps.all()` prefetch 캐시만 사용). 이후 회차에서 R 이 직접 반려해도 잠금은 풀리지 않는다(MAP 을 바꿔야 하면 MAP 삭제 후 새 요청서).
       - **상태**: `pause` 뿐 아니라 `rejected`·`under_review`·`submitted` 에도 적용(`doc_permissions.MAP_INFO_LOCK_STATUSES`). `draft`·`approved`(MASTER 수정)는 대상이 아니다.
       - ✅ **(2026-11-05) MASTER 예외**: MASTER 는 잠기지 않는다 — 편집 화면 read-only 도 풀리고(상세 응답 `map_info_locked` 를 요청자 기준으로 계산, MASTER 는 항상 false) `update` 의 400 도 적용되지 않는다(`doc_permissions.map_info_locked(document, user)`). 사용자 결정: "MASTER 는 대부분의 제약에서 예외가 되어야 한다. 어떤 상황에서든 대처를 해줄 수 있어야 하기 때문이다." 테스트: `MapInfoLockAfterApprovalHistoryTest.test_master_is_exempt_from_lock`.
+      - ✅ **(2026-11-27) CC 적용 여부(`mshot_change_cc`)는 잠그지 않는다**: R 검토 대상이 아니다(상세 모달에서도 MAP 정보(R) 탭이 아니라 '의뢰 상세' 탭에 표시). 잠금 비교는 `RequestDocument.MAP_INFO_REVIEWED_FIELDS`(= `MAP_INFO_FIELDS` − `MAP_INFO_NOT_REVIEWED_FIELDS`)로 한다. 편집 화면도 그 칸만 열려 있다. 아래 "CC 적용 여부 — 잠금·R/O 재합의 제외 (2026-11-27)" 절 참조.
       - **범위**: MAP 정보에 더해 의뢰 상세의 **요청 목적·라인·조합법·제품 이름·조리법**도 잠근다(`RequestDocument.MAP_LOCK_STEP1_FIELDS`). 라인/제품이 바뀌면 StepMap 이 초기화되고 EXISTING 이 자동 재매칭되며, 조합법·조리법을 바꾸면 제품 이름이 지워지기 때문이다. 프론트는 `Step1` 의 해당 입력·버튼을 disabled + 안내 문구(`request.step1_locked_notice`), 백엔드 `update` 는 값이 달라지면 400.
       - ✅ **(2026-11-09) 요청 기준에 따른 요청 목적 변경 예외**: 요청 목적은 STEP1 에서 직접 고를 수 없지만, J·O 표 요청 기준이 바뀌어 STEP4→5 '요청 목적 확인'(취소 없이 '확인'만)으로 **신규·차용·신규+차용 사이**에서 바뀌는 것은 허용한다. 서버는 변경 전·후가 모두 이 셋 중 하나이고 변경 후 값이 같은 요청의 J·O 표로 계산한 값(`RequestDocument.expected_request_purpose`)과 같을 때만 통과시킨다(`changed_map_info_fields(new_detail, new_notes)`). 그 외는 기존대로 400. 상세는 `docs/REQUEST.md` "기능 변경 (2026-11-09 — 잠긴 문서도 요청 기준에 따른 요청 목적 변경 허용 …)".
       - ✅ **(2026-11-10) 옛 문서 편집 로드 백필 오판 수정**: 필드 도입 전 문서(`prodc_scope` 2026-08-03, `map_change_reason` 2026-08-06 이전 저장)는 편집 화면이 로드 시 값을 채워(`prodc_scope` = 저장값 || 리전 역추론, `map_change_reason` = 저장값 ?? '') 보내는데, 서버가 키 없음(None)과 비교해 잠금 위반으로 판정해 수정·재상신이 전부 400 으로 막혔다. 이제 `changed_map_info_fields` 가 저장본·요청본을 같은 백필 규칙으로 채운 뒤 비교한다(`RequestDocument._with_edit_load_backfill`). 실제 변경은 계속 400. main 병합 후 '숫자 확인 필수'(`num_check`·`num_check_value`·`num_check_images`, 로드 시 `'해당 없음'`·`''`·`[]`)도 같은 규칙으로 보정한다. NEW+PPPP 옛 문서가 화면에서 '해당 있음'으로 자동 전환돼 400 이 나던 문제는, '숫자 확인 필수' 도입 전 문서(저장본에 `num_check` 키 없음)를 판정·검증하지 않고 저장 시 키도 보내지 않도록 해 해결했다(`docs/REQUEST.md` 같은 항목). 같은 날 잠금 영역의 키보드(Tab) 입력도 `<fieldset disabled>` 로 막았다. 상세는 `docs/REQUEST.md` "버그 수정 (2026-11-10 — MAP 정보 잠금: 옛 문서의 편집 로드 백필 …)".
       - **R 이 나중 회차에 다시 열리는 경우(검토 결과)**: 일반 경로는 고정 후결자 반려, 또는 P/J/O/E·비고정 RA 반려 후 Jayer·조합법·조리법이 바뀐 재상신이면 R 이 다시 생성돼 R 이 반려할 수 있다(`_should_skip_r_stage`). Only MAP·MAP 삭제의 재상신은 항상 R 이 다시 생성된다. PL 단계 중 작성자 재상신(`requester_resubmit`)은 (2026-11-20부터) `resubmit` 과 같은 R 생략 판정을 따른다 — 반려 이력이 없거나 내용이 바뀌었으면 R 이 다시 생성된다(Case R·Case T). 이때도 MAP 정보는 잠겨 있으므로 R 반려 사유가 MAP 변경이면 MAP 삭제 후 새 요청서로 처리한다.
       - 판정 함수 `is_r_stage_completed`(현재 회차 기준)는 더 이상 잠금 판정에 쓰이지 않는다(남겨 둠).
       - 상세·검증·알려진 한계는 `docs/REQUEST.md` "기능 변경 (2026-10-19 — MAP 정보 잠금 확대)" 참조.
+  - ✅ **(2026-11-30) 버튼 문구 — 이동 버튼 '▶ 수정' / 실제 재개 버튼 '재상신'** (사용자 결정): 결재현황 상세 모달·홈 표 행·홈 상세
+    모달의 [▶ 수정 후 재개]는 누르면 편집 화면(`/request`)으로 **이동만** 해서 문구가 흐름과 맞지 않았다. 이 세 곳은 새 키
+    `approval.resume_edit`("▶ 수정" / "▶ Edit")로 바꿨다. 편집 화면 하단 제출 버튼과 제출 확인 창(제목·최종 버튼)은 누르면 실제로
+    `resume` 을 호출하며, 기존 키 `approval.resume` 값을 "재상신" / "Resubmit" 으로 바꿨다(버튼은 "📤 재상신").
+    동작·API·회차는 바뀌지 않는다(재개는 여전히 회차를 새로 만들지 않는다). 편집 화면 제목 `request.resume_edit_title`
+    ("의뢰서 수정 후 재개")·확인 창 안내 문구는 그대로다.
   - ✅ **마감 기한 연장(2026-07)**: 재개 시 **멈춘 기간(중단 확정 `confirmed_at` ~ 재개일, 달력일)만큼** 현재 회차 pending 단계의 `due_date` 를 뒤로 민다. 중단 동안 남은 기한이 깎이지 않는다.
   - ✅ **변경 이력 기록(2026-08)**: 재개 전 `/request` 편집에서 내용을 고쳤다면 **수정 전 스냅샷이 `additional_notes.history[]`에 남는다**(`RequestPage/index.tsx` `buildEnrichedForm`의 `shouldAddHistory`가 `isRejected || isPause`). 종전엔 재상신(`isRejected`)일 때만 이력을 쌓아, 중단 후 재개하며 수정한 내용은 상세보기 '이력 확인'에서 전혀 비교할 수 없었다(회차도 안 올라가므로 다른 방법으로도 알 수 없음).
   - ✅ **목록 표시**: PAUSE 동안 결재현황/홈 목록의 '최종 완료예정' 칸은 날짜 대신 **`중단`**(회색)으로 표시한다(기한이 지난 것처럼 빨갛게 보이지 않도록). `ApprovalPage`·`HomePage` 공통. **(2026-08)** '현재 단계 완료예정' 컬럼 자체가 사라졌고(§3.5), 병렬 단계 중단은 그리드 6칸을 전부 `PAUSE` 뱃지로 덮는다(§3.3.2).
@@ -866,6 +901,41 @@ RFG(R) 단계를 **담당자(1명) → 검토자(0~1명) → 후결자(병렬)**
 - **검토자 지정 라벨 제거**: 지정하기 시 검토자 드롭다운 위 '검토자' 라벨 span 삭제(드롭다운 자체가 '검토자 없음' placeholder 로 구분).
 - **검토중(J/O/E) 팀 공동 합의**: 검토중으로 **선점(assignee 존재)** 되면 **같은 팀(역할↔agent) 누구나 합의/반려** 가능(`_can_act_on_step`/`canUserAgree`). 선점 전에는 먼저 검토중 필요. 검토중 버튼은 선점 즉시 숨김(`canUserClaim`=assignee 있으면 false). `approve_step`/`reject_step`에서 J를 assignee 필터 밖으로(회차당 단일), **RA(후결자)만** assignee 필터 유지. ⚠️ 표시되는 담당자명은 **선점자**(검토를 시작한 사람)이며, 다른 팀원이 합의해도 이름은 선점자로 남는다(감사기록은 `acted_at`/comment).
 - **결재경로 검토자 통합**: 상세 '결재 경로' 탭에서 검토자(RV) **별도 행 제거** → **R단계 행에 회차별 `합의자(R) + 검토자(RV, 지정 시)`** 함께 표시(`StepDisplayInfo.roleLabel`, i18n `approval.role_agreer`).
+
+### Case N-2 — 후결자 분리: R 후결자(RA) / 제품 후결자(PA) (2026-12-01)
+
+**배경(사용자 의도)**: 고정 후결자는 RFG 팀 사람이지만, 작성자가 지정하는 추가 후결자는 RFG 팀이 아닌 PL 이다.
+소속이 다른 두 사람을 같은 `RA` 로 묶으면 안 된다 — agent 코드로 분리했다. **결재 흐름(3구역 병렬·최종 승인 조건)은 그대로다.**
+
+| 구분 | agent | 누가 | 화면·메일 라벨 |
+|---|---|---|---|
+| R 후결자 | `RA` | 고정 후결자 1명(`settings.POST_APPROVER_LOGINID`, RFG 팀) | `R 후결자` / `R Post-approver` |
+| 제품 후결자 | `PA` | 작성자가 상신 시·진행 중 지정한 PL(`detail.post_approvers`) | `제품 후결자` / `Product Post-approver` |
+
+- **구역**: 둘 다 3구역 병렬(`pause_zones()` — 일반 `(P, PV, J, O, E, EV, RA, PA)`, Only MAP `(RA, PA)`). MAP 삭제·ADI CD 변경에는 둘 다 없다.
+- **생성**(`_advance_to_parallel`): 2구역 완료 시 `mailer.post_approver_users` 순서대로 만들고 agent 는 `mailer.post_approver_agent(user)` —
+  고정 loginid 면 `RA`, 그 외 `PA`. 기한은 둘 다 R 합의일 +6영업일.
+- **최종 승인**: 기존 'RA 전원' 조건이 'RA + PA 전원'으로 바뀌었다(Only MAP 종단도 RA + PA 전원).
+- **추가/제거**(`add-post-approver`/`remove-post-approver`)·**결재 경로 변경**(`post_approver_loginids`)은 **PA 만** 다룬다.
+  RA(고정)는 추가·제거·지정 대상이 아니다(기존과 동일). Only MAP 총원 가드는 RA+PA 로 센다.
+  C가문·연구소 제품의 "최소 1명" 가드는 PA 로 센다.
+- **고정 후결자 판정**: loginid 비교(`step.assignee.loginid == POST_APPROVER_LOGINID`)를 쓰던 곳을 전부 `agent == 'RA'` 로 바꿨다 —
+  MAP 정보 잠금(`has_map_info_approval`)·숫자 확인 기준(`num_check_baseline`)·R 재생성(`_should_skip_r_stage`: RA 반려 → R 다시, PA 반려 → 내용 비교)·
+  메일 제목(`[후결 요청]` 은 RA 만, PA 는 다른 단계와 같은 `[이름님] [결재 요청]`). 메일 제목 문구는 바꾸지 않았다(사용자 결정).
+- **철회 '이전 회차 도달 구역' 확인 권한**(`_can_confirm_extra_zone`, 사용자 결정): RA 는 **고정 후결자 본인만**
+  (`mailer.fixed_post_approver_users`), PA 는 **이 문서의 현재 제품 후결자 누구나**(`mailer.product_post_approver_users`).
+  예전엔 RA 단계를 고정+추가 후결자 누구나 확인할 수 있었다. 진행 중 단계 확인(`_can_confirm_pause`)은 기존대로 담당자 본인.
+- **메일 수신자**: 반려 잔여 결재선의 개인 수신자는 RA·PA 를 각자 합의 여부로 따로 판정한다(`_remaining_stage_individual_emails`).
+  철회 완료 개인 수신자·팀 메일 제외 목록에 PA 추가. 메일 '결재 경로' 카드는 `R 후결자`·`제품 후결자` 두 행이며, 제품 후결자를 지정하지 않은 문서는 PA 행이 '해당없음'.
+- **화면**: 결재현황 그리드 칸(`RA_FIXED`=R 후결자, `RA_EXTRA`=제품 후결자)과 반려 단계 라벨이 loginid 비교 대신 agent 로 판정한다.
+  상세 '결재 경로' 탭은 3구역에 `R 후결자`·`제품 후결자` 두 행(제품 후결자 미지정 = 해당없음). 하단 후결자 관리 칩은 RA=🔒 잠금(태그 `R 후결자`), PA=× 제거 가능.
+  상신 화면 입력 라벨·결재 경로 변경 모달 섹션 이름은 `제품 후결자`.
+- **기존 데이터**: 마이그레이션 `0070`(choices) + `0071`(데이터). `0071` 은 실행 시점의 `POST_APPROVER_LOGINID` 기준으로
+  ApprovalStep(agent='RA', 담당자≠고정) → `PA`, RejectionSnapshot.rejected_agent(반려자≠고정) → `PA`,
+  Rejection/WithdrawSnapshot 의 결재 단계 JSON(assignee_loginid≠고정) → `PA`, 철회 확인 기록(`confirmed_by`/`confirmations`)의 agent 를 맞춘다.
+  담당자가 비어 있는(탈퇴 등) RA 단계는 누구였는지 알 수 없어 `RA` 로 둔다. 고정 후결자는 바뀐 적이 없다(사용자 확인 2026-12-01).
+  `POST_APPROVER_LOGINID` 가 비어 있으면 아무것도 바꾸지 않는다. 되돌리면 PA 를 모두 RA 로 돌린다.
+- **테스트**: `api/tests.py` `PostApproverSplitTest`(생성·최종 승인·본인 처리·구역·철회 확인 권한·MAP 잠금), `PostApproverSplitMigrationTest`(정방향·역방향·고정 미설정).
 
 ### Case O — 요청 목적 'MAP 삭제': 2구역(P·J·O) → 3구역(R) 경로 (2026-08 도입, 2026-09 R 분리)
 
@@ -1190,7 +1260,8 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
   `RejectionSnapshot`(반려 시점 스냅샷)과 지금 재상신하려는(수정 반영 완료된) 문서 내용을
   비교한다 — `jayerRows` 전체와, `RequestDocument.MAP_INFO_FIELDS`(MAP 정보) +
   `DETAIL_LINE_TO_PROCESS_ID_FIELDS`(의뢰 상세의 `line`/`process_selection`/`partid_selection`/
-  `process_id` 4개 필드만, 2026-09) 필드가 하나라도 다르면 R을 정상 생성한다. 의뢰 상세 폼의
+  `process_id` 4개 필드만, 2026-09) 필드가 하나라도 다르면 R을 정상 생성한다. **(2026-11-27) MAP 정보 중
+  CC 적용 여부(`mshot_change_cc`)는 비교하지 않는다**(`MAP_INFO_REVIEWED_FIELDS` 사용 — R 검토 대상 아님). 의뢰 상세 폼의
   그 외 필드(`customer_name`/`customer_requirement`/`other_purpose`/`source_line`/
   `source_partid`/`change_purpose_note`/`flow_chart` 등)와 O-layer(`oayerRows`)·Backbone
   (`bb_zone`/`bb_entries`)은 R의 관심사가 아니므로 비교 대상이 아니다 — 바뀌어도 위 4개 필드와
@@ -1203,6 +1274,14 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
   빼고, **행 순서는 무시**한다(사용자 결정 — 순서는 SP 자동 정렬이 정하므로 내용 변경이 아니다). `loaded` 는 편집 화면이
   옛 행을 불러올 때 채워 넣는 잠금 표시라 같은 종류의 오판을 내므로 함께 뺐다. 행 추가·삭제·값 변경은 그대로 "변경"이다.
   Case U(O 생략)도 같은 함수로 비교한다.
+- 🐛→✅ **(2026-11-30) 행 `id`·`updated` 도 비교에서 뺀다** (사용자 결정 — "실제 내용이 바뀌었을 때만 R·O 를 다시 거친다"):
+  J/O '최신값 다시 불러오기'(`docs/REQUEST.md` 2026-11-30 절)는 행을 통째로 새로 만들어 **id 가 모두 바뀌고**, `updated` 는 마스터 행의
+  수정일이라 값이 그대로여도 바뀔 수 있다. 둘 다 R·O 가 검토하는 내용이 아니므로 `LAYER_ROW_NON_CONTENT_KEYS` 를
+  `sortOrder`·`loaded`·`id`·`updated` 로 넓혔다. 실제 값(sp·sd·pp·layerid·st·요청 기준 등)이 바뀌면 그대로 "변경"이다.
+  테스트: `LayerRowsContentSameTest.test_id_only_is_same`·`test_updated_only_is_same`,
+  `RSkipNonContentChangeIntegrationTest.test_resubmit_skips_r_when_rows_reloaded_with_new_ids_same_content`.
+  `ShouldSkipOStageTest.test_walks_back_but_compares_with_round_o_approved` 는 "내용이 다른 표"를 id 만 다른 행으로 표현하던 픽스처를
+  sp 가 다른 행으로 바꿨다(테스트 의도는 그대로).
 - 🐛→✅ **(2026-11-20) 작성자 재상신(`requester_resubmit`, Case R)도 같은 규칙으로 판정**: 예전엔 `requester_resubmit` 이
   `r_skip_round` 를 갱신하지 않아, "반려 → 재상신(R 생략 표시) → 그 회차 PL 단계에서 작성자 재상신" 이면 이전 회차 값이
   남은 채 새 회차와 어긋나 **R 이 항상 다시 생성**됐다(실제 사례: 3회차 R 재생성). 이제 `requester_resubmit` 도
@@ -1236,14 +1315,14 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
 
 ### Case U — O 재합의 생략 (반려 후 재상신 · 중단 후 재개, 2026-11-04)
 
-O(OVL)가 이미 합의를 마친 요청서는 **Jayer(`jayerRows`)·Oayer(`oayerRows`)·MAP 정보(`MAP_INFO_FIELDS`)**가
-그대로면 O 를 다시 거치지 않는다(O팀 반복 합의 부담 감소). **Case T(R 생략)와 별개 규칙**이다 — 비교 구간·
+O(OVL)가 이미 합의를 마친 요청서는 **Oayer(`oayerRows`)·MAP 정보(`MAP_INFO_REVIEWED_FIELDS` —
+CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그대로면 O 를 다시 거치지 않는다(O팀 반복 합의 부담 감소). **Case T(R 생략)와 별개 규칙**이다 — 비교 구간·
 예외·적용 경로가 다르다.
 
 | 항목 | Case T (R 생략) | Case U (O 생략) |
 |---|---|---|
 | 적용 경로 | 일반만 | **O 가 있는 모든 경로** — 일반 · 'Overlay만 변경' 단독 · 'MAP 삭제' |
-| 비교 구간 | Jayer + MAP 정보 + 의뢰 상세 line~process_id | **Jayer + Oayer + MAP 정보** (line~process_id·Backbone 등은 보지 않음) |
+| 비교 구간 | Jayer + MAP 정보 + 의뢰 상세 line~process_id | **Oayer + MAP 정보 + Partial Shot·TBV/TLV** (2026-11-30: Jayer 제외·Partial Shot·TBV/TLV 추가. line~process_id·Backbone 등은 보지 않음) |
 | 항상 다시 거치는 반려 | R 본인 · 고정 후결자 · PL/SA | **O 본인만** (고정 후결자 반려도 생략 가능) |
 | 판정 시점 | 재상신(`resubmit`·`requester_resubmit`) 시점 | **O 가 생성될 시점**(일반: 3구역, MAP 삭제: 2구역) — PL 이 고친 내용도 반영 |
 | 중단 → 재개 | 해당 없음 | 적용(아래) |
@@ -1252,10 +1331,18 @@ O(OVL)가 이미 합의를 마친 요청서는 **Jayer(`jayerRows`)·Oayer(`oaye
   거슬러 올라가며 **O step 이 있었던 마지막 회차**를 찾는다. O step 이 없는 회차(그 구역까지 못 간 회차 — R·PL 반려 등,
   또는 이미 O 가 생략된 회차)는 건너뛴다(사용자 결정 2026-11-04 — "O 가 마지막으로 합의한 회차까지 거슬러 비교").
   - 그 회차의 O 가 `approved` 가 아니면(O 본인 반려, 다른 단계가 먼저 반려해 O 는 대기 중) → 생략하지 않는다.
-  - `approved` 였으면 그 회차의 `RejectionSnapshot` 과 지금 내용을 비교해 세 구간이 모두 같을 때만 생략한다.
+  - `approved` 였으면 그 회차의 `RejectionSnapshot` 과 지금 내용을 비교해 비교 구간이 모두 같을 때만 생략한다.
+  - ✅ **(2026-11-30) Jayer 제외(사용자 결정)**: O 관련 내용은 'Step 4 · O-ayer 정보' 화면(Oayer 표·Partial Shot·TBV/TLV)만 본다 —
+    재개 시 J/O 재합의 기준(Case M)과 같다. Jayer 만 바뀌면 O 를 다시 거치지 않는다(J 는 새 회차에 원래 다시 생성된다).
+    테스트 `ShouldSkipOStageTest.test_jayer_only_change_still_skips`.
+  - ✅ **(2026-11-30) O 생략 회차에도 O-ayer 내용이 바뀌면 O 단계 생성(발견 보고 2, 사용자 결정)**: 생략 회차는 O 단계가 없어
+    중단 중 편집·진행 중 Partial Shot 변경 버튼으로 O-ayer 화면 내용이 바뀌어도 O 가 볼 기회가 없었다(재현 확인). 이제 그 회차에
+    O 단계를 대기중(담당자 없음, 6영업일)으로 만든다 — 진행 중 버튼은 즉시 + O팀 도착 메일(응답 `o_reset: true`), 중단은 재개 때
+    스냅샷 비교(재개 알림에 포함). 'MAP 삭제'와 Case V(O 표 전부 미진행·0행)는 만들지 않는다. O 단계가 생기면 최종 승인도
+    O 합의를 기다린다(`is_o_skipped` 가 거짓). 테스트 `ResumeSystemRAndOSkipRoundTest`, 러너 X-17.
     스냅샷이 없으면 생략하지 않는다. 'Only MAP'·'ADI CD 변경'은 O 가 원래 없어 항상 거짓이다.
   - 🐛→✅ **(2026-11-20)** Jayer·Oayer 는 `RequestDocument.layer_rows_content_same` 으로 **내용만** 비교한다
-    (`sortOrder`·`loaded`·행 순서 무시) — 상신 시 SP 자동 정렬의 sortOrder 재부여만으로 O 가 다시 생성되던 문제. Case T 참조.
+    (`sortOrder`·`loaded`·행 순서 무시, 2026-11-30 부터 `id`·`updated` 도 무시) — 상신 시 SP 자동 정렬의 sortOrder 재부여만으로 O 가 다시 생성되던 문제. Case T 참조.
     테스트: `ShouldSkipOStageTest.test_sort_order_loaded_and_row_order_only_still_skips`·`test_oayer_content_change_does_not_skip`.
 - **동작**: 생략 회차는 O step 과 O팀 도착 메일을 만들지 않는다(`_advance_to_parallel`, `_create_map_delete_edit_parallel`).
   P 와 O 는 항상 같은 시점에 함께 만들어지므로 "P step 은 있는데 O step 이 없다"로 생략 회차를 판정한다
@@ -1267,14 +1354,19 @@ O(OVL)가 이미 합의를 마친 요청서는 **Jayer(`jayerRows`)·Oayer(`oaye
 - **표시·메일**: 결재 상세 '결재 경로' 탭(`PagedDetailView.getStepDisplays`)·메일 결재 경로 카드(`mailer._route_rows`)에서
   O 를 '해당없음'으로 표시한다. 목록 그리드(`approvalTable.buildParallelGrid`)는 step 이 없으면 원래 '해당없음'이라 변경이 없다.
   `mailer.route_agents_for` 가 생략 회차의 O 를 결재선에서 빼므로 그 회차 반려 메일은 TE_O 에 가지 않는다.
-- **중단 → 재개**: Case M "재개" 항목의 예외 참조 — 중단 확정 시점 스냅샷(`PauseRequest.content_snapshot`)과 비교해
-  세 구간이 같으면 이미 합의한 O 를 초기화하지 않는다(같은 회차의 실제 합의라 '해당없음'이 아니라 '합의'로 보인다).
-- ✅ **(2026-11-05) Partial Shot 잠금**: O 가 한 번이라도 합의한 문서는 Partial Shot 을 MASTER 외에는 바꿀 수 없다
-  (진행 중 변경 버튼·편집 화면 모두, `doc_permissions.partial_shot_locked`). 그래서 Partial Shot 은 O 생략 비교 대상에
-  넣지 않는다 — O 합의 뒤에 바뀔 길이 MASTER 수정뿐이다. 상세는 `docs/REQUEST.md` 2026-11-05 항목.
+- **중단 → 재개**: (2026-11-30) 재개가 상태를 그대로 이어 가므로 이 규칙은 더 이상 쓰지 않는다 — 합의한 O 는 O-ayer 화면
+  내용(Oayer 표·Partial Shot·TBV/TLV)이 바뀌었을 때만 대기중으로 돌아간다(Case M 2026-11-30 블록). 반려 후 재상신의 O 생략은 그대로다.
+- ~~(2026-11-05) Partial Shot 잠금~~ → ✅ **(2026-11-30) 잠금 폐지**(사용자 결정 — J/O 내용은 합의 뒤에도 고칠 수 있다).
+  잠금은 Partial Shot 이 O 생략 비교에 없어 생긴 구멍을 막는 우회책이었다(`docs/REQUEST.md` 2026-11-05 배경). 대신
+  ① O 생략 비교(`o_review_content_same`)에 **Partial Shot·TBV/TLV**(`O_PAGE_DETAIL_FIELDS`)를 넣었고(빈 값 ''·[]·None 은 같은 값),
+  ② 진행 중 변경 버튼(`partial-shot`)으로 이번 회차 **합의한 O** 의 값을 바꾸면 O 를 **대기중**(담당자 없음, `was_involved`)으로 되돌리고
+  O팀에 도착 메일을 보낸다(MASTER 가 바꿔도 같다, 응답 `o_reset: true`). 중단 중 변경은 재개 때 내용 비교로 처리한다.
+  `doc_permissions.partial_shot_locked`·`RequestDocument.has_o_approval`·상세 응답 `partial_shot_locked` 는 삭제했다.
+  테스트 `PartialShotLockTest`(6건, 이름 유지), `PEStageReviewerFlowTest.test_partial_shot_change_after_o_approves_resets_o`, 러너 X-15·X-16.
 - 🔎 **기록만 한 관련 사항(2026-11-04, 사용자 확인 대기)**: 생략 회차에도 P 완료 참고 통보(`notify_p_completed`)는 TE_O 에
   그대로 발송된다. O-layer 공유 필터 사용은 "O 단계 완료 전"을 O step 존재로 판정해 생략 회차에는 계속 열려 있고,
-  J·O 필터로 바뀐 표 내용이 다음 회차 O 생략 판정에서 변경으로 잡힌다.
+  J·O 필터로 바뀐 표 내용이 다음 회차 O 생략 판정에서 변경으로 잡힌다. (2026-11-27: 공유 필터가 자동 일괄 적용으로 바뀌어
+  생략 회차 문서도 의도적으로 적용 대상이다 — §12-3.)
 - 테스트: `backend/api/tests.py::ShouldSkipOStageTest`, `OSkipStageIntegrationTest`, `OSkipPauseResumeTest`,
   `frontend/src/components/PagedDetailView.oSkipRoute.test.tsx`. 러너: `X-10`~`X-14`, `M-10`·`M-11`.
 
@@ -1454,6 +1546,19 @@ O(OVL)가 이미 합의를 마친 요청서는 **Jayer(`jayerRows`)·Oayer(`oaye
   바로 보인다 — 페이지 번호로 찾아다닐 필요가 없다.
 - 결재 처리 후 목록이 줄어(승인 완료 등으로 제외) 지금 보던 페이지가 더 이상 존재하지 않게 되면
   자동으로 마지막 페이지로 보정한다(`listPage > totalListPages` 감지 `useEffect`).
+- ✅ **(2026-11-27) 상세 모달 안 동작 뒤에도 검색 결과 유지** — 모달이 열린 채 남는 동작(검토중·검토중 취소,
+  반려, 지정하기, 후결자·EV 검토자 추가/삭제, 결재 경로 변경, 중단·철회 요청/확인(미확정)/반려/취소,
+  J/O Layer 필터 적용·초기화, 검증 시스템·Partial shot 변경, JOB 검토 항목 액션)은 모두 `refreshAndSelect` 로
+  목록을 다시 받는다. 예전에는 이 재조회가 `documentsAPI.list({})` 로 **검색어 없이** 받아, 검색창에는
+  검색어가 남아 있는데 목록·탭 건수는 전체로 돌아갔다. 지금은:
+  - 재조회 시점의 **최신 검색어**(`searchRef`)·탭 필터(`applyClientFilterRef`)로 받는다 — 처리 API 가 도는
+    사이 검색어·탭이 바뀌어도 누른 시점의 옛 값으로 덮지 않는다.
+  - `fetchDocs` 와 같은 시퀀스 토큰(`fetchSeqRef`)을 써서 더 최신 목록 요청이 나간 뒤 도착한 응답은 버리고,
+    그 때문에 버려진 `fetchDocs` 의 로딩 표시가 남지 않도록 `refreshAndSelect` 가 끝날 때 로딩을 끈다.
+  - 다른 화면으로 이동했다가 돌아오면(예: 수정·재상신 → `/request` → 결재 현황) 검색어는 **초기화가 맞다** —
+    검색어는 페이지 안 상태로만 둔다.
+  - 모달이 닫히는 동작(합의, 중단·철회 최종 확정, 철회 즉시 삭제)은 원래부터 `fetchDocs` 라 검색이 유지됐다.
+  - 테스트: `frontend/src/pages/ApprovalPage.searchKeep.test.tsx`.
 - i18n: `approval.pagination_nav`(네비게이션 영역 aria-label), `approval.pagination_go_to_page`
   (페이지 버튼 aria-label, `{{page}}` 보간). 이전/다음 버튼 라벨은 공용 `common.prev`/`common.next` 재사용.
 
@@ -1776,7 +1881,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 | MASK 검토자(EV) 추가 (2026-09) | `add-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, E 담당자 합의 후 |
 | MASK 검토자(EV) 제거 (2026-09) | `remove-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, pending인 EV만, 최소 1명 유지 |
 | Validation System 변경 (2026-08) | `validation-system/` | `value`(`'YES'`/`'NO'`) — 상신자 본인 또는 MASTER, `under_review`/`pause` 에서만, E 단계 완료 전까지. 메일 없음(2026-09) |
-| Partial Shot 변경 (2026-09, 2026-11-05 잠금 변경) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. **지난 회차 포함 O 합의 이력이 있으면 400**(`partial_shot_locked`, 예전엔 "이번 회차 O 합의 전까지"라 O 생략 회차에 열려 있었다). **MASTER 는 잠금 예외**. 메일 없음 |
+| Partial Shot 변경 (2026-09, 2026-11-30 잠금 폐지) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. O 합의 이력 잠금(2026-11-05)은 폐지. `under_review` 에서 이번 회차 **합의한 O** 가 있으면 O 를 대기중으로 되돌리고 O팀 도착 메일(`stage_arrival`), 응답 `{message, o_reset: true}`. 그 외 메일 없음 |
 | 이력 바로 등록 (MASTER 전용) | `direct-approve/` | `submitted_at`, `approved_at` — 결재선을 만들지 않고 `draft → approved` |
 | 검토 항목 추가 (2026-08) | `review-item-add/` | `title` |
 | 검토 항목 제목 수정 (2026-08) | `review-item-rename/` | `item_id`, `title` |
@@ -2429,6 +2534,19 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
   액션 처리 상태를 홈에 새로 만들지 않았다. 결재 액션이 필요하면 여전히 결재현황(`/approval`)에서
   진행한다. 모달 크기는 액션 버튼이 없는 이 용도에 맞춰 `size="lg"`(ApprovalPage 는 액션 버튼 때문에
   `xl`).
+  ✅ **(2026-11-28) 홈에서 바로 수정·재상신/수정 후 재상신/수정 후 재개** — 제품 담당자가 반려·중단된 내 의뢰서를
+  보고도 결재현황까지 찾아가야 해서 번거롭다는 요청으로, 위 '결재 액션 없음' 원칙은 유지하되 **수정 계열 이동 버튼만**
+  홈 표 행(맨 끝 버튼 칸, 헤더 비움 — 결재현황 표와 동일)과 상세 모달 footer(`[닫기]` 왼쪽) **양쪽**에 추가했다.
+  노출 조건은 결재현황과 같다(`HomePage.getHomeEditActions`):
+  - `[수정·재상신]`(`approval.edit_resubmit`): `can_edit` && 철회 요청 없음(`!withdraw_request`) && `status ∈ {rejected, draft}`
+  - `[수정 후 재상신]`(`approval.requester_resubmit`): `can_requester_resubmit`(PL 검토(+SA) 단계 작성자 재상신, Case R)
+  - `[▶ 수정]`(`approval.resume_edit`, 2026-11-30 이전 '▶ 수정 후 재개'): `can_resume`(중단 문서, Case J)
+  세 버튼 모두 상세 모달을 닫고 `/request` 로 `{ editDocId }` state 를 들고 이동한다(결재현황 `handleEditResubmit`/
+  `handleResumeNav` 와 같은 이동). 재상신·재개 API 호출과 검증은 기존처럼 `RequestPage` 가 문서 상태로 결정하므로
+  백엔드·목록 API 변경은 없다(목록 응답 `RequestDocumentListSerializer` 가 이미 `can_edit`/`can_requester_resubmit`/
+  `can_resume`/`withdraw_request` 를 내려준다). i18n 은 결재현황 키를 그대로 써서 새 키가 없다.
+  ⚠️ 차이: 결재현황 **표 행**에는 `[▶ 수정]` 이 없고 상세 모달에만 있다. 홈은 사용자 결정으로 표 행·모달 둘 다 둔다.
+  테스트: `frontend/src/pages/HomePage.editResubmit.test.tsx`.
   **필터 바·컬럼 헤더 정렬은 홈에는 없다** — 검색·탭·페이지네이션 없이 최대 5건만 보여주는 미리보기
   위젯이라 필요하지 않다고 판단했다.
 - **'전체 보기 →'**: `/approval?filter=my` 로 이동해 **MY 탭이 열린 상태**로 결재현황을 연다(홈에서
@@ -2440,138 +2558,152 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 
 ---
 
-## 12. 결재 상세페이지 J/O-layer 공유 필터 (2026-08-25, 초기화 2026-09)
+## 12. J/O-layer 공유 필터 — 항상 자동 적용 (2026-11-27 프로세스 전환)
 
-의뢰서 작성 화면(STEP3/STEP4)의 필터는 **개인별**(localStorage)이지만, 결재 상세페이지의 필터는
-**팀 전체가 공유**하는 별도 목록이다 — J-layer 필터는 TE_J/MASTER 전원이, O-layer 필터는
-TE_O/MASTER 전원이 같은 하나의 목록을 보고 관리한다. 적용하면 이미 상신된 문서의 J/O 행을
-실제로 바꾼다(매칭된 행의 `st`를 `'X'`로, 나머지 관련 필드를 초기화) — 결재 상세페이지에서
-유일하게 문서 데이터를 직접 편집하는 지점이다. 여러 번 적용해 바뀐 값은 "초기화"로 이번 회차
-상신 시점 값으로 한 번에 되돌릴 수 있다(§12-3-1).
+> **이력**: 2026-08-25 도입 당시에는 결재 상세페이지에서 TE_J/TE_O 가 **요청서마다 필터 버튼을 눌러** 적용했고,
+> 2026-09 에 이번 회차 상신 시점 값으로 되돌리는 "초기화"(baseline)가 붙었다. 2026-11-27 사용자 결정으로
+> "항상 적용할 규칙인데 요청서마다 누를 필요가 없다"는 의도에 맞춰 **자동 적용**으로 바꾸고, 문서별 적용·초기화
+> (`apply-layer-filter`·`reset-layer-filter`·baseline)는 **삭제**했다. DB 에 남은 `jayerFilterBaseline`/`oayerFilterBaseline`
+> 값은 지우지 않으며 아무 곳에서도 읽지 않는다.
+
+**한 줄 요약**: TE_J/TE_O/MASTER 가 결재 현황 '필터 관리'에서 만든 공유 필터(A·B·C…)는 저장하는 즉시
+① 앞으로 작성하는 모든 의뢰서와 ② 결재가 진행 중이고 그 팀이 아직 합의하지 않은 의뢰서 전부에 적용된다
+(임시저장·반려 문서는 일괄 적용하지 않고 재상신 때 작성 화면·서버 검증이 적용한다 — 2026-11-27 사용자 결정).
+매칭된 행은 **ST 'X' + 요청 기준 '미진행'**(제품 이름·STEP, J 는 ID 도 비움)이 되고 ST·요청 기준이 잠긴다 —
+`.env` '자동 미진행' 키워드(`docs/REQUEST.md` 2026-11-16)와 결과가 같다(사용자 결정).
 
 ### 12-1. 데이터 모델
 
-`LayerFilterSet`(`backend/api/models.py`) — `table`('J'/'O'), `label`, `words`(JSONField
-`{sp, sd, pp}`). 마이그레이션: `0030_layerfilterset.py`. 의뢰서별 데이터가 아니라 독립 테이블 —
-문서가 삭제돼도 필터 정의는 남는다.
+`LayerFilterSet`(`backend/api/models.py`) — `table`('J'/'O'), `label`, `words`(JSONField `{sp, sd, pp}` 각 문자열 배열).
+마이그레이션 `0030_layerfilterset.py`(이번 전환에 마이그레이션 없음). 의뢰서별 데이터가 아니라 독립 테이블이다.
+매칭·적용·대상 판정은 모델 클래스 메서드에 모았다.
 
-이와 별개로, 문서의 `additional_notes` JSON 안에 `jayerFilterBaseline`/`oayerFilterBaseline`
-(`{round, rows}`)을 둔다 — 이번 회차 첫 **유효한**(1건 이상 매칭돼 실제로 바뀐)
-`apply-layer-filter` 호출 시점의, 바뀌기 직전 `jayerRows`/`oayerRows` 전체를 그대로 복사해 둔
-것이다. 상신 이후 이 표를 건드리는 곳이 `apply_layer_filter`/`reset_layer_filter` 뿐이므로 이
-시점 값이 곧 상신 시점 값이다. 매칭 0건인 호출은 baseline 을 만들지 않는다(아무것도 안
-바뀌었는데 "초기화할 것이 있다"는 상태가 되는 것을 막기 위해). 이후 몇 번을 다시 적용해도 이
-baseline 은 절대 재작성하지 않는다(초기화가 항상 같은 원본으로 복원할 수 있어야 하므로). 회차가
-바뀌면(반려 후 재상신) `round` 불일치로 이전 baseline 은 무효 처리되고, 새 회차 첫 유효 적용
-시점에 새로 저장된다.
+| 메서드 | 역할 |
+|---|---|
+| `row_matches(words, row)` | 행의 SP·SD·PP 중 하나라도 같은 칸 키워드를 포함(대소문자 무시·부분 일치) — 프론트 `helpers.ts` `matchesSharedFilters` 와 같은 규칙 |
+| `clear_matched_rows(table, rows, words_list)` | 매칭 행을 제자리에서 ST X + 미진행 으로 바꾸고 바뀐 행 수를 돌려준다. 이미 X+미진행 행은 건너뛰고, **X 지만 요청 기준이 다른 행(기등록·layer삭제·빈칸)도 미진행으로 바꾼다**('자동 미진행'과 같다) |
+| `violating_rows(table, rows)` | 저장된 공유 필터에 걸리는데 X+미진행이 아닌 행(상신 서버 검증용) |
+| `target_documents(table)` | 진행 중 일괄 적용 대상 문서(12-3) |
 
 ### 12-2. 인가
 
 | 동작 | 조건 |
 |------|------|
-| J-layer 필터 조회·추가·수정·삭제 | 역할이 `TE_J` 또는 `MASTER` (`CanManageLayerFilter`) |
-| O-layer 필터 조회·추가·수정·삭제 | 역할이 `TE_O` 또는 `MASTER` |
-| 필터 **적용**(`apply-layer-filter`)·**초기화**(`reset-layer-filter`) | 위 역할 조건 **+** 문서가
-  `under_review` **+** 해당 단계(J 또는 O)가 이번 회차에 아직 `approved` 가 아님 —
-  `update_validation_system` 의 MASK 게이트와 동일한 발상(단, J/O 는 PV/EV 같은 별도 검토자가
-  없어 담당 단계 하나만 확인하면 된다). 두 액션은 `_layer_filter_gate` 헬퍼를 공유한다. |
+| 목록·단건 조회 | **로그인 사용자 전원**(2026-11-27 — 작성 화면이 자동 적용하려면 필요). 목록은 `?table=J|O` 필수(없거나 다른 값이면 403) |
+| J 필터 추가·수정·삭제·미리보기 | `TE_J` 또는 `MASTER` (`CanManageLayerFilter`) |
+| O 필터 추가·수정·삭제·미리보기 | `TE_O` 또는 `MASTER` |
+| 기존 필터의 **대상 표(`table`) 변경** (J↔O) | `MASTER` 만 (2026-11-23). TE_J/TE_O 는 400 — 같은 값을 다시 보내는 수정은 허용 |
 
-문서가 `pause`(중단 요청 중)이면 적용·초기화 **버튼은 계속 노출**하지만(아래 12-4), 실제 동작은
-막는다. 이 상태 판정은 `_layer_filter_gate`가 자체적으로 하지 않고, 결재 액션(`approve_step` 등)이
-쓰는 것과 완전히 동일한 `_blocked_progress_response(document)`를 그대로 재사용한다 — 반드시
-그래야 하는 이유가 있다: 상신자가 중단/철회를 요청해도 대상 단계 팀 **전원이 확인하기 전까지는
-`document.status`가 여전히 `under_review`**로 남아 있다(`PauseRequest`/`WithdrawRequest`의
-`state='requested'` 구간). `status`만 보는 게이트로는 이 확인 대기 구간을 못 잡아서, 실제로
-"중단 요청을 걸어 놨는데도 필터로 데이터가 바뀌는" 버그가 있었다(2026-09 발견·수정).
-`_blocked_progress_response`는 다음을 전부 한 번에 판정한다: `under_review`면 통과, 철회 요청
-확인 대기 중(`WithdrawRequest.state='requested'`)이면 거부, 중단 요청 확인 대기 중
-(`PauseRequest.state='requested'`, 아직 `status`가 안 바뀐 상태)이면 거부, `status=='pause'`(중단
-확정)면 거부, 그 외 종료 상태(approved/rejected/draft 등, 원래 버튼 자체가 안 보이는 상태)면
-거부(직접 API 호출 방어용) — 각각 결재 액션과 동일한 문구로 응답한다. `action_label`
-(`'적용'`/`'초기화'`) 인자는 이 상태 체크가 아니라 아래 단계-합의-완료 체크에서만 쓰인다.
+### 12-3. 진행 중 의뢰서 일괄 적용 (필터 추가·수정 저장 시)
 
-적용·초기화 사실 자체는 별도로 기록하지 않는다(사용자 확정 — `validation_system`처럼 결재 단계
-코멘트에 note를 남기는 방식조차 쓰지 않는다). baseline 은 이 게이트 판정을 위한 상태일 뿐,
-감사 로그가 아니다.
+- `POST /api/layer-filter-sets/`·`PATCH|PUT /api/layer-filter-sets/{id}/` 를 저장하면 **같은 트랜잭션**에서 그 표의 **공유 필터 전체**
+  (방금 저장한 것 포함)를 `target_documents` 전부에 한 번에 적용하고, 응답에 `applied: {document_count, row_count}` 를 싣는다.
+  적용 중 오류가 나면 필터 저장도 함께 롤백된다. (2026-11-28 수정 — 예전에는 저장한 필터 하나만 적용해, 먼저 만든 필터가 아직
+  적용되지 않은 문서(배포 전부터 진행 중·MASTER 상신 등)에는 필터가 '하나씩' 들어갔다. 배포 뒤 첫 저장 때 그동안 빠진 필터도 함께 적용된다.)
+- **대상 문서**(사용자 결정 2026-11-27):
 
-### 12-3. API
+  | 상태 | 대상 여부 |
+  |---|---|
+  | 임시저장(`draft`)·반려됨(`rejected`) | **대상 아님**(2026-11-27 사용자 결정 — 작성자 손에 있는 문서는 건드리지 않는다). 재상신할 때 작성 화면 '다음'·'상신' 자동 적용(§12-4)과 상신 서버 검증이 적용한다 |
+  | 상신됨(`submitted`)·검토중(`under_review`)·중단(`pause`) | **이번 회차에 그 팀(J/O)이 아직 합의를 끝내지 않았을 때만**. '합의를 끝냈다' = 현재 회차의 그 팀 단계가 있고 **전부** `approved`. J/O 단계가 아직 없는 1·2구역, 생략·제외로 단계가 없는 회차(O 재합의 생략 Case U, J 제외 등), 중단·철회 확인 대기도 대상이다 |
+  | 승인 완료(`approved`) | 대상 아님 |
 
-- `GET/POST /api/layer-filter-sets/?table=J|O`, `PATCH/DELETE /api/layer-filter-sets/{id}/` — 필터
-  정의 CRUD. `list`/`create`는 `table` 쿼리 파라미터·바디가 필수(어느 권한으로 판정할지 알 수 없으면
-  403).
-- `POST /api/documents/{id}/apply-layer-filter/` — `{table, filter_id}` → 매칭된 행의 `st`를
-  `'X'`로 설정하고 `new_or_copy`/`product_name`/`step`(J면 `item_id`도) 초기화, `additional_notes`
-  저장. 이미 `st==='X'`인 행은 다시 매칭하지 않는다(재적용해도 중복 집계 없음). **매칭 1건
-  이상일 때만** baseline 도 함께 저장한다(매칭 0건이면 `additional_notes` 자체를 건드리지 않음).
+  → 2026-11-23 검토 '발견 3'(단계가 없을 때 적용 허용)은 이 결정으로 **의도된 동작**이 됐다.
+- 손상된 `additional_notes`(JSON 파싱 실패) 문서는 건너뛰고 다른 문서 적용은 계속한다.
+- **반대편 표로 전파하지 않는다**(J 필터는 J 표만, O 필터는 O 표만). bb 매핑(`bbRows`)은 서버에서 건드리지 않는다
+  (X 행은 bb 검증에서 원래 제외된다).
+- **삭제·키워드 제거는 되돌리지 않는다**(사용자 결정): 필터를 지우거나 키워드를 빼도 이미 X+미진행이 된 행은 그대로이고,
+  작성 화면 잠금만 풀린다.
+- 적용 사실은 따로 기록하지 않는다(기존 결정 유지 — 결재 단계 코멘트·감사 로그 없음).
+- **미리보기**: `POST /api/layer-filter-sets/preview/` `{table, words, id?}` → `{document_count, row_count, documents: [{id, title, status, row_count, rows}]}`.
+  `rows`(2026-11-30 추가)는 그 문서에서 바뀌는 행마다 **바뀌기 전** 값 `{no, sp, sd, pp, st, new_or_copy}` — `no` 는 그 표의 1부터 행 번호
+  (`views.py` `_collect_changes(details=True)`, 칸 목록 `PREVIEW_ROW_FIELDS`). 저장·일괄 적용 경로는 상세를 만들지 않는다.
+  저장·변경 없이, 지금 저장하면 바뀔 문서·행 수를 **그 표의 공유 필터 전체 + 입력 키워드**로 계산한다(저장 시 적용과 같은 기준).
+  수정 미리보기는 `id`(수정 중인 필터)를 보내 그 필터의 옛 키워드 대신 새 키워드를 쓴다(숫자가 아니면 400).
+- 부수효과(기록): 미진행 행은 '변경 감지' 자동 반려 비교(`layer_drift`)에서 빠진다(`DRIFT_EXCLUDED_NEW_OR_COPY`).
+  J/O 결재 건너뛰기(Case V)는 `.env` 키워드 기준이라 공유 필터 행만으로는 건너뛰지 않는다.
 
-- (참고) 2026-10 에 있던 **J/O-layer SD-Layer 검사 예외** API(`/api/layer-sd-exceptions/`)와 홈 `SD-Layer 예외`
-  버튼은 **2026-10-14 에 삭제**됐다(`docs/REQUEST.md` §4.1 2026-10-14 SD-Layer 삭제 항목).
+### 12-4. 의뢰서 작성 화면 자동 적용·잠금
 
-#### 12-3-1. 초기화 (`reset-layer-filter`, 2026-09)
+- 화면이 마운트 시 `GET /layer-filter-sets/?table=J`·`?table=O` 로 공유 필터를 읽는다(`RequestPage/index.tsx` `sharedFilterSets`).
+  조회 실패 시 경고 토스트(`request.toast_shared_filter_load_error`)만 띄우고 자동 적용하지 않는다 — 서버 상신 검증이 막는다.
+- **자동 적용 시점**: STEP3(J)·STEP4(O)에서 '다음'을 누를 때, 그리고 '상신'을 누를 때(STEP5 에서 시작한 임시저장 대비).
+  '자동 미진행' 키워드와 **공유 필터를 한 번에 함께** 적용한 뒤(`index.tsx` `applyNpRules`, 2026-11-28 — 예전에는 키워드에서 한 번,
+  공유 필터에서 또 한 번 멈춰 '다음'을 여러 번 눌러야 했다) '차용' 자동 변경을 따로 확인한다. 바꾼 행이 있으면 경고 토스트를 **1개** 띄우고
+  (둘 다면 `request.toast_np_shared_applied`, 공유 필터만이면 `request.toast_shared_filter_applied`, 둘 다 걸리는 행은 키워드로 센다)
+  그 단계에 머문다(상신이면 그 표의 단계로 이동). J 는 bb 매핑을 푼다.
+  그 표의 공유 필터 **전체**를 한 번에 적용한다(필터가 여럿이어도 '다음' 한 번).
+- **바뀐 행 빨간 박스(2026-11-28)**: 세 자동 변경('자동 미진행'·공유 필터·'차용') 모두 바뀐 행 전체를 빨간 박스로 약 1.5초 강조했다가 지운다
+  (`index.tsx` `flashAutoChangedRows` → `Step2`/`Step3` `autoChangeFlashRowIds` → `tr.row-auto-change-flash`, `global.css`,
+  `constants.ts` `AUTO_CHANGE_FLASH_CLASS`·`AUTO_CHANGE_FLASH_MS`). 결재 현황 화면에는 붙이지 않는다(사용자 결정).
+- **잠금**: 공유 필터에 걸리면서 이미 X+미진행인 행은 ST·요청 기준을 바꿀 수 없다 — 칸 비활성 + 툴팁(`request.shared_filter_locked_title`),
+  직접 입력 시 토스트(`request.shared_filter_locked`), 붙여넣기·Delete(`isJayer/OayerCellLocked`), ST·요청 기준 일괄 버튼(`isBulkTarget`)에서 건너뛴다.
+- **예외**: MASTER 와 가이드 투어 미리보기는 자동 적용·잠금 대상이 아니다('자동 미진행'과 같다).
+- **서버 검증**: 상신·재상신·의뢰자 재상신·이력 바로 등록에서 공유 필터에 걸리는 행이 X+미진행이 아니면 400
+  (`_validate_layer_filter_rows`, MASTER 통과, `_validate_np_keyword_rows` 바로 뒤).
+- 작성 화면의 **개인 필터**(버튼으로 적용)는 그대로다(사용자 결정). 저장 위치는 2026-11-28 부터 서버(본인만, §13-8)다.
+- 참조 요청서 '없음'(변경전/변경후)과의 관계는 '자동 미진행'과 같다 — 공유 필터 행을 layer 추가 대상으로 적으면 '확정'(ST O) 뒤
+  '다음'이 다시 X·미진행으로 바꿔 상신이 `_validate_ref_doc_st` 에 막힌다.
 
-- `POST /api/documents/{id}/reset-layer-filter/` — `{table}` → 이번 회차 baseline(`round` 일치)이
-  있으면 `jayerRows`/`oayerRows` **전체**를 baseline 값으로 통째로 교체한다(부분 복원이 아니라
-  전체 치환 — 매칭 로직이 필요 없어 단순하고, 여러 필터를 몇 번을 적용했든 한 번에 원상복구된다).
-- baseline 이 없거나(이번 회차에 실제로 바뀐 적이 없음) `round` 가 현재 회차와 다르면(반려 후
-  재상신) **에러가 아니라** 200 + `{"reset": false, "message": "초기화할 내용이 없습니다."}` 를
-  돌려준다 — `apply_layer_filter` 가 매칭 0건일 때 에러 대신 안내만 하는 것과 동일한 방식. 실제로
-  복원했을 때는 `{"reset": true, "message": "상신 시점 값으로 초기화했습니다."}`.
-- 초기화해도 baseline 자체는 삭제하지 않는다 — 적용→초기화를 몇 번 반복해도 항상 같은 상신 시점
-  값으로 복원됨을 보장한다(baseline 은 "이번 회차 첫 유효 적용" 시점에만 쓰이고 그 외에는 읽기
-  전용).
+### 12-5. 결재 현황 화면
 
-### 12-4. 화면
+- `PagedDetailView.tsx` 의 'J-ayer 정보'/'O-ayer 정보' 탭 툴바: `공유 필터:` 뒤에 **저장된 필터 이름 칩**(`SharedFilterChips`, 누를 수 없는
+  표시 전용, 마우스를 올리면 STEPSEQ/STEP 설명/PPID 키워드 툴팁, 없으면 `request.filter_saved_empty`) + **'필터 관리' 버튼**
+  (필터별 적용 버튼·초기화 버튼은 삭제, 칩 표시는 2026-11-27 사용자 요청 — "설정해 놓은 필터가 보이지 않는다"). 목록은 `ApprovalPage` 가
+  이미 불러 둔 `jayer/oayerLayerFilterSets` 를 그대로 넘긴다(추가 API 호출 없음).
+  노출 조건은 종전과 같은 `canUseLayerFilter`(역할 TE_J/TE_O/MASTER + 문서 `under_review`/`pause` + 이번 회차 그 팀 미합의) —
+  색상 적용 툴바(§13)도 같은 조건을 쓴다. 이력 조회(`HistoryPage.tsx`)에는 툴바가 없다.
+- 필터 관리 창(`FilterManageModal`, 작성 화면 개인 필터와 같은 컴포넌트) 위에 **자동 적용 안내**(`approval.layer_filter_manage_notice`)를
+  보여 준다 — 작성 시 적용·잠금, 아직 합의하지 않은 진행 중 의뢰서 즉시 적용, 삭제해도 되돌리지 않음.
+- **저장 흐름**: '+ 추가'/'수정 적용' → 미리보기 API → 확인창(`approval.layer_filter_preview_*`: "N건 M행이 바뀝니다" + 문서 목록,
+  0건이면 "앞으로 작성되는 의뢰서부터 적용"). **문서 행을 누르면(▶/▼, Enter·Space 도 가능) 그 아래에 바뀌는 행 표가 펼쳐진다**(2026-11-30 —
+  사용자 의도: 숫자만으로는 키워드가 엉뚱한 행까지 잡는지 알 수 없어 저장 전에 직접 확인). 열: 행 번호(`approval.layer_filter_preview_col_no`)·
+  SP·SD·PP·ST_J/ST_O·요청 기준(작성 화면 표 열 이름 `request.col_*` 재사용) — ST·요청 기준은 바뀌기 전 값이라는 안내
+  (`approval.layer_filter_preview_expand_hint`)를 표 위에 둔다. 창을 열 때마다 모두 접힌 상태로 시작한다. 그 표의 공유 필터 **전체** 기준이라
+  방금 입력한 필터가 아닌 기존 필터에 걸린 행도 함께 나온다 → '저장 및 적용'을 눌러야 저장·일괄 적용 → 결과 토스트
+  (`approval.layer_filter_applied_toast`) + 열려 있는 문서 새로고침. 취소하면 저장하지 않고 입력도 그대로 둔다.
+  미리보기·저장이 실패하면 서버 사유를 안내 모달(`layerFilterErrorNotice`)로 보여 준다.
+  `FilterManageModal` 의 `onAdd`/`onEdit` 은 `Promise<boolean>` 을 돌려줄 수 있고, `false`(취소·실패)면 입력을 비우지 않고 성공 토스트도 띄우지 않는다.
+- **삭제·전체 삭제(2026-11-27 오류 처리 추가 — 사용자 결정, 2026-11-23 검토 '발견 4')**: 확인 모달 → API. 다른 팀원이 먼저 지운 필터(404)는
+  오류 대신 안내 토스트(`approval.layer_filter_already_deleted`), 그 밖의 실패는 서버 사유를 안내 모달(`layerFilterErrorNotice`)로 보여 준다.
+  전체 삭제는 `Promise.allSettled` 로 하나가 실패해도 나머지를 계속 지운다. 성공·실패와 관계없이 끝나면 **서버 목록을 다시 불러와** 화면을 맞춘다
+  (예전에는 실패하면 안내 없이 확인창만 닫히고, 전체 삭제는 서버에선 지워졌는데 화면 목록이 그대로 남았다). 공유 필터 목록은 여전히 화면을 열 때
+  한 번 불러오므로, 다른 팀원의 추가·삭제는 새로고침·삭제 뒤 다시 불러올 때 반영된다.
+- ✅ **키워드 문자열 검사(2026-11-27 수정 — 사용자 결정)**: `validate_words` 가 `words.sp/sd/pp` 의 **각 키워드가 문자열인지** 검사해,
+  아니면 추가·수정·미리보기 모두 400(`words.{칸} 의 키워드는 문자열이어야 합니다.`). 이전(2026-11-23)에는 '기록만' 했으나, 자동 적용 전환 뒤
+  API 직접 조작으로 숫자 키워드 필터가 저장되면 일반 작성자의 작성 화면이 STEP3 에서 멈추거나(`e.toLowerCase is not a function`)
+  하얗게 깨지고 서버 상신도 500 이 되는 것을 데모에서 확인해 저장 단계에서 막기로 했다. 화면 경로는 원래 항상 문자열이라 동작 변화 없음.
+  이미 DB 에 저장된 잘못된 필터를 견디는 처리는 넣지 않았다(사용자 결정 — 선택지 1).
 
-- `frontend/src/components/PagedDetailView.tsx`의 'J-ayer 정보'/'O-ayer 정보' 탭 표 위에 공유 필터
-  버튼 + "필터 관리" 버튼 + "초기화" 버튼을 노출한다. 노출 조건은 셋 다 동일하게
-  `canUseJayerFilter`/`canUseOayerFilter`(및 이와 완전히 같은 값인
-  `canResetJayerFilter`/`canResetOayerFilter`) — `under_review`/`pause` 둘 다에서 노출한다.
-  실제 동작 가능 여부(=`under_review`에서만)는 노출 조건이 아니라 클릭 핸들러가 판정한다 — 이
-  컴포넌트는 API를 직접 호출하지 않는 순수 표시 컴포넌트라는 기존 원칙을 그대로 따른다.
-- `ApprovalPage.tsx`의 `handleApplyLayerFilter`/`handleResetLayerFilter`는 클라이언트에서 상태를
-  미리 판단해 API 호출을 건너뛰지 않는다 — 위에서 보듯 막아야 할 조건(중단/철회 확인 대기 중)이
-  `document.status` 하나로는 판정이 안 되므로, 항상 서버에 물어보고 거부되면 서버가 준 실제 사유
-  문구(`err.message` — API client `request()`가 백엔드 `{error: "..."}`를 그대로 담아 던진다)를
-  공통 `Modal`(단일 "확인" 버튼, `layerFilterErrorNotice` 상태)에 그대로 띄운다. 어떤 사유로
-  막히든(중단/철회 확인 대기, 이미 종료, 권한 없음, 단계 합의 완료 등) 항상 정확한 이유가 보인다.
-- 초기화 버튼 클릭은 이제 브라우저 네이티브 `window.confirm` 대신, 이 페이지의 다른 확인 절차
-  (`layerFilterDeleteConfirm` 등)와 같은 공통 `ConfirmModal`(`layerFilterResetConfirm` 상태)을 띄운다.
-  확인을 누르면 `documentsAPI.resetLayerFilter`를 호출하고, 응답의 `reset` 플래그로 토스트 톤을
-  정한다(`true`→success, `false`→info). 실패하면 위와 같이 `layerFilterErrorNotice` 모달로 사유를
-  보여준다.
-- 필터 관리 모달은 의뢰서 작성 화면과 같은 `FilterManageModal` 컴포넌트를 재사용한다(추가 저장
-  방식만 `onAdd` 콜백으로 외부화해 개인별 localStorage 대신 서버 API를 타도록 함).
-- 이력 조회(`HistoryPage.tsx`)에는 이 props 를 넘기지 않아 버튼 자체가 뜨지 않는다(완료된 문서를
-  편집하는 것은 의미가 없으므로).
+### 12-6. 테스트
 
-### 12-5. 테스트
-
-`backend/api/tests.py::LayerFilterSetTest`(27건) — CRUD 권한(테이블별 조회·생성·수정·삭제 허용/거부,
-파라미터 누락 시 거부), 적용 권한(TE_J/TE_O/MASTER, 그 외 역할 거부), 문서 상태·단계 게이트, 필드
-초기화, 이미 비활성인 행 재매칭 안 함, 다른 테이블 필터로 적용 시도 거부, O-layer 행에 `item_id`
-키가 생기지 않음. 초기화: 필터 여러 번 적용 후에도 baseline 은 최초 상신 시점 값 그대로 남아
-초기화 시 완전히 복원됨, baseline 없을 때/회차 변경 후 200+`reset:false`(에러 아님), 적용→초기화
-반복 시 baseline 불변, 매칭 0건이면 baseline 자체가 안 생김, `status=='pause'`(중단 확정) 상태에서는
-적용·초기화 모두 거부, **`PauseRequest`/`WithdrawRequest`가 `state='requested'`(확인 대기 중,
-`status`는 아직 `under_review`)일 때도 적용·초기화가 거부됨**(2026-09 버그 수정 회귀 테스트),
-권한 게이트가 apply/reset 동일함.
+- `backend/api/tests.py::LayerFilterSetTest` — 조회 권한(PL 포함 전원 조회, 관리·미리보기는 팀/MASTER), 대상 표 변경(TE_J/TE_O 400·MASTER 200·같은 값 허용),
+  저장 시 그 표의 공유 필터 전체 한 번에 적용, 미리보기 = 기존 전체 + 입력(수정 id 는 옛 키워드 제외)·미리보기 수 = 적용 수,
+  일괄 적용 대상(상태별 — 임시저장·반려 제외·현재 회차·J 단계 여럿 중 일부 미합의), 미리보기에 임시저장·반려 문서 안 나옴, 문자열이 아닌 키워드 생성·수정·미리보기 400, O 필터는 O 표만·`item_id` 키 안 생김, X+기등록 → X+미진행, 이미 X+미진행은 미집계,
+  수정 시 새 키워드 적용, 삭제는 되돌리지 않음, 손상 문서 건너뜀, 미리보기(저장·변경 없음), 문서별 적용·초기화 API 404,
+  미리보기 `rows` = 바뀌는 행만·행 번호·바뀌기 전 값(이미 X+미진행·안 걸린 행 제외, X+기등록 포함 — 2026-11-30 `test_preview_returns_changed_rows_before_values`).
+- `backend/api/tests.py::LayerFilterSubmitValidationTest` — 실제 submit API: 미적용 행 400, X+기등록 400, X+미진행 통과, MASTER 예외.
+- `frontend/src/pages/RequestPage/sharedFilterAutoApply.test.tsx`(8) — STEP3 '다음' 자동 적용·잠금·머묾·저장값·bb 매핑 해제, 바뀐 행 빨간 박스 붙었다 사라짐,
+  키워드 행+공유 필터 행 '다음' 1회 동시 적용·토스트 1개, 둘 다 걸리는 행은 키워드로 한 번만 셈(2026-11-28),
+  STEP4 는 O 필터만, '전체 O' 일괄 버튼이 잠긴 행 건너뜀, MASTER 예외, 조회 실패 시 경고만.
 
 ## 13. 결재 상세페이지 J/O-layer 색상 적용 (2026-09)
 
-§12 의 공유 필터(LayerFilterSet)는 매칭된 행의 `st`를 `'X'`로 바꾸는 **데이터 변경**형 기능이다.
+§12 의 공유 필터(LayerFilterSet)는 매칭된 행을 ST X·미진행으로 바꾸는 **데이터 변경**형 기능이다(2026-11-27 부터 자동 적용).
 "색상 적용"은 겉보기엔 같은 자리(같은 탭, 같은 툴바)에 있지만 완전히 다른 성격의 기능이다 —
-문서 데이터는 전혀 건드리지 않고, 매칭된 셀의 **배경색만** 화면에 표시한다. 그래서 §12 와 달리
-서버에 아무것도 저장하지 않는다(개인별 localStorage) — 백엔드/API/마이그레이션 변경이 없다.
+문서 데이터는 전혀 건드리지 않고, 매칭된 셀의 **배경색만** 화면에 표시한다. 색상 필터 **목록**은 2026-11-28 부터
+서버에 사용자별로(본인만 보이게) 저장한다(§13-8 — 종전 localStorage 는 PC 문제 시 사라졌다). 문서 데이터·결재 흐름에는 영향이 없다.
 
 ### 13-1. 데이터 모델과 저장 위치
 
 - `ColorFilterSet`(`frontend/src/types/index.ts`) — `{ id, label, words: { sp, sd, pp } }`. §12 의
   `LayerFilterSet.words`(문자열 배열)와 달리, 여기서는 `words.sp/sd/pp` 각각이
   `{ word, color }[]` — **키워드마다 색을 따로 지정**할 수 있다(한 필터 = 한 색이 아니다).
-- 저장 위치는 STEP3/4 의뢰서 작성 화면의 개인별 필터(`FilterSet`, localStorage 키
-  `jayerFilterSets`/`oayerFilterSets`)와 같은 방식 — `localStorage` 키
-  `jayerColorFilterSets`/`oayerColorFilterSets`에 배열 그대로 저장한다. 브라우저(사용자)별로
-  독립이며, 같은 문서를 다른 팀원이 열어도 서로의 색상 필터 목록·적용 상태는 보이지 않는다.
+- 저장 위치는 **서버 DB**(`PersonalLayerFilter`, kind `'color'`, §13-8)다 — STEP3/4 개인 필터(kind `'filter'`)와 같은 표.
+  사용자별로 독립이며, 같은 문서를 다른 팀원이 열어도 서로의 색상 필터 목록·적용 상태는 보이지 않는다.
+  같은 사용자는 어느 PC·브라우저에서 로그인해도 같은 목록을 본다. (2026-11-27 까지는 localStorage 키
+  `jayerColorFilterSets`/`oayerColorFilterSets` — 지금은 자동 이전용으로만 읽는다.)
+- 화면 id 는 서버 id 를 문자열로 바꾼 값(`String(id)`)이다 — 켜짐 상태 `Set<string>`·표·엑셀 코드는 그대로다.
 - **"켜짐"(활성) 상태**는 저장하지 않는다 — `ApprovalPage.tsx` 의
   `activeJayerColorFilterIds`/`activeOayerColorFilterIds`(`Set<string>`)는 순수 화면 상태로,
   상세 모달에서 다른 문서를 선택하면(`selected?.id` 변경) 자동으로 비워진다.
@@ -2599,7 +2731,9 @@ baseline 은 절대 재작성하지 않는다(초기화가 항상 같은 원본�
   공유 필터 툴바 바로 아래에 한 줄 더 보여준다. 노출 조건은 공유 필터와 **완전히 동일**하게
   `canUseJayerColorFilter`/`canUseOayerColorFilter`(=`canUseLayerFilter(selected, 'J'|'O')` 그대로
   재사용, `ApprovalPage.tsx`)를 쓴다. 저장된 색상 필터 각각이 토글 칩 하나이고(여러 개 동시
-  ON 가능), 칩 안의 점들은 그 필터에 섞여 있는 서로 다른 색을 미리보기로 보여준다. "🎨 색상 관리"
+  ON 가능), 칩 안의 점들은 그 필터에 섞여 있는 서로 다른 색을 미리보기로 보여준다 — 중복을 뺀 뒤
+  sp→sd→pp 키워드 순으로 **최대 4개**까지만 그린다(`ColorFilterToolbar` 의 `.slice(0, 4)`, 5색 이상이면 나머지는
+  점으로 보이지 않지만 셀 색칠에는 모두 적용된다). "🎨 색상 관리"
   버튼과, 그 옆에 전용 "초기화" 버튼(§13-4)이 있다.
 - `ColorFilterManageModal.tsx`(`frontend/src/pages/RequestPage/components/`) — 공용 `Modal` 컴포넌트를
   그대로 쓴다(§12 의 `FilterManageModal`과 같은 레이아웃 패턴: 저장된 목록 + 새로 만들기 폼,
@@ -2628,6 +2762,14 @@ baseline 은 절대 재작성하지 않는다(초기화가 항상 같은 원본�
 색상 적용을 하나도 켜지 않은 상태로 내보내면(`activeColorFilterIds` 비어있음) `matchLayerColor`
 가 항상 `undefined` 를 돌려주므로 이 기능 도입 이전과 동일하게 동작한다(회귀 없음).
 
+- **회색 행 빈 칸 수정(2026-11-28, 2026-11-23 검토 '발견 6' — 사용자 결정)**: 예전에는 `row.eachCell` 로 칠해, 값이 없는 칸
+  (2026-09-30 Layer 열 추가 이전 행의 Layer·ID 등)을 건너뛰었다 — 화면은 기등록·비활성 행 전체가 회색인데 엑셀은 그 칸만 흰색이었다.
+  `addJobSheet`/`addOvlSheet` 모두 **열 수만큼 직접 돌며**(`row.getCell(1..ws.columns.length)`) 칠한다. exceljs 의 `includeEmpty` 옵션은
+  행 맨 끝 빈 칸(J 의 ID)을 여전히 건너뛰어 쓰지 않았다(실행 확인). 활성 행의 색 규칙은 그대로다. 테스트 `utils/detailExport.greyRows.test.ts`.
+- **켜 둔 색상 유지(2026-11-28 기록, 사용자 결정 — 그대로 둔다, 2026-11-23 검토 '발견 5')**: J/O 합의 뒤 같은 의뢰서를 바로 다시 열면 색상 툴바는
+  숨겨지지만(§13-3 노출 조건) 켜 둔 색은 표·엑셀에 남는다. 개인별 표시라 사용자 의도에 맞다. 단 켜짐 상태는 저장하지 않으므로(§13-1)
+  다른 의뢰서를 열거나 새로고침하면 꺼진다 — 요청서별로 계속 유지하려면 별도 기능이 필요하다(사용자 확인 대기).
+
 ### 13-6. 이력 조회(HistoryPage)
 
 §12 와 마찬가지로 `HistoryPage.tsx`는 이 props 를 넘기지 않아 툴바 자체가 뜨지 않는다(완료된
@@ -2637,8 +2779,47 @@ baseline 은 절대 재작성하지 않는다(초기화가 항상 같은 원본�
 
 `frontend/src/pages/RequestPage/helpers.test.ts::matchLayerColor` — 매칭 성공/대소문자 무시,
 꺼진 필터 제외, 매칭 없음 시 `undefined`, 값이 비어 있을 때 `undefined`, 필터 목록 순서 우선,
-같은 필터 안 키워드 등록 순서 우선을 검증한다. 백엔드 변경이 없어 `backend/api/tests.py` 추가는
-없다.
+같은 필터 안 키워드 등록 순서 우선을 검증한다. 서버 저장(§13-8) 테스트는
+`backend/api/tests.py::PersonalLayerFilterApiTest`(11)·`frontend/src/utils/personalLayerFilters.test.ts`(5).
+
+### 13-8. 서버 저장·자동 이전 (2026-11-28 — 사용자 결정)
+
+- **배경**: 색상 필터·STEP3/4 개인 필터가 브라우저 localStorage 에만 있어, PC 에 문제가 생기면(브라우저 초기화·PC 교체)
+  등록해 둔 필터가 모두 사라졌다. 서버에 사용자별로 저장해 어느 PC 에서든 그대로 보이게 한다.
+- **범위**: J/O 색상 필터(이 절) + 의뢰서 작성 STEP3/4 J/O 개인 필터(`docs/REQUEST.md` "개인 필터 서버 저장" 절). 칩 **켜짐 상태는
+  저장하지 않는다**(현행 유지 — 문서를 바꾸거나 새로고침하면 꺼진다).
+- **모델** `PersonalLayerFilter`(마이그레이션 `0068_personallayerfilter`, **운영 반영 시 `migrate` 필요**): user FK(CASCADE),
+  kind(`filter`|`color`), table(`J`|`O`), label(TextField), words(JSON `{sp, sd, pp}`), created_at. 정렬은 **id 순(추가한 순서)** —
+  색상 필터는 목록 순서가 색 우선순위(§13-2)라 바꾸지 않는다. **이름 길이·개수 제한 없음**(사용자 결정).
+- **형식 검사**(저장·수정·이전 공통 400): words 키는 sp/sd/pp 만, 각 칸은 배열. kind `filter` 는 문자열 배열, kind `color` 는
+  `{word: 문자열, color: 문자열}` 배열(키워드가 문자열이 아니면 화면 매칭이 깨진다 — §12-5 와 같은 이유). 빠진 칸은 빈 배열로 채운다.
+  이름은 앞뒤 공백 제거 후 비면 400. kind·table 은 만든 뒤 바꿀 수 없다.
+- **API** (본인 것만, `IsAuthenticatedInProd`, 남의 필터는 404, 쓰기는 비로그인 거부):
+  | 메서드 | 경로 | 설명 |
+  |---|---|---|
+  | GET | `/api/personal-layer-filters/?kind=&table=` | 내 목록(id 순). 값이 틀리면 400 |
+  | POST | `/api/personal-layer-filters/` | 생성 `{kind, table, label, words}` |
+  | PATCH | `/api/personal-layer-filters/{id}/` | 이름·키워드 수정 |
+  | DELETE | `/api/personal-layer-filters/{id}/` | 삭제 |
+  | POST | `/api/personal-layer-filters/clear/` | `{kind, table}` 내 그 목록 전체 삭제('전체 삭제') → `{deleted}` |
+  | POST | `/api/personal-layer-filters/import/` | `{kind, table, items:[{label, words}]}` 순서대로 **기존 목록 뒤에 덧붙임**, 하나라도 틀리면 전부 취소 → 그 표의 내 전체 목록 |
+- **자동 이전**(`frontend/src/utils/personalLayerFilters.ts` `loadPersonalLayerFilters`, 사용자 결정 A): 화면을 열 때 서버 목록을 받고,
+  옛 localStorage 키(`jayerColorFilterSets`/`oayerColorFilterSets`/`jayerFilterSets`/`oayerFilterSets`)에 목록이 남아 있으면
+  **서버에 이미 목록이 있어도 항상 뒤에 덧붙여** 올린 뒤 그 키를 지운다(여러 PC 에서 쓰던 필터를 잃지 않기 위함 — 같은 필터가 두 PC 에
+  있었다면 서버에 두 번 들어가며, 관리 창에서 지우면 된다). 성공하면 안내 토스트(`request.personal_filter_migrated`).
+  이전이 실패하면 localStorage 를 **지우지 않고** 경고 토스트(`request.personal_filter_migrate_error`) — 다음에 화면을 열 때 다시 시도한다.
+  localStorage 값이 깨져 있으면(JSON 아님) 옮길 것이 없는 것으로 본다.
+- **화면**: 결재 현황은 툴바를 볼 수 있는 역할(J: TE_J·MASTER, O: TE_O·MASTER)만 불러온다. 가이드 투어(`embed=tour`)는 API 를 부르지 않는다.
+  목록 조회 실패 → `request.personal_filter_load_error`(빈 목록으로 표시), 추가·수정 실패 → `request.personal_filter_save_error`
+  (관리 창 입력 유지 — `ColorFilterManageModal`/`FilterManageModal` 의 `onAdd`/`onEdit` 이 `false` 를 받으면 입력을 비우지 않는다),
+  삭제·전체 삭제 실패 → `request.personal_filter_delete_error`(목록 유지).
+- **수동 검증**:
+  1. [이전] TE_J 로 로그인한 PC 에서 개발자도구 → Application → Local Storage 에 `jayerColorFilterSets` 가 있는 상태로 결재 현황 진입
+     → 기대: "이 PC에 저장돼 있던 필터 N개를 서버로 옮겼습니다" 토스트, `jayerColorFilterSets` 키가 사라짐, 상세 J-ayer 탭 색상 칩이 그대로 보임.
+  2. [다른 PC] 다른 브라우저(또는 시크릿 창)에서 같은 계정으로 로그인 → 결재 현황 → 진행 중 의뢰서 J-ayer 탭 → 기대: 같은 색상 칩 목록.
+  3. [추가·수정·삭제] 🎨 색상 관리에서 추가 → 새로고침 → 그대로 남아 있으면 정상. 수정·삭제·전체 삭제도 새로고침 후 반영돼 있어야 한다.
+  4. [격리] 다른 TE_J 계정으로 로그인 → 기대: 1~3 의 필터가 보이지 않는다.
+  5. [실패] 백엔드를 내린 채 결재 현황 진입 → 기대: '불러오지 못했습니다' 토스트, 화면은 깨지지 않는다.
 
 ## 결재 상세 Jayer 표·엑셀 JOB 시트에 Layer 컬럼 추가 (2026-09-30)
 
@@ -2700,6 +2881,9 @@ baseline 은 절대 재작성하지 않는다(초기화가 항상 같은 원본�
 - 이후는 `reject-step` 과 같다 — `status='rejected'`, 이력 조회 '반려' 탭 스냅샷(반려자 `system`),
   반려 메일(`docs/MAIL.md`). 재상신은 기존 `resubmit` 그대로이며, 값을 최신으로 다시 채우지 않으면 같은
   사유로 다시 반려된다.
+  - **(2026-11-30) 최신값으로 다시 채우는 방법**: 편집 화면 STEP3(J-ayer)·STEP4(O-ayer) 표 위 **'최신값 다시 불러오기'** 버튼.
+    3구역 반려 문서는 R 합의 이력으로 조리법이 잠겨 있어 예전에는 표를 다시 불러올 방법이 없었다(재상신 → 3구역 → 같은 사유 재반려 반복).
+    동작·연관 기능(bb 매핑 해제, 참조 요청서 확정 해제, 숫자 확인 잠금 예외)은 `docs/REQUEST.md` 2026-11-30 절.
 - 반려 이력(`RejectionSnapshot`)에는 `layer_drift_detected=True` 와 반려 시점 diff 가 남아, 이력 조회 반려 탭 목록의 제목 옆에
   '변경 감지' 배지가 뜨고 클릭하면 변경 내용 모달이 열린다(`docs/HISTORY.md` §4).
 - 결재 현황에서도 자동 반려된 문서는 **반려 후에도 '변경 감지' 배지가 유지**된다(2026-10-04, 응답 필드
@@ -2739,7 +2923,7 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 | 판정 동결 | `under_review` 가 아니거나(`pause` 포함) 철회·중단 요청 확인 대기 중이면 건너뛴다(결재 액션 `_blocked_progress_response` 와 같은 규칙). 재개·취소 뒤 다음 주기에 판정 |
 | 사람의 처리 | **MASTER 만** 결재 화면에서 RS 를 수동 합의·반려할 수 있다(일반 `approve-step`/`reject-step`, agent=`RS`). 담당자가 없어 그 외 사용자는 403. 지정·검토중(assign/claim) 대상이 아니다 |
 | 중단·철회 확인 대상 | RS 는 **제외**(사람이 확인할 수 없음). 그래서 R 이 끝나고 RS 만 남은 문서는 확인할 단계가 없어 **중단 요청·진행 중 철회가 400**(`진행 중인 결재 단계가 없습니다`) — 아래 "알려진 한계" |
-| 재개 | 2구역에서 중단 → 재개하면 RS 도 2구역 초기화 대상이라 `pending` 으로 돌아가 다음 주기에 다시 판정한다(중단 중 MAP 정보가 바뀌었을 수 있으므로) |
+| 재개 | (2026-11-30) 재개는 구역을 초기화하지 않는다. 대신 합의한 RS 의 판정 입력(MAP 정보·요청 목적·라인~조리법)이 중단 확정 시점 스냅샷과 다르면 RS 를 `pending` 으로 되돌려 다음 주기에 다시 판정한다(`_reset_system_r_if_map_changed`, Case M). 이전(2026-09~11-29): 2구역 초기화로 RS 도 늘 `pending` 으로 돌아갔다. 테스트 `ResumeSystemRAndOSkipRoundTest`, 러너 M-16 |
 
 ### 판정 순서 (`backend/api/system_r.py`)
 
@@ -2874,8 +3058,8 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 | `claim_step`(검토중 클릭) / `assign_step`(R 지정) | 현재 시각 기록 |
 | `change_route`(결재 경로 변경으로 새로 추가된 PL) | 현재 시각으로 기록 |
 | `unclaim_step`(검토중 취소) | 비움 |
-| `resume`(재개) — R/P/J/O/E(담당자 초기화) | 비움(다시 검토중을 눌러야 함) |
-| `resume`(재개) — PL/SA/RA(담당자 유지) | 재개 시각 기록 |
+| 합의한 J/O 의 내용 변경 되돌림(재개·진행 중 Partial Shot 변경, 2026-11-30) | 비움(다시 검토중을 눌러야 함) |
+| `resume`(재개) | 건드리지 않는다(2026-11-30 — 중단 전 값 그대로). 이전: R/P/J/O/E 비움, PL/SA/RA 재개 시각 기록 |
 
 - 화면(`PagedDetailView.tsx` `stepToInfo`): 검토중 행에 `review_started_at` 을 표시한다. 값이 없으면
   - 동작으로 검토중이 되는 단계(R/P/J/O/E, 상수 `REVIEW_START_BY_ACTION_AGENTS`)는 **시간을 비운다** —
@@ -2953,3 +3137,40 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 ### 테스트
 `backend/api/tests.py` `DuplicateSubmitBlockTest` 11건 — 반려/검토중/중단 차단, draft·approved 허용, 키 하나라도 다르면 허용,
 MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비차단, 확인 API 응답(반려 우선·필드·자기 제외·해외 PL `can_open=false`), 설정 off.
+
+## CC 적용 여부 — 잠금·R/O 재합의 제외 (2026-11-27)
+
+**배경(사용자 결정)**: R 합의 후 3구역에서 반려된 문서의 CC 적용 여부(`mshot_change_cc`)를 바꾸려 했는데, 이 필드가
+`MAP_INFO_FIELDS` 에 들어 있어 ① MAP 정보 잠금으로 요청자는 수정할 수 없었고(PATCH 400) ② MASTER 가 바꾸면 R·System R
+에 이어 이미 합의한 O 까지 다시 합의해야 했다(재현 테스트로 확인). CC 적용 여부는 상세 모달에서도 MAP 정보(R) 탭이 아니라
+'의뢰 상세' 탭에 있는 항목이라 R팀과 관계가 없다 — R 이 다시 볼 필요도, R 합의로 고정할 필요도 없다. O 재합의에서도 제외한다.
+
+### 동작
+| 판정 | 비교 필드 | CC 적용 여부만 바꿨을 때 |
+|---|---|---|
+| MAP 정보 잠금 (`changed_map_info_fields`, `update` 400) | `MAP_INFO_REVIEWED_FIELDS` + `MAP_LOCK_STEP1_FIELDS` | 잠기지 않음 — 저장 200 |
+| R 생략 (Case T, `_should_skip_r_stage`) | `MAP_INFO_REVIEWED_FIELDS` + line~process_id + Jayer | R·System R 생략 |
+| O 생략 (Case U, `o_review_content_same`) | `MAP_INFO_REVIEWED_FIELDS` + Jayer + Oayer | O 생략 |
+
+- `RequestDocument.MAP_INFO_NOT_REVIEWED_FIELDS = ('mshot_change_cc',)`, `MAP_INFO_REVIEWED_FIELDS` = 그 외 MAP 정보 필드.
+  `MAP_INFO_FIELDS` 자체에서는 빼지 않는다 — 프론트 `mapInfoDefaults()`(StepMap 소유 필드 초기화)와 같은 키 목록이어야 한다.
+- 다른 MAP 정보 필드가 함께 바뀌면 종전대로 잠금·재합의 대상이다.
+- 편집 화면(`StepMap.tsx`): 잠금을 영역 전체 fieldset 1개에서 구간별 `MapInfoLockArea`(display:contents fieldset +
+  `.map-info-locked` 흐림)로 나눴다. CC 선택칸만 구간 밖에 있어 잠긴 문서에서도 **같은 자리**("X표시 변경 여부" 옆)에서 바꿀 수 있다.
+- 결재 흐름 액션 API·메일은 바뀌지 않았다. 상세 모달 '의뢰 상세' 탭의 CC 칩 변경 강조·이력 확인은 종전대로 동작한다.
+
+### 테스트
+- `MapInfoLockedFieldCoverageTest.test_mshot_change_cc_is_allowed_when_locked`(종전 `..._is_rejected_when_locked` 400 → 200),
+  `test_mshot_change_cc_stays_in_map_info_fields`, `test_mshot_change_cc_change_keeps_o_review_same`.
+- `RSkipStageIntegrationTest.test_cc_only_change_skips_r_and_o_on_resubmit` — R·O 합의 → J 반려 → 요청자가 CC 만 바꿔 저장(200)
+  → 재상신 → 2회차에 R·RS·O 없음, J·P 생성.
+- 프론트 `mapInfoLockKeyboard.test.tsx` '잠긴 C가문 문서에서 CC 적용 여부만 선택할 수 있고 나머지 칸은 잠긴다'.
+- 위 테스트는 모두 수정 전 코드에서 실패함을 확인했다.
+
+### 수동 검증
+1. 결재 현황 → R 합의를 마치고 3구역(J/P/E/비고정 RA 등)에서 반려된 **C가문** 문서 → [수정·재상신] → MAP 정보 단계:
+   🔒 안내와 함께 다른 칸은 흐리게 잠기고, **CC 적용 여부 선택칸만 선명하게 선택 가능**하면 정상.
+2. CC 적용 여부만 바꿔 재상신 → PL 합의 → 결재 경로 탭에서 2회차 **R 이 '해당없음'**, 1회차에 O 가 합의했다면 **O 도 생략**,
+   J/P 등 3구역이 바로 열리면 정상. R·O 가 대기중으로 다시 생기면 실패.
+3. 대조군: X표시 변경 여부 등 다른 MAP 정보는 같은 화면에서 바꿀 수 없어야 한다(잠금 유지).
+4. 상세 모달 '의뢰 상세' 탭 → CC 적용 여부 칩이 빨간 테두리(변경 강조) + 이력 확인으로 이전 값이 보이면 정상.

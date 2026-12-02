@@ -485,6 +485,8 @@ def r16(ctx):
     F.expect_no_step(doc, 'R', '(R 은 P·J·O 완료 후 3구역에서 생성돼야 한다)')
     F.expect_no_step(doc, 'E')
     F.expect_no_step(doc, 'RA')
+    # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 없어야 한다
+    F.expect_no_step(doc, 'PA')
     F.expect_no_step(doc, 'RS')
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
 
@@ -933,20 +935,22 @@ def f13(ctx):
     return f'doc={doc_id}'
 
 
-@case('F-14', 'F', '추가 후결자 일부만 합의 → 승인 안 됨')
+# claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)만 합의하고 제품 후결자(PA)가 남으면 승인되지 않아야 한다
+@case('F-14', 'F', 'R 후결자만 합의, 제품 후결자 미합의 → 승인 안 됨')
 def f14(ctx):
     ctx.need(PL=3, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     extra = ctx.user('PL', 2)
     doc_id, author, pls = F.to_parallel(ctx, only_prodc='Yes', post_approvers=[extra])
     doc = F.fetch(author, doc_id)
     ra_steps = F.steps(doc, agent='RA')
-    if len(ra_steps) < 2:
-        raise CaseSkip(f'후결자가 {len(ra_steps)}명이라 "일부만 합의" 상황을 만들 수 없다 '
+    pa_steps = F.steps(doc, agent='PA')
+    if not ra_steps or not pa_steps:
+        raise CaseSkip(f'R 후결자 {len(ra_steps)}명·제품 후결자 {len(pa_steps)}명이라 "일부만 합의" 상황을 만들 수 없다 '
                        '(고정 후결자 설정 확인 필요).')
     _finish_in_order(ctx, doc_id, ['P', 'J', 'O'])
     F.approve_step(F._actor_for_loginid(ctx, ra_steps[0]['assignee_loginid']), doc_id, 'RA')
-    F.expect_doc_status(author, doc_id, 'under_review', '(RA 1명이 남았는데 승인됐다)')
-    return f'doc={doc_id} RA={len(ra_steps)}명'
+    F.expect_doc_status(author, doc_id, 'under_review', '(제품 후결자가 남았는데 승인됐다)')
+    return f'doc={doc_id} RA={len(ra_steps)}명 PA={len(pa_steps)}명'
 
 
 @case('F-15', 'F', '승인 시 approved/notify_approved 메일 발송')
@@ -1193,36 +1197,51 @@ def _other_partial_shot(doc):
     return 'X' if current == 'O' else 'O'
 
 
-@case('X-15', 'X', 'O 합의 후 반려 → 편집 저장으로 Partial Shot 변경 시 400, MASTER 는 200')
+# claude 수정 (2026-11-30): Partial Shot 잠금 폐지(사용자 결정) — 변경 허용 + 합의한 O 대기중/재상신 O 생략 안 함으로 기대값 변경
+@case('X-15', 'X', 'O 합의 후 반려 → 편집 저장으로 Partial Shot 변경 200 → 재상신 시 O 다시 생성')
 def x15(ctx):
-    ctx.need(PL=2, TE_R=1, TE_P=1, TE_O=1, MASTER=1)
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_O=1)
     doc_id, author, pls = _reject_after_o_approved(ctx, 'P')
     value = _other_partial_shot(F.fetch(author, doc_id))
     res = _partial_shot_patch(author, doc_id, value)
-    if res.status != 400:
-        raise CaseFailure(f'O 합의 이력이 있는데 Partial Shot 변경이 허용됐다: {res.status}')
-    res = _partial_shot_patch(ctx.actor('MASTER', 0), doc_id, value)
     if not res.ok:
-        raise CaseFailure(f'MASTER 변경이 막혔다: {res.status} {res.error_text()}')
-    return f'doc={doc_id} 작성자 400 / MASTER {res.status}'
+        raise CaseFailure(f'Partial Shot 변경이 막혔다(잠금은 폐지됐다): {res.status} {res.error_text()}')
+    doc = _resubmit_to_parallel(ctx, doc_id, author, pls)
+    F.expect_steps(doc, 'O', count=1, action='pending',
+                   note='(Partial Shot 이 바뀌었으니 O 를 생략하면 안 된다 — Case U 비교)')
+    return f'doc={doc_id} 편집 {res.status} / O 재생성'
 
 
-@case('X-16', 'X', 'O 생략 회차 → 진행 중 Partial Shot 변경 버튼(API) 400, MASTER 는 200')
+@case('X-16', 'X', '3구역 O 합의 후 진행 중 Partial Shot 변경 버튼 → 200, O 대기중(담당자 없음)')
 def x16(ctx):
-    ctx.need(PL=2, TE_R=1, TE_P=1, TE_O=1, MASTER=1)
+    ctx.need(PL=2, TE_R=1, TE_O=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.complete_o(ctx, doc_id)
+    value = _other_partial_shot(F.fetch(author, doc_id))
+    res = author.post(f'/api/documents/{doc_id}/partial-shot/', {'value': value})
+    if not res.ok:
+        raise CaseFailure(f'O 합의 뒤 Partial Shot 변경이 막혔다: {res.status} {res.error_text()}')
+    if not (res.body or {}).get('o_reset'):
+        raise CaseFailure(f'응답에 o_reset=true 가 없다: {res.body}')
+    o = F.steps(F.fetch(author, doc_id), agent='O')
+    if len(o) != 1 or o[0]['action'] != 'pending' or o[0].get('assignee_loginid'):
+        raise CaseFailure(f'O 가 대기중(담당자 없음)이 아니다: {o}')
+    return f'doc={doc_id} O 대기중'
+
+
+# claude 수정 (2026-11-30): O 생략 회차에도 O-ayer 화면 내용이 바뀌면 O 가 보게 한다(발견 보고 2, 사용자 결정)
+@case('X-17', 'X', 'O 생략 회차 → 진행 중 Partial Shot 변경 버튼 → O 단계 새로 생성(대기중)')
+def x17(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_O=1)
     doc_id, author, pls = _reject_after_o_approved(ctx, 'P')
     doc = _resubmit_to_parallel(ctx, doc_id, author, pls)
     F.expect_no_step(doc, 'O', '(O 생략 회차를 만들지 못했다)')
-    if not doc.get('partial_shot_locked'):
-        raise CaseFailure('작성자 기준 partial_shot_locked 가 true 여야 한다.')
-    value = _other_partial_shot(doc)
-    res = author.post(f'/api/documents/{doc_id}/partial-shot/', {'value': value})
-    if res.status != 400:
-        raise CaseFailure(f'O 생략 회차에서 Partial Shot 변경이 허용됐다: {res.status}')
-    res = ctx.actor('MASTER', 0).post(f'/api/documents/{doc_id}/partial-shot/', {'value': value})
-    if not res.ok:
-        raise CaseFailure(f'MASTER 변경이 막혔다: {res.status} {res.error_text()}')
-    return f'doc={doc_id} 작성자 400 / MASTER {res.status}'
+    res = author.post(f'/api/documents/{doc_id}/partial-shot/', {'value': _other_partial_shot(doc)})
+    if not res.ok or not (res.body or {}).get('o_reset'):
+        raise CaseFailure(f'O 생략 회차에서 O 단계가 생기지 않았다: {res.status} {res.body}')
+    F.expect_steps(F.fetch(author, doc_id), 'O', count=1, action='pending',
+                   note='(Partial Shot 이 바뀌었으니 O 가 다시 봐야 한다)')
+    return f'doc={doc_id} O 생성'
 
 
 # ============================================================ M. 중단(PAUSE)
@@ -1354,12 +1373,96 @@ def m11(ctx):
     return f'doc={doc_id}'
 
 
+# claude 수정 (2026-11-30): 재개 = 중단 전 상태 유지 + 합의한 J/O 는 내용이 바뀌면 그 팀만 대기중(사용자 결정)
+def _mark_jayer_changed(notes):
+    """J 비교 구간(jayerRows)에 변경을 만든다 — 마스터 값(sp/sd/pp)은 건드리지 않는다."""
+    rows = notes.get('jayerRows') or []
+    if not rows:
+        raise CaseSkip('이 마스터 조합에는 J-layer 행이 없어 Jayer 변경을 만들 수 없다.')
+    rows[0]['case_runner_note'] = 'jayer-changed'
+
+
+def _pause_with_j_claimed_o_approved(ctx):
+    """병렬 단계 진입 → J 검토중 + O 합의 → 중단 요청(대상에 J·O 포함 확인) → 전원 확인(pause)."""
+    doc_id, author, pls = F.to_parallel(ctx)
+    j_actor = ctx.actor('TE_J', 0)
+    F.claim_step(j_actor, doc_id, 'J')
+    F.complete_o(ctx, doc_id)
+    F.request_pause(author, doc_id)
+    targets = _target_agents(F.fetch(author, doc_id), 'pause')
+    if not {'J', 'O'} <= set(targets):
+        raise CaseFailure(f'같은 구역의 검토중 J·합의 O 가 중단 확인 대상이어야 한다: {targets}')
+    _confirm_all_targets(ctx, doc_id, author, 'pause')
+    F.expect_doc_status(author, doc_id, 'pause')
+    return doc_id, author, j_actor
+
+
+@case('M-14', 'M', '3구역 J 검토중·O 합의 → 중단(J·O 확인) → 무변경 재개 → J 검토중·O 합의 그대로')
+def m14(ctx):
+    ctx.need(PL=2, TE_R=1, TE_J=1, TE_O=1)
+    doc_id, author, j_actor = _pause_with_j_claimed_o_approved(ctx)
+    F.resume(author, doc_id)
+    doc = F.expect_doc_status(author, doc_id, 'under_review')
+    j = F.steps(doc, agent='J')
+    if not j or j[0]['action'] != 'pending' or j[0].get('assignee_loginid') != j_actor.loginid:
+        raise CaseFailure(f'재개 후 J 가 같은 담당자 검토중이어야 한다: {j}')
+    F.expect_steps(doc, 'O', count=1, action='approved', note='(내용이 그대로면 O 합의 유지)')
+    return f'doc={doc_id}'
+
+
+@case('M-15', 'M', '3구역 J·O 합의 → 중단 → Jayer 만 변경 후 재개 → J 만 대기중, O 합의 유지')
+def m15(ctx):
+    ctx.need(PL=2, TE_R=1, TE_J=1, TE_O=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.complete_j(ctx, doc_id)
+    F.complete_o(ctx, doc_id)
+    F.request_pause(author, doc_id)
+    _confirm_all_targets(ctx, doc_id, author, 'pause')
+    F.expect_doc_status(author, doc_id, 'pause')
+    _patch_notes(author, doc_id, _mark_jayer_changed)
+    F.resume(author, doc_id)
+    doc = F.expect_doc_status(author, doc_id, 'under_review')
+    j = F.steps(doc, agent='J')
+    if not j or j[0]['action'] != 'pending' or j[0].get('assignee_loginid') or not j[0].get('was_involved'):
+        raise CaseFailure(f'Jayer 가 바뀌었으니 J 는 대기중(담당자 없음, 관여 이력 있음)이어야 한다: {j}')
+    F.expect_steps(doc, 'O', count=1, action='approved', note='(O 화면 내용은 그대로라 O 합의 유지)')
+    return f'doc={doc_id}'
+
+
+# claude 수정 (2026-11-30): R 합의 전 중단 중 MAP 정보가 바뀌면 재개 시 System R 재판정(발견 보고 1, 사용자 결정)
+def _mark_map_info_changed(notes):
+    """System R 판정 입력(MAP 정보)에 변경을 만든다 — 화면에서 고칠 수 있는 X 값만 바꾼다."""
+    detail = notes.setdefault('detail', {})
+    detail['map_value_x'] = f"{detail.get('map_value_x') or ''}1"
+
+
+@case('M-16', 'M', '2구역 R 지정·System R 합의 → 중단 → MAP 정보 변경 후 재개 → System R 대기(재판정)')
+def m16(ctx):
+    ctx.need(PL=2, TE_R=1, MASTER=1)
+    doc_id, author, pls = F.submitted_doc(ctx)
+    F.pass_pl_stage(ctx, doc_id, pls)
+    if not F.steps(F.fetch(author, doc_id), agent=F.SYSTEM_R_AGENT):
+        raise CaseSkip('이 문서 경로에 System R 단계가 없다.')
+    F.pass_system_r(ctx, doc_id)
+    F.assign_step(ctx.actor('TE_R', 0), doc_id, 'R', ctx.user('TE_R', 0))
+    F.request_pause(author, doc_id)
+    _confirm_all_targets(ctx, doc_id, author, 'pause')
+    F.expect_doc_status(author, doc_id, 'pause')
+    _patch_notes(author, doc_id, _mark_map_info_changed)
+    F.resume(author, doc_id)
+    doc = F.expect_doc_status(author, doc_id, 'under_review')
+    F.expect_steps(doc, F.SYSTEM_R_AGENT, count=1, action='pending',
+                   note='(MAP 정보가 바뀌었으니 System R 이 다시 판정해야 한다)')
+    return f'doc={doc_id}'
+
+
 def _team_actor(ctx, agent, doc):
     """단계 담당 팀 계정을 찾는다(배정돼 있으면 그 사람, 아니면 팀 첫 번째)."""
     step = next((s for s in F.steps(doc, agent=agent, action='pending')), None)
     if step and step.get('assignee_loginid'):
         return F._actor_for_loginid(ctx, step['assignee_loginid'])
-    role = {'R': 'TE_R', 'RV': 'TE_R', 'RA': 'TE_R', 'P': 'TE_P', 'PV': 'TE_P',
+    # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)는 PL 계정
+    role = {'R': 'TE_R', 'RV': 'TE_R', 'RA': 'TE_R', 'PA': 'PL', 'P': 'TE_P', 'PV': 'TE_P',
             'J': 'TE_J', 'O': 'TE_O', 'E': 'TE_E', 'EV': 'TE_E', 'PL': 'PL', 'SA': 'PL'}.get(agent)
     if not role or not ctx.master.users_by_role.get(role):
         return None
@@ -1745,18 +1848,22 @@ def a02(ctx):
     return f'doc={doc_id}'
 
 
-@case('A-03', 'A', 'RA/PV/EV 는 본인 step 만 처리')
+# claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)·제품 후결자(PA) 모두 본인 step 만 처리
+@case('A-03', 'A', 'RA/PA/PV/EV 는 본인 step 만 처리')
 def a03(ctx):
     ctx.need(PL=3, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     extra = ctx.user('PL', 2)
     doc_id, author, pls = F.to_parallel(ctx, only_prodc='Yes', post_approvers=[extra])
     doc = F.fetch(author, doc_id)
-    ra_steps = F.steps(doc, agent='RA', action='pending')
+    ra_steps = F.post_approver_steps(doc, action='pending')
     if len(ra_steps) < 2:
         raise CaseSkip('후결자가 2명 미만이라 "타인 step" 을 만들 수 없다.')
-    # 후결자가 아닌 TE_J 계정으로 RA 합의를 시도한다.
+    # 후결자가 아닌 TE_J 계정으로 RA·PA 합의를 시도한다.
     F.approve_step(ctx.actor('TE_J', 0), doc_id, 'RA', expect=(400, 403))
-    return f'doc={doc_id} RA={len(ra_steps)}명'
+    F.approve_step(ctx.actor('TE_J', 0), doc_id, 'PA', expect=(400, 403))
+    # 제품 후결자는 R 후결자 단계를 대신 처리할 수 없다.
+    F.approve_step(F._actor_for_loginid(ctx, extra['loginid']), doc_id, 'RA', expect=(400, 403))
+    return f'doc={doc_id} 후결자={len(ra_steps)}명'
 
 
 @case('A-04', 'A', 'J/O/E/P 는 팀 공동 합의(assignee 필터 없음)')
@@ -1774,9 +1881,10 @@ def a05(ctx):
     doc_id, author, pls = F.to_parallel(ctx)
     F.add_post_approver(author, doc_id, ctx.user('PL', 2)['loginid'])
     doc = F.fetch(author, doc_id)
-    loginids = [s.get('assignee_loginid') for s in F.steps(doc, agent='RA')]
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가한 후결자는 제품 후결자(PA) 단계
+    loginids = [s.get('assignee_loginid') for s in F.steps(doc, agent='PA')]
     if ctx.user('PL', 2)['loginid'] not in loginids:
-        raise CaseFailure(f'추가 후결자 step 이 생기지 않았다: {loginids}')
+        raise CaseFailure(f'제품 후결자(PA) step 이 생기지 않았다: {loginids}')
     return f'doc={doc_id}'
 
 
@@ -1792,12 +1900,13 @@ def a06(ctx):
     return f'doc={doc_id} fixed={fixed}'
 
 
-@case('A-07', 'A', '이미 합의한 RA 제거 → 400')
+# claude 수정 (2026-12-01): 후결자 분리 — 제거 대상은 제품 후결자(PA)
+@case('A-07', 'A', '이미 합의한 제품 후결자(PA) 제거 → 400')
 def a07(ctx):
     ctx.need(PL=3, TE_R=1)
     extra = ctx.user('PL', 2)
     doc_id, author, pls = F.to_parallel(ctx, only_prodc='Yes', post_approvers=[extra])
-    F.approve_step(ctx.actor('PL', 2), doc_id, 'RA')
+    F.approve_step(ctx.actor('PL', 2), doc_id, 'PA')
     F.remove_post_approver(author, doc_id, extra['loginid'], expect=400)
     return f'doc={doc_id}'
 
@@ -1807,7 +1916,8 @@ def a08(ctx):
     ctx.need(PL=2, TE_R=1)
     doc_id, author, pls = F.to_parallel(ctx, request_purpose=P.ONLY_MAP_PURPOSE)
     doc = F.fetch(author, doc_id)
-    ra = F.steps(doc, agent='RA')
+    # claude 수정 (2026-12-01): 후결자 분리 — 총원은 R 후결자 + 제품 후결자
+    ra = F.post_approver_steps(doc)
     if len(ra) != 1:
         raise CaseSkip(f'후결자가 {len(ra)}명이라 "마지막 1명 제거" 상황이 아니다.')
     F.remove_post_approver(author, doc_id, ra[0]['assignee_loginid'], expect=400)
@@ -1927,7 +2037,7 @@ def _v_to_parallel(ctx, combo, author=None, **kw):
 
 
 def _complete_remaining(ctx, doc_id, author):
-    """현재 회차에 남은 P·J·O·E·RA 를 모두 합의시킨다(생성되지 않은 단계는 건너뛴다)."""
+    """현재 회차에 남은 P·J·O·E·RA·PA 를 모두 합의시킨다(생성되지 않은 단계는 건너뛴다)."""
     doc = F.fetch(author, doc_id)
     if F.steps(doc, agent='P', action='pending'):
         F.complete_p(ctx, doc_id)

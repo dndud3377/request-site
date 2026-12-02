@@ -2,7 +2,7 @@ import React from 'react';
 import { useTranslation } from 'react-i18next';
 import AutocompleteInput from '../../../components/AutocompleteInput';
 import { OayerRow, FilterSet, DetailFormState, GuideFeatureKey, TbvtlvNoteRow } from '../../../types';
-import { ST_CELL_COLOR, VALIDATION_CELL_COLOR, genId, isRowInactive, NOC_NEW, NOC_BORROW, NOC_NOT_PROCEEDING, NOC_REGISTERED, NOC_LAYER_DELETE, AUTO_BORROW_HIGHLIGHT_COLOR } from '../constants';
+import { ST_CELL_COLOR, VALIDATION_CELL_COLOR, genId, isRowInactive, NOC_NEW, NOC_BORROW, NOC_NOT_PROCEEDING, NOC_REGISTERED, NOC_LAYER_DELETE, AUTO_BORROW_HIGHLIGHT_COLOR, AUTO_CHANGE_FLASH_CLASS } from '../constants';
 import { isValidationKeywordRow, nocOptionsForSt, isNocEditable } from '../helpers';
 import { CellSelectionApi } from '../../../hooks/useCellSelection';
 
@@ -18,6 +18,11 @@ const tbvThHeadStyle: React.CSSProperties = {
 const tbvTdStyle: React.CSSProperties = {
   border: '1px solid var(--border-light)', padding: '5px 8px', textAlign: 'center',
 };
+// claude 수정 (2026-12-01): TARGET 칸은 행 수와 무관하게 하나로 합친 칸(rowSpan) — 세로 가운데 정렬
+const tbvTargetTdStyle: React.CSSProperties = { ...tbvTdStyle, verticalAlign: 'middle' };
+const TBVTLV_TARGET_ERROR_KEY = 'tbvtlv_target';
+// claude 수정 (2026-12-01): 잠긴 비고 칸을 앱 공용 잠금 모양(.form-control:disabled·AutocompleteInput 과 같은 배경·흐림·커서)으로 보인다
+const tbvLockedInputStyle: React.CSSProperties = { backgroundColor: 'var(--bg-secondary)', opacity: 0.6, cursor: 'not-allowed' };
 
 interface Step3Props {
   oayerRows: OayerRow[];
@@ -34,6 +39,9 @@ interface Step3Props {
   setTbvtlvSdsSelected: React.Dispatch<React.SetStateAction<string[]>>;
   tbvtlvNoteRows: TbvtlvNoteRow[];
   setTbvtlvNoteRows: React.Dispatch<React.SetStateAction<TbvtlvNoteRow[]>>;
+  /** claude 수정 (2026-12-01): O팀 요청 — 작성 중인 비고 표의 TARGET(SD 묶음당 값 하나, 필수) */
+  tbvtlvTarget: string;
+  setTbvtlvTarget: React.Dispatch<React.SetStateAction<string>>;
   handleOayerSetAll: (field: 'st' | 'new_or_copy', value: string) => void;
   handleOayerResetField: (field: 'st' | 'new_or_copy') => void;
   handleOayerApplyFilter: (filterId: string) => void;
@@ -41,15 +49,21 @@ interface Step3Props {
   cellSel: CellSelectionApi;
   /** claude 수정 (2026-11-12): '다음'·'상신' 때 요청 기준이 '차용'으로 자동 변경된 행 id — 그 요청 기준 칸을 강조한다 */
   autoBorrowRowIds?: ReadonlySet<string>;
+  /** claude 수정 (2026-11-28): 방금 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행 id — 그 행을 빨간 박스로 잠깐 강조한다 */
+  autoChangeFlashRowIds?: ReadonlySet<string>;
   /** claude 수정 (2026-11-16): '자동 미진행' 키워드로 ST X·미진행이 돼 잠긴 행 id — ST·요청 기준 칸을 비활성으로 두고 이유를 툴팁으로 보여 준다 */
   npLockedRowIds?: ReadonlySet<string>;
+  /** claude 수정 (2026-11-27): 공유 필터로 ST X·미진행이 돼 잠긴 행 id — ST·요청 기준 칸을 비활성으로 두고 이유를 툴팁으로 보여 준다 */
+  sharedFilterLockedRowIds?: ReadonlySet<string>;
   /** 이 스텝 전체를 훑는 하이라이트 가이드 투어 배지 (섹션 제목 옆) */
   GuideTourBadge: React.ReactNode;
   GuideBadge: React.FC<{ fk: GuideFeatureKey; tk: string }>;
   /** claude 수정 (2026-10-20): 참조 요청서 '없음' 변경전/변경후 표가 켜져 있어 st 를 표가 정하는가 — st 칸·st 일괄 버튼·필터 적용을 잠근다 */
   stLocked: boolean;
-  /** claude 수정 (2026-11-05): O 합의 이력이 있어 Partial Shot 을 바꿀 수 없는가 (partial_shot_locked, MASTER 는 false) */
-  partialShotLocked: boolean;
+  /** claude 수정 (2026-11-30): '최신값 다시 불러오기' 버튼 클릭(확인 모달을 연다) — 넘기지 않으면 버튼을 그리지 않는다(가이드 투어) */
+  onReloadLatest?: () => void;
+  /** 라인·조리법이 없어 다시 불러올 수 없는가 */
+  reloadLatestDisabled?: boolean;
 }
 
 const Step3: React.FC<Step3Props> = ({
@@ -67,17 +81,22 @@ const Step3: React.FC<Step3Props> = ({
   setTbvtlvSdsSelected,
   tbvtlvNoteRows,
   setTbvtlvNoteRows,
+  tbvtlvTarget,
+  setTbvtlvTarget,
   handleOayerSetAll,
   handleOayerResetField,
   handleOayerApplyFilter,
   handleOayerChange,
   cellSel,
   autoBorrowRowIds = EMPTY_ID_SET,
+  autoChangeFlashRowIds = EMPTY_ID_SET,
   npLockedRowIds = EMPTY_ID_SET,
+  sharedFilterLockedRowIds = EMPTY_ID_SET,
   GuideTourBadge,
   GuideBadge,
   stLocked,
-  partialShotLocked,
+  onReloadLatest,
+  reloadLatestDisabled = false,
 }) => {
   const { t } = useTranslation();
   // claude 수정 (2026-10-20): 잠긴 버튼·칸은 마우스 이벤트를 받지 않게 해 감싼 요소의 툴팁이 뜨게 한다.
@@ -105,6 +124,42 @@ const Step3: React.FC<Step3Props> = ({
   const handleTbvtlvRowAdd = () => {
     setTbvtlvNoteRows((rows) => [...rows, { id: genId(), x: '', y: '', used: 'O' }]);
   };
+  // claude 수정 (2026-12-01): TARGET 입력·필수 검사 — 비어 있으면 '+ 추가'를 막고 표 아래에 오류를 보인다
+  const handleTbvtlvTargetChange = (value: string) => {
+    setTbvtlvTarget(value);
+    if (errors[TBVTLV_TARGET_ERROR_KEY]) setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: '' }));
+  };
+  // claude 수정 (2026-12-01): 작성 중 비고(행·TARGET·TARGET 오류)를 1행짜리 빈 표로 되돌린다 — '+ 추가' 후·SD 선택 해제 시 공용
+  const resetTbvtlvDraft = () => {
+    setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
+    setTbvtlvTarget('');
+    if (errors[TBVTLV_TARGET_ERROR_KEY]) setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: '' }));
+  };
+  const handleTbvtlvEntryAdd = () => {
+    if (tbvtlvSdsSelected.length === 0) return;
+    const target = tbvtlvTarget.trim();
+    if (!target) {
+      setErrors(prev => ({ ...prev, [TBVTLV_TARGET_ERROR_KEY]: t('request.tbvtlv_target_required') }));
+      return;
+    }
+    setDetail(prev => ({
+      ...prev,
+      tbvtlv_entries: [...(prev.tbvtlv_entries ?? []), { sds: tbvtlvSdsSelected, noteRows: tbvtlvNoteRows, target }],
+    }));
+    setTbvtlvSdsSelected([]);
+    resetTbvtlvDraft();
+  };
+  // claude 수정 (2026-12-01): 다른 SD 를 누르면 선택만 바꾸고 작성 중 값은 유지, 선택된 SD 를 다시 눌러 끄면 작성 중 값을 비운다
+  const handleTbvtlvSdClick = (sd: string, isSelected: boolean) => {
+    if (isSelected) {
+      setTbvtlvSdsSelected([]);
+      resetTbvtlvDraft();
+      return;
+    }
+    setTbvtlvSdsSelected([sd]);
+  };
+  // claude 수정 (2026-12-01): SD 를 먼저 골라야 비고(X·Y·TARGET·사용 여부·행 추가/삭제)를 입력할 수 있다
+  const tbvtlvNoteLocked = oayerInfoLocked || tbvtlvSdsSelected.length === 0;
   const handleTbvtlvRowDelete = (id: string) => {
     setTbvtlvNoteRows((rows) => (rows.length <= 1 ? rows : rows.filter((r) => r.id !== id)));
   };
@@ -139,8 +194,23 @@ const Step3: React.FC<Step3Props> = ({
           {GuideTourBadge}
           <GuideBadge fk="step4_oayer_table" tk={t('guide.feat.step4_oayer_table' as never)} />
         </span>
-        <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>
-          {t('request.active_total_count', { active: oayerRows.filter(r => !isRowInactive(r.st)).length, total: oayerRows.length })}
+        <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>
+            {t('request.active_total_count', { active: oayerRows.filter(r => !isRowInactive(r.st)).length, total: oayerRows.length })}
+          </span>
+          {/* claude 수정 (2026-11-30): 마스터 DB 최신값으로 이 표를 다시 불러온다(변경 감지 자동 반려 문서 수정용) */}
+          {onReloadLatest && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              data-testid="reload-latest-oayer"
+              disabled={reloadLatestDisabled}
+              title={t('request.reload_latest_hint')}
+              onClick={onReloadLatest}
+            >
+              ↻ {t('request.reload_latest')}
+            </button>
+          )}
         </span>
       </div>
 
@@ -251,6 +321,9 @@ const Step3: React.FC<Step3Props> = ({
                   // claude 수정 (2026-11-16): '자동 미진행' 키워드 잠금 — ST·요청 기준 칸 비활성 + 이유 툴팁(마우스 이벤트를 칸이 받도록 입력은 pointer-events 끔)
                   const npLocked = npLockedRowIds.has(row.id);
                   const npLockTitle = npLocked ? t('request.np_keyword_locked_title') : undefined;
+                  // claude 수정 (2026-11-27): 공유 필터 잠금 — ST·요청 기준 칸 비활성 + 이유 툴팁('자동 미진행' 잠금이 먼저 보인다)
+                  const sfLocked = sharedFilterLockedRowIds.has(row.id);
+                  const sfLockTitle = sfLocked ? t('request.shared_filter_locked_title') : undefined;
                   const regBg = '#e5e7eb';
                   const cellProps = (col: string, bg?: string, extra?: React.CSSProperties) => ({
                     onMouseDown: (e: React.MouseEvent) => cellSel.onCellMouseDown(row.id, col, e),
@@ -262,7 +335,7 @@ const Step3: React.FC<Step3Props> = ({
                     } as React.CSSProperties,
                   });
                   return (
-                    <tr key={row.id}>
+                    <tr key={row.id} className={autoChangeFlashRowIds.has(row.id) ? AUTO_CHANGE_FLASH_CLASS : undefined}>
                       <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>{idx + 1}</td>
                       <td style={{ backgroundColor: greyBg ? regBg : undefined }}><input value={row.updated ?? ''} readOnly style={{ background: greyBg ? regBg : undefined, color: '#666' }} /></td>
                       <td {...cellProps('process_id', greyBg ? regBg : undefined)}><input value={row.process_id} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleOayerChange(row.id, 'process_id', e.target.value)} style={{ backgroundColor: greyBg ? regBg : undefined }} /></td>
@@ -270,16 +343,16 @@ const Step3: React.FC<Step3Props> = ({
                       <td {...cellProps('sd', greyBg ? regBg : undefined)}><input value={row.sd} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleOayerChange(row.id, 'sd', e.target.value)} style={{ backgroundColor: greyBg ? regBg : undefined }} /></td>
                       <td {...cellProps('layerid', greyBg ? regBg : undefined)}><input value={row.layerid ?? ''} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleOayerChange(row.id, 'layerid', e.target.value)} style={{ backgroundColor: greyBg ? regBg : undefined }} /></td>
                       <td {...cellProps('pp', greyBg ? regBg : undefined)}><input value={row.pp} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleOayerChange(row.id, 'pp', e.target.value)} style={{ backgroundColor: greyBg ? regBg : isValidationKeywordRow(row.pp) ? VALIDATION_CELL_COLOR : undefined }} /></td>
-                      <td {...cellProps('st', greyBg ? regBg : undefined)} className={stError ? 'field-error-target' : undefined} title={npLockTitle ?? stLockTitle}>
+                      <td {...cellProps('st', greyBg ? regBg : undefined)} className={stError ? 'field-error-target' : undefined} title={npLockTitle ?? sfLockTitle ?? stLockTitle}>
                         <AutocompleteInput
                           value={row.st}
                           onChange={(v) => handleOayerChange(row.id, 'st', v)}
                           options={ST_OPTIONS}
                           // claude 수정 (2026-11-06): ST 를 먼저 고르도록 순서를 강제해, 요청 기준(기등록/layer삭제/미진행)으로 ST 를 'X' 에 잠그지 않는다.
-                          disabled={stLocked || npLocked}
+                          disabled={stLocked || npLocked || sfLocked}
                           inputStyle={{
                             backgroundColor: greyBg ? regBg : ST_CELL_COLOR[row.st],
-                            ...(stLocked || npLocked ? { pointerEvents: 'none' as const } : {}),
+                            ...(stLocked || npLocked || sfLocked ? { pointerEvents: 'none' as const } : {}),
                             ...(stError ? { border: '1px solid var(--danger)' } : {}),
                           }}
                           dropdownFontSize="0.7rem"
@@ -287,15 +360,15 @@ const Step3: React.FC<Step3Props> = ({
                           disableFilter
                         />
                       </td>
-                      <td {...cellProps('new_or_copy')} className={nocError ? 'field-error-target' : undefined} title={npLockTitle ?? (autoBorrowed ? t('request.auto_borrow_cell_title') : undefined)} data-auto-borrow={autoBorrowed ? 'true' : undefined}>
+                      <td {...cellProps('new_or_copy')} className={nocError ? 'field-error-target' : undefined} title={npLockTitle ?? sfLockTitle ?? (autoBorrowed ? t('request.auto_borrow_cell_title') : undefined)} data-auto-borrow={autoBorrowed ? 'true' : undefined}>
                         <AutocompleteInput
                           value={row.new_or_copy}
                           onChange={(v) => handleOayerChange(row.id, 'new_or_copy', v)}
                           // claude 수정 (2026-11-06): ST 를 고른 뒤에만 입력 — ST 공란이면 비활성. ST 가 O 계열이면 신규/차용, X 면 기등록/layer삭제/미진행
                           options={nocOptionsForSt(row.st)}
-                          disabled={!isNocEditable(row.st) || npLocked}
+                          disabled={!isNocEditable(row.st) || npLocked || sfLocked}
                           inputStyle={{
-                            ...(npLocked ? { pointerEvents: 'none' as const } : {}),
+                            ...(npLocked || sfLocked ? { pointerEvents: 'none' as const } : {}),
                             backgroundColor: row.new_or_copy === '차용' ? '#93c5fd' : row.new_or_copy === 'layer삭제' ? '#fef08a' : undefined,
                             ...(autoBorrowed ? { outline: `2px solid ${AUTO_BORROW_HIGHLIGHT_COLOR}`, outlineOffset: '-2px', fontWeight: 700 } : {}),
                             ...(nocError ? { border: '1px solid var(--danger)' } : {}),
@@ -336,19 +409,13 @@ const Step3: React.FC<Step3Props> = ({
                       setDetail(prev => ({ ...prev, partial_shot: prev.partial_shot === val ? '' : val }));
                       if (errors['partial_shot']) setErrors(prev => ({ ...prev, partial_shot: '' }));
                     }}
-                    disabled={oayerInfoLocked || partialShotLocked}
+                    disabled={oayerInfoLocked}
                   >
                     {val}
                   </button>
                 ))}
               </div>
             </div>
-            {/* claude 수정 (2026-11-05): O 합의 이력이 있으면 Partial Shot 잠금 안내 */}
-            {partialShotLocked && (
-              <p className="form-hint" style={{ color: 'var(--text-muted)', margin: 0 }}>
-                🔒 {t('request.partial_shot_locked_notice')}
-              </p>
-            )}
             {errors['partial_shot'] && <span className="form-error">{errors['partial_shot']}</span>}
           </div>
 
@@ -401,7 +468,7 @@ const Step3: React.FC<Step3Props> = ({
                           key={sd}
                           type="button"
                           className={`map-type-btn${isSelected ? ' active' : ''}`}
-                          onClick={() => setTbvtlvSdsSelected(isSelected ? [] : [sd])}
+                          onClick={() => handleTbvtlvSdClick(sd, isSelected)}
                           disabled={oayerInfoLocked}
                         >
                           {sd}
@@ -416,12 +483,17 @@ const Step3: React.FC<Step3Props> = ({
                 {/* 비고 — X/Y 좌표 표 (엑셀 붙여넣기 지원) */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   <label className="form-label" style={{ marginBottom: 0 }}>{t('request.tbvtlv_note')}</label>
+                  {!oayerInfoLocked && tbvtlvSdsSelected.length === 0 && availableTbvtlvSds.length > 0 && (
+                    <span data-testid="tbvtlv-select-sd-first" style={{ fontSize: 13, color: 'var(--text-muted)' }}>{t('request.tbvtlv_select_sd_first')}</span>
+                  )}
                   <table style={{ borderCollapse: 'collapse', width: 'fit-content', fontSize: '0.82rem' }}>
                     <thead>
                       <tr>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
+                        {/* claude 수정 (2026-12-01): O팀 요청 — Y 옆에 TARGET(필수) 열 추가 */}
+                        <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')} <span className="required">*</span></th>
                         <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                         <th style={{ ...tbvThHeadStyle, width: 50 }} />
                       </tr>
@@ -435,8 +507,8 @@ const Step3: React.FC<Step3Props> = ({
                               value={row.x}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'x', e.target.value)}
                               onPaste={(e) => handleTbvtlvCoordPaste(e, idx, 'x')}
-                              disabled={oayerInfoLocked}
-                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              disabled={tbvtlvNoteLocked}
+                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             />
                           </td>
                           <td style={tbvTdStyle}>
@@ -444,16 +516,27 @@ const Step3: React.FC<Step3Props> = ({
                               value={row.y}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'y', e.target.value)}
                               onPaste={(e) => handleTbvtlvCoordPaste(e, idx, 'y')}
-                              disabled={oayerInfoLocked}
-                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center' }}
+                              disabled={tbvtlvNoteLocked}
+                              style={{ width: 80, border: '1px solid var(--border)', borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             />
                           </td>
+                          {idx === 0 && (
+                            <td style={tbvTargetTdStyle} rowSpan={tbvtlvNoteRows.length}>
+                              <input
+                                data-testid="tbvtlv-target-input"
+                                value={tbvtlvTarget}
+                                onChange={(e) => handleTbvtlvTargetChange(e.target.value)}
+                                disabled={tbvtlvNoteLocked}
+                                style={{ width: 100, border: `1px solid ${errors[TBVTLV_TARGET_ERROR_KEY] ? 'var(--danger)' : 'var(--border)'}`, borderRadius: 4, padding: '4px 6px', fontSize: '0.82rem', textAlign: 'center', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
+                              />
+                            </td>
+                          )}
                           <td style={tbvTdStyle}>
                             <select
                               value={row.used}
                               onChange={(e) => handleTbvtlvRowChange(row.id, 'used', e.target.value as 'O' | 'X')}
-                              disabled={oayerInfoLocked}
-                              style={{ border: '1px solid var(--border)', borderRadius: 4, padding: '4px', fontSize: '0.8rem' }}
+                              disabled={tbvtlvNoteLocked}
+                              style={{ border: '1px solid var(--border)', borderRadius: 4, padding: '4px', fontSize: '0.8rem', ...(tbvtlvNoteLocked ? tbvLockedInputStyle : {}) }}
                             >
                               <option value="O">O</option>
                               <option value="X">X</option>
@@ -465,7 +548,7 @@ const Step3: React.FC<Step3Props> = ({
                               className="btn btn-danger btn-sm"
                               style={{ fontSize: 11, padding: '2px 7px' }}
                               onClick={() => handleTbvtlvRowDelete(row.id)}
-                              disabled={oayerInfoLocked}
+                              disabled={tbvtlvNoteLocked}
                             >
                               {t('common.delete')}
                             </button>
@@ -475,7 +558,7 @@ const Step3: React.FC<Step3Props> = ({
                     </tbody>
                   </table>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button type="button" className="btn btn-secondary btn-sm" onClick={handleTbvtlvRowAdd} disabled={oayerInfoLocked}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={handleTbvtlvRowAdd} disabled={tbvtlvNoteLocked}>
                       + {t('request.tbvtlv_row_add')}
                     </button>
                     <button
@@ -483,19 +566,12 @@ const Step3: React.FC<Step3Props> = ({
                       className="btn btn-primary"
                       style={{ whiteSpace: 'nowrap' }}
                       disabled={oayerInfoLocked || tbvtlvSdsSelected.length === 0}
-                      onClick={() => {
-                        if (tbvtlvSdsSelected.length === 0) return;
-                        setDetail(prev => ({
-                          ...prev,
-                          tbvtlv_entries: [...(prev.tbvtlv_entries ?? []), { sds: tbvtlvSdsSelected, noteRows: tbvtlvNoteRows }],
-                        }));
-                        setTbvtlvSdsSelected([]);
-                        setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
-                      }}
+                      onClick={handleTbvtlvEntryAdd}
                     >
                       + {t('request.tbvtlv_add')}
                     </button>
                   </div>
+                  {errors[TBVTLV_TARGET_ERROR_KEY] && <span className="form-error">{errors[TBVTLV_TARGET_ERROR_KEY]}</span>}
                 </div>
 
                 {/* 추가된 항목 — 가로로 나란히(줄바꿈), 각 표는 내용 크기에 맞춘 읽기전용 표 */}
@@ -531,6 +607,8 @@ const Step3: React.FC<Step3Props> = ({
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_no')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_x')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_y')}</th>
+                                  {/* claude 수정 (2026-12-01): TARGET 열 — SD 묶음당 한 칸(rowSpan), 이전 저장분은 '—' */}
+                                  <th style={tbvThHeadStyle}>{t('request.tbvtlv_target')}</th>
                                   <th style={tbvThHeadStyle}>{t('request.tbvtlv_used')}</th>
                                 </tr>
                               </thead>
@@ -540,6 +618,9 @@ const Step3: React.FC<Step3Props> = ({
                                     <td style={{ ...tbvTdStyle, color: 'var(--text-muted)', fontWeight: 600 }}>{i + 1}</td>
                                     <td style={tbvTdStyle}>{row.x || '—'}</td>
                                     <td style={tbvTdStyle}>{row.y || '—'}</td>
+                                    {i === 0 && (
+                                      <td style={tbvTargetTdStyle} rowSpan={entry.noteRows?.length}>{entry.target || '—'}</td>
+                                    )}
                                     <td style={tbvTdStyle}>{row.used}</td>
                                   </tr>
                                 ))}

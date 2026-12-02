@@ -114,8 +114,8 @@ export interface DuplicateCheckParams {
 export type VocStatus = 'checking' | 'completed';
 
 // SA = 영업/기술지원 합의자(PL 검토와 병렬, 상신 시 지정했을 때만 존재)
-// claude 수정 (2026-11-13): System R(RS) 추가 — 2구역에서 R 과 병렬로 MAP 정보를 시스템이 검증(담당자 없음, MASTER 만 수동 처리)
-export type AgentType = 'PL' | 'R' | 'RV' | 'P' | 'PV' | 'J' | 'O' | 'E' | 'EV' | 'RA' | 'SA' | 'RS';
+// claude 수정 (2026-12-01): 후결자 분리 — RA = R 후결자(고정, RFG 팀), PA = 제품 후결자(작성자가 지정한 PL). RS(2026-11-13) = System R
+export type AgentType = 'PL' | 'R' | 'RV' | 'P' | 'PV' | 'J' | 'O' | 'E' | 'EV' | 'RA' | 'PA' | 'SA' | 'RS';
 export type StepAction = 'pending' | 'approved' | 'rejected' | 'skip';
 
 // 역할 → 담당자 매핑 (null 제외)
@@ -141,6 +141,8 @@ export interface ApprovalStepFrontend {
   acted_by_loginid?: string | null;
   acted_by_name?: string;
   acted_by_mail?: string | null;
+  // claude 수정 (2026-11-30): 재합의로 대기중이 된 J/O 의 관여 이력 — 철회 확인 대상(관여한 팀) 화면 판정용
+  was_involved?: boolean;
   round: number;             // 상신 회차
   created_at?: string | null; // 단계 생성일시 (R 단계의 경우 해당 회차 상신 시각)
   review_started_at?: string | null; // 대기중→검토중 전환 시각(검토중 클릭·지정·지정 PL 변경). 상신 때부터 담당자가 정해진 단계는 null
@@ -252,6 +254,13 @@ export interface RoundSubmitter {
   submitted_at: string;
 }
 
+// claude 수정 (2026-11-30): 숫자 확인 잠금 예외 기준값(백엔드 RequestDocument.num_check_baseline 응답)
+export interface NumCheckBaseline {
+  num_check: string;
+  num_check_value: string;
+  num_check_images: string[];
+}
+
 export interface RequestDocument {
   id: number;
   title: string;
@@ -293,8 +302,8 @@ export interface RequestDocument {
   post_approver_fixed_name?: string | null;    // 고정 후결자(.env) 표시 이름 — RA 단계 생성 전 결재 경로 탭 미리보기용
   // claude 수정 (2026-11-05): 요청자 기준 값으로 변경 — MASTER 는 항상 false(MAP 정보 잠금 예외)
   map_info_locked?: boolean;                   // R(+RV)/고정 후결자 합의 이력이 있는 문서 — 편집 화면 MAP 정보·요청 목적·라인~조리법 read-only
-  // claude 수정 (2026-11-05): O 합의 이력(지난 회차 포함)이 있으면 Partial Shot 잠금 — MASTER 는 항상 false(상세 응답)
-  partial_shot_locked?: boolean;
+  // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값 — 잠긴 문서의 숫자 확인 칸 잠금 판정 기준(없으면 null)
+  num_check_baseline?: NumCheckBaseline | null;
   review_items?: ReviewItem[];                 // J-ayer 검토 항목 (상세 응답)
   my_pending_review_items?: number;            // 내가 검토자인 미확인 항목 수 (목록 응답, MY 탭 조건)
   my_mark_category?: number | null;            // 내 개인 마킹 범주 id (목록 응답, 표시 없으면 null). 다른 사용자에게는 노출되지 않는다.
@@ -529,7 +538,7 @@ export interface FilterSet {
   words: { sp: string[]; sd: string[]; pp: string[] };
 }
 
-/** 결재 상세페이지의 J/O-layer 공유 필터 — 개인별(FilterSet)과 달리 팀 전체가 공유하는 서버 저장 목록. */
+/** J/O-layer 공유 필터 — 개인별(FilterSet)과 달리 서버에 저장되고, 의뢰서 작성·진행 중 문서에 항상 자동 적용된다. */
 export interface LayerFilterSet {
   id: number;
   table: 'J' | 'O';
@@ -537,6 +546,34 @@ export interface LayerFilterSet {
   words: { sp: string[]; sd: string[]; pp: string[] };
   created_at: string;
   updated_at: string;
+}
+
+// claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 일괄 적용 결과·저장 전 미리보기 응답 타입
+/** 공유 필터를 진행 중 문서에 일괄 적용한 결과(바뀐 문서 수·행 수). */
+export interface LayerFilterApplied {
+  document_count: number;
+  row_count: number;
+}
+
+/** 공유 필터 추가·수정 응답 — 저장된 필터 + 진행 중 문서 일괄 적용 결과. */
+export interface LayerFilterSaveResult extends LayerFilterSet {
+  applied: LayerFilterApplied;
+}
+
+// claude 수정 (2026-11-30): 미리보기에 바뀌는 행의 바뀌기 전 값(rows)이 추가됐다 — 저장 전 직접 확인용
+/** 공유 필터 미리보기에서 바뀌는 행 하나 — no 는 표의 1부터 행 번호, 나머지는 바뀌기 **전** 값. */
+export interface LayerFilterPreviewRow {
+  no: number;
+  sp: string;
+  sd: string;
+  pp: string;
+  st: string;
+  new_or_copy: string;
+}
+
+/** 공유 필터를 저장하면 바뀔 진행 중 문서 미리보기(POST /layer-filter-sets/preview/). */
+export interface LayerFilterPreview extends LayerFilterApplied {
+  documents: { id: number; title: string; status: Status; row_count: number; rows: LayerFilterPreviewRow[] }[];
 }
 
 /** 키워드 하나 + 그 키워드에 지정된 색상. */
@@ -554,6 +591,20 @@ export interface ColorFilterSet {
   id: string;
   label: string;
   words: { sp: ColorFilterKeyword[]; sd: ColorFilterKeyword[]; pp: ColorFilterKeyword[] };
+}
+
+// claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터를 서버에 저장 — /api/personal-layer-filters/ 응답 타입
+/** 개인 필터 종류 — 'filter' = 의뢰서 STEP3/4 개인 필터(FilterSet), 'color' = 결재 상세 색상 적용(ColorFilterSet). */
+export type PersonalLayerFilterKind = 'filter' | 'color';
+
+/** /api/personal-layer-filters/ 한 건. 본인 것만 내려오며 id 순(추가한 순서)이다. kind 에 따라 words 칸의 원소 형식이 다르다. */
+export interface PersonalLayerFilterResponse<K extends PersonalLayerFilterKind = PersonalLayerFilterKind> {
+  id: number;
+  kind: K;
+  table: 'J' | 'O';
+  label: string;
+  words: K extends 'color' ? ColorFilterSet['words'] : FilterSet['words'];
+  created_at: string;
 }
 
 export interface JayerRow {
@@ -643,6 +694,11 @@ export type ValidationSystemValue = 'YES' | 'NO' | 'NA' | '';
 
 /** Partial Shot 계측 필요 값(Step3.tsx 의 'O'/'X' 토글과 동일). */
 export type PartialShotValue = 'O' | 'X';
+// claude 수정 (2026-11-30): Partial Shot 변경 응답 — 이번 회차 합의한 O 가 대기중으로 돌아갔으면 o_reset=true
+export interface PartialShotUpdateResponse {
+  message: string;
+  o_reset?: boolean;
+}
 
 export interface DetailFormState {
   // 항상 표시
@@ -651,6 +707,8 @@ export interface DetailFormState {
   process_selection: string;
   partid_selection: string;
   customer_name: string;
+  // claude 수정 (2026-11-30): 고객/업체명 옆 자유 입력 '모델명' 추가 — 상단 '제품 이름'(partid)과 별개 값
+  model_name: string;
   customer_requirement: string;
   product_manager: string;
 
@@ -752,7 +810,8 @@ export interface DetailFormState {
   partial_shot_changed_at?: string;
   tbvtlv_thickness: string;
   // note: 과거(문자열 자유 입력) 저장분과의 하위 호환 표시용 — 신규 작성은 noteRows(X/Y 좌표 표)만 채운다.
-  tbvtlv_entries: Array<{ sds: string[]; note?: string; noteRows?: TbvtlvNoteRow[] }>;
+  // claude 수정 (2026-12-01): O팀 요청 — 비고 표에 SD 묶음당 값 하나인 TARGET(필수) 추가. 이전 저장분엔 없어 optional.
+  tbvtlv_entries: Array<{ sds: string[]; note?: string; noteRows?: TbvtlvNoteRow[]; target?: string }>;
 
   // 통보처: 결재 권한 없이 상신·결재완료 시 메일만 받는 인원(loginid로 발송 시점에 이메일 조회)
   notifiers: NotifierRef[];

@@ -30,7 +30,7 @@ pages/RequestPage/
     ├── AdiCdPanel.tsx              #   139줄  ADI CD 변경전/변경후 스텝 표 (step 1 인라인)
     ├── AdiCdColumnMapModal.tsx     #   128줄  ADI CD 붙여넣기 컬럼 매핑 모달
     ├── AdiCdTargetsPanel.tsx       #   105줄  ADI CD '동일 변경 적용 대상' 표(2026-08-21 신설, step 1 인라인)
-    ├── Step1.tsx                   #   538줄  step 1 — 기본정보(라인/목적/흐름도/뼈찜entry/고객/생산일)
+    ├── Step1.tsx                   #   538줄  step 1 — 기본정보(라인/목적/흐름도/뼈찜entry/고객·모델명/생산일)
     ├── StepMap.tsx                 #   654줄  step 2 — MAP(타입/원본/PRODC/Final/지도편차/예외/M-shot/맵옵션/삭제·수정 이유)
     ├── Step2.tsx                   #   298줄  step 3 — J-layer 표
     ├── Step3.tsx                   #   591줄  step 4 — O-layer 표 + TBV/TLV·partial_shot 정보 탭
@@ -104,7 +104,7 @@ pages/RequestPage/
 - **ADI CD 변경**: `adiCdMapModal`, `adiCdPendingApply`, `adiCdRemoveConfirm`(2026-08-20 신설 — 행 삭제 시 반대쪽에 값이 있을 때 확인), `adiCdTargetDraft`/`adiCdTargetDraftProcessIdOptions`(2026-08-21 신설 — '동일 변경 적용 대상' 표의 상시 입력칸 값과 그 조리법 옵션) (2026-08-20: `adiCdLeaveConfirm` 제거 — 진입/해제 확인은 `onlyMapConfirm` 으로 통합됨)
 - **C가문(PRODC)**: `prodcScopeConfirm`
 - **Final**: `finalGds` (등록 전 입력 중인 GDS version 값 — 등록된 목록 자체는 `detail.final_entries`)
-- **TBV/TLV**: `tbvtlvSdsSelected`, `tbvtlvNoteRows`, `tbvtlvWarnModal`
+- **TBV/TLV**: `tbvtlvSdsSelected`, `tbvtlvNoteRows`, `tbvtlvTarget`(2026-12-01), `tbvtlvWarnModal`
 - **Validation System**: `vsManuallySet` (상신자가 토글을 직접 눌렀는지 — 이후 자동 판정 갱신 중단)
 - **지정 PL / 수신참조 / 주소록**: `designees`, `designeeSearchQuery`, `designeeDropdownOpen`, `designeeError`, `plUserOptions`, `postApprovers`, `postApprover*`, `notifierUserOptions`, `notifier*`, `addressBooks`, `abLoadOpen`, `abSaveOpen`, `abSaveMode`, `abSaveNewName`, `abConfirm`, `abLoadQuery`
 - **가이드**: `featureGuideKeys`, `slidePanel` (`GuideBadge` 클릭 시 열리는 슬라이드 패널)
@@ -322,6 +322,219 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 추가 (2026-11-30 — J/O-ayer '최신값 다시 불러오기' + MAP 잠금 문서의 숫자 확인 판정 변화 허용 + R·O 생략 비교에서 id·updated 제외)
+
+- **의도(사용자)**: 3구역에서 '변경 감지'로 자동 반려된 문서를 상신자가 최신 마스터 값으로 고쳐 재상신할 수 있어야 한다.
+  실제 내용이 바뀌었을 때만 R·O 를 다시 거친다.
+- **문제(재현 확인)**: 3구역은 R 합의 뒤에 열리므로 반려 문서는 `map_info_locked` → 조리법이 잠긴다. J/O 표 재조회는 조리법을 바꿀 때만
+  일어나고, 자동 채움 행의 SP·SD·Layer·PP 는 읽기 전용이며 행 추가·삭제도 없어(2026-10-26 폐지) **표를 최신값으로 바꿀 방법이 없었다** —
+  재상신하면 3구역에서 같은 사유로 다시 자동 반려됐다(`layer_drift._critical_changes` 실행 출력으로 확인).
+- **버튼**: STEP3(J-ayer)·STEP4(O-ayer) 표 머리(활성/전체 개수 옆) **`↻ 최신값 다시 불러오기`**(`Step2.tsx`·`Step3.tsx`, prop `onReloadLatest`).
+  모든 편집 화면(신규·임시저장·반려·중단·지정 PL 수정)에 보이고, 라인·조리법이 없으면 비활성, 가이드 투어 미리보기에서는 그리지 않는다.
+  가이드 기능 키는 추가하지 않았다(사용자 결정).
+- **확인 모달**(`ConfirmModal`, danger): J 는 `request.reload_latest_confirm_msg_jayer`(입력값 삭제 + bb 매핑 전부 해제 + 참조 요청서 확정 해제 안내),
+  O 는 `…_msg_oayer`. 취소하면 아무것도 바뀌지 않는다.
+- **동작**(`index.tsx` `handleReloadLatestConfirm`): 그 페이지 표만 마스터에서 다시 조회해(`fetchJobFileLayerAndPopulateJayer`/`fetchOvlLayerAndPopulateOayer` —
+  조회 성공 여부를 돌려주도록 바꿈) 행을 통째로 바꾼다. **ST·요청 기준·제품 이름·STEP·ID 는 전부 빈칸**(사용자 결정 1-a), 행 id 는 새로 생긴다.
+  - J: 조회에 성공하면 **bb 매핑 전부 해제**(bb 행·매핑 id·staged·선택). O: bb 와 무관해 그대로.
+  - 조회 실패(502 등): 오류 토스트, **표·bb 그대로**. 0건: 조리법 변경 때와 같이 빈 표 + 경고 토스트.
+  - (2026-12-01 변경) 불러오기로 확정이 풀리면 토스트만 띄우지 않고 **STEP1 참조 요청서 블록으로 자동 이동 + 빨간 깜빡임** — 아래 '후속(2026-12-01)' 항목.
+  - **참조 요청서 '없음' 변경전/변경후 표**: 내용은 그대로 두고, 확정돼 있었다면 기존 자동 해제(`refDocStTargets` effect, 2026-10-20)가
+    `merge_confirmed=false` + `request.toast_ba_confirm_released` 를 띄운다(사용자 결정 2-B). STEP1 에서 다시 '확정'한다. 변경후에 적어 둔 값이
+    새 표에 없으면(마스터에서 PP 가 바뀐 행) 그 칸이 빨갛게 표시되고 확정 전에 고쳐야 한다(변경전/변경후 표는 MAP 잠금 대상이 아니다).
+  - '다음'·'상신' 자동 적용(자동 미진행 키워드·공유 필터·차용)과 STEP4→5 요청 목적 확인은 그대로 다시 판정된다.
+  - TBV/TLV 선택은 O 행 SD 에 묶여 있어 SD 가 바뀌면 기존 규칙대로 그 선택이 정리된다.
+- **숫자 확인 필수 — MAP 잠금 예외**(사용자 결정 4-2):
+  - PPPP 가 빠지면(해당 있음 → 없음): 기존 자동 전환대로 '해당 없음' + 값·사진 삭제.
+  - PPPP 가 생기면(해당 없음 → 있음): MAP 정보가 잠긴 문서라도 **숫자 확인 값·사진 칸만** 잠금을 풀고 안내 `request.num_check_reopened_notice` 를 띄운다
+    (`StepMap.tsx` 숫자 확인 칸을 별도 잠금 영역 `numCheckLocked` 로 분리 — 나머지 MAP 정보 잠금은 그대로).
+  - **잠금 해제 기준 = R 이 마지막으로 합의한 회차의 숫자 확인 값**(사용자 결정, 같은 날 후속 — 아래 '후속' 참고).
+    서버 `RequestDocument.num_check_baseline()` 이 R(+RV) 전원 또는 고정 후결자가 합의한 가장 최근 회차를 찾아, 그 회차가 끝날 때의
+    반려 스냅샷(`RejectionSnapshot`) — 없으면 중단 확정 스냅샷(`PauseRequest.content_snapshot`) — 의 숫자 확인 3개 값을 돌려준다.
+    상세 응답 `GET /api/documents/{id}/` 의 **`num_check_baseline`**(잠긴 문서만, 아니면 `null`)으로 화면도 같은 값을 쓴다.
+    | 판정(J/O PP) | 기준값 | 숫자 확인 값·사진 |
+    |---|---|---|
+    | 해당 없음 | (무관) | 자동으로 비움 — 비운 저장만 허용 |
+    | 해당 있음 | 해당 없음(R 합의 뒤 PPPP 가 새로 생김) | **재상신 전까지 자유 수정** — 임시저장을 몇 번 해도 계속 열림 |
+    | 해당 있음 | 해당 있음(R 이 PPPP 상태로 합의) | 잠금. R 합의 값 그대로는 허용. PPPP 가 빠졌다가(값 삭제) 다시 생기면 **R 합의 값을 자동으로 되살린다** |
+    | 해당 있음 | 기준값 없음(스냅샷 없음·이력 삭제·도입 전 스냅샷) | 대체 규칙: 불러온 저장본이 '해당 있음'이 아니었거나, '해당 있음'이지만 덜 채워졌으면(값 빈칸 / '이상'인데 사진 2장 미만) 열림 |
+  - 백엔드(`models.py` `changed_map_info_fields` → `_num_check_change_allowed`·`num_check_baseline`·`expected_num_check`·`num_check_incomplete`): 같은 요청의
+    J/O PP 로 판정(MAP 목적 NEW + PP 에 `pppp`, 대소문자 무관 — 프론트 `isNumCheckRequired` 와 같은 규칙)을 다시 계산해 위 표대로 허용한다. 그 밖은 지금처럼 400.
+    숫자 확인 도입 전 문서(저장본에 `num_check` 키 없음)는 예외 없음.
+  - **후속(2026-11-30, 사용자 결정)**: 처음에는 기준을 '지금 DB 저장본'으로 두었는데, ① PPPP 로 '해당 있음'이 된 뒤 값을 고르기 전에 임시저장하면
+    다시 열었을 때 잠겨 상신이 막혔고(덜 채워진 경우 허용으로 보완), ② 값을 다 채워 한 번 저장하면 화면은 열려 있는데 서버가 400 으로 거부했다
+    (화면 기준 = 불러온 저장본, 서버 기준 = DB 저장본). 실제 앱으로 둘 다 재현한 뒤 기준을 'R 이 마지막으로 합의한 회차의 값'으로 바꿨다.
+    수정 후 실제 앱: '9 이하' 저장 → 다시 열기(열림) → '13 이상' 저장 200 → 다시 열기(열림) → '9 이하' 저장 200.
+  - 숫자 확인 필드는 R·O 비교 대상이라, 이 경로로 값이 바뀌면 재상신 시 R·O 를 다시 거친다(의도와 일치).
+- **R·O 생략 비교에서 행 id·updated 제외**: 다시 불러오기로 id 가 새로 생겨도 내용이 같으면 R·O 를 다시 거치지 않는다 — `docs/APPROVAL.md` Case T.
+- **i18n(ko/en 동시 6개)**: `request.reload_latest`·`reload_latest_hint`·`reload_latest_confirm_title`·`reload_latest_confirm_msg_jayer`·
+  `reload_latest_confirm_msg_oayer`·`num_check_reopened_notice`.
+- **테스트**:
+  - 프론트 `RequestPage/reloadLatestLayer.test.tsx`(신규 9건 — 모달 취소 / J 교체·입력 칸 비움·bb 해제·O 유지 / 조회 실패 시 그대로 / O 교체·bb·J 유지 /
+    참조 요청서 확정 해제·표 유지 / PPPP 생김 → 해당 있음·값 선택 가능·다른 MAP 칸 잠김 / PPPP 빠짐 → 해당 없음·값 삭제 / 대조군 잠김 / 값 빈 저장본 열림).
+    `mapInfoLockKeyboard.test.tsx` CC 잠금 테스트는 픽스처(PPPP 행 + 저장본 '해당 없음')가 새 규칙에서 '판정 변화'가 되어, 저장본을 '해당 있음 + 값'으로 맞췄다.
+  - 후속: 백엔드 `MapInfoLockNumCheckBaselineTest`(7건 — 반려 스냅샷 기준 저장 후 재수정 / 중단 스냅샷 기준 / 기준 '해당 있음'이면 다른 값 400 /
+    빠졌다 다시 생기면 R 합의 값만 허용 / 가장 최근 R 합의 회차 / R 반려 회차는 기준 아님 / 상세 API 노출), 프론트 3건(기준 '해당 없음'이면 저장 후 다시 열어도 열림 /
+    기준 '해당 있음'이면 잠김 / R 합의 값 되살리기). 구현 전 코드에서 백엔드 6건·프론트 2건 실패, 수정 후 백엔드 1142건 OK·프론트 76 suites/865건·tsc 0.
+  - 백엔드 `MapInfoLockNumCheckReloadTest`(10건, 기준값 없는 문서 = 대체 규칙), `LayerRowsContentSameTest`(+2), `RSkipNonContentChangeIntegrationTest`(+1). 구현 전 코드에서 새 테스트 실패 확인.
+  - 결과: 백엔드 `manage.py test api` 1135건 OK, 프론트 76 suites / 862건 통과, `tsc --noEmit` 에러 0.
+  - 결재 케이스 러너(`scripts/approval_cases`): 개발 사이트(`localhost:10011`)가 이 원격 세션에 없어 **로컬 sqlite 백엔드**(README 6번대로
+    `DUPLICATE_SUBMIT_CHECK_ENABLED=False`, V 그룹용 키워드 `DUMMY`, 시드 마스터 6개 조합)로 실행 — **PASS 143 / FAIL 3 / SKIP 10 / ERROR 0 (156건)**.
+    FAIL 3건(N-01·N-03·N-04, 동시 요청)은 모두 sqlite `database is locked` 이고 **변경 전 코드에서도 같은 3건이 같은 에러로 실패**함을 확인했다(동시성은 MySQL 필요).
+    SKIP 10건은 러너 자체 사유(메일 수신자 관측 불가·레거시 상태·고정 후결자 필수 등). 로컬 기동기는 sqlite 잠금을 피하려고 메일 즉시 발송을 스레드 대신
+    같은 스레드에서 실행했다(프로젝트 코드 무변경). 실제 데이터 개발환경(MySQL)에서 한 번 더 돌려 확인 필요.
+  - 실제 앱 확인(2026-11-30, 로컬 sqlite + `AUTH_MODE=dev` 백엔드 + `REACT_APP_AUTH_MODE=dev` 빌드 + Playwright): 3구역 문서 2건을 시드해
+    `recompute_all_in_progress()` 2주기로 자동 반려 → 작성자로 '수정·재상신' → O·J 다시 불러오기(모달·표 교체·토스트), STEP2 숫자 확인 '해당 있음' + 값 선택 가능,
+    임시저장 PATCH 200(저장본 '해당 있음 / 13 이상', bbRows 비어 있음), 참조 요청서 확정 문서는 확정 해제 토스트 + STEP1 '✔ 확정' 버튼 복귀를 캡처했다.
+- **수동 검증 시나리오**(개발환경):
+  1. [결재 현황 → '변경 감지' 배지가 있는 반려 문서(3구역 자동 반려) → '수정·재상신' → '다음'으로 STEP3] → [기대: J-ayer 표 머리 오른쪽에 '↻ 최신값 다시 불러오기'.]
+  2. [버튼 클릭 → '취소'] → [기대: 표 그대로.] [다시 클릭 → '확인'] → [기대: "J-ayer N행이 자동으로 채워졌습니다." 토스트, 바뀐 PP 가 보이고 ST·요청 기준·제품 이름·STEP·ID 가 빈칸.
+     실패 신호: 옛 PP 가 남음 / 입력값이 남음.]
+  3. [ST·요청 기준 등을 다시 채우고 STEP5 이동] → [기대: bb 매핑이 모두 풀려 있어 다시 매핑해야 한다.]
+  4. [STEP4 O-ayer 에서 같은 버튼 → '확인'] → [기대: O 표만 바뀌고 J 표·bb 매핑은 그대로.]
+  5. [MAP 목적 NEW 이고 마스터 PP 에 PPPP 가 새로 생긴 문서로 2 → STEP2] → [기대: 숫자 확인 필수 '해당 있음', 숫자 확인 값 드롭다운 선택 가능 + 🔓 안내 문구,
+     다른 MAP 칸은 회색 잠금. 값 선택 후 임시저장 → 성공 토스트. 실패 신호: "MAP 정보 검토(RFG)가 완료된 뒤에는 …" 400 토스트.]
+  6. [PPPP 가 빠진 문서로 2 → STEP2] → [기대: '해당 없음', 숫자 확인 값·사진이 비어 있다.]
+  7. [참조 요청서(변경전/변경후)를 확정해 둔 문서로 2] → [기대: "J/O 표가 바뀌어 참조 요청서 확정이 해제되었습니다…" 경고 토스트. STEP1 에 '✔ 확정' 버튼이 다시 보이고
+     표 내용은 남아 있다. 변경후 값이 새 표에 없으면 빨간 칸 → 고친 뒤 확정.]
+  8. [7·2 후 재상신 → 결재 경로 탭] → [기대: 값이 실제로 바뀌었으므로 R(2구역)·O 가 다시 생성된다. 값을 바꾸지 않고(같은 마스터) 다시 불러와 같은 값으로 채운 경우는
+     R·O 생략 규칙(Case T·U)이 그대로 적용된다.]
+
+### 기능 변경 (2026-12-01 — '최신값 다시 불러오기'로 참조 요청서 확정이 풀리면 STEP1 표로 이동 + 빨간 박스) / 버그 수정 (수정·재상신 때 제목 번호 변경)
+
+- **의도(사용자)**: Layer 추가/삭제처럼 참조 요청서(변경전/변경후) 표를 작성·확정한 뒤 J/O '최신값 다시 불러오기'를 하면, 'STEP1 에서 다시 확정하세요'
+  토스트만 뜨고 STEP3/4 에 머물러 어디를 고쳐야 하는지 찾아가야 했다. 그 표로 바로 이동해 빨간 박스로 위치를 보여 줘야 한다.
+- **사용자 결정**: ① 적용 범위는 **'최신값 다시 불러오기'만**(STEP3 행 변경 등 다른 이유로 풀리면 기존처럼 토스트만) ② 불러오기 확인 **직후 자동 이동**
+  ③ 빨간 박스는 **기존 오류 강조(`.field-error-flash`, 1.5초 깜빡임)를 그대로** 쓴다(계속 남는 테두리 없음 — 변경후 칸의 빨간 테두리는 기존대로 남는다)
+  ④ 토스트 문구를 '아래 표를 수정하고 다시 확정하세요'로.
+- **동작(`index.tsx`)**:
+  - `handleReloadLatestConfirm` 이 조회 전에 `reloadReleasePendingRef` 를 켠다(조회 실패면 끈다).
+  - 확정 자동 해제 effect(`refDocStTargets`)가 확정을 풀 때 이 표시가 켜져 있으면 → 토스트 `request.toast_ba_confirm_released_reload` +
+    `setStep(STEP_DETAIL)` + `flashRefDocBlock()`(STEP1 `[data-tour="ref-doc-merge"]` 블록으로 스크롤 + `field-error-flash` 1.6초 뒤 제거).
+    표시가 꺼져 있으면 기존 `request.toast_ba_confirm_released` 만 띄운다.
+  - 바로 뒤의 effect(`[jayerRows, oayerRows]`)가 표 교체가 한 번 반영되면 표시를 지운다 — 확정이 없거나(참조 요청서 미사용) 풀리지 않은 경우에도
+    표시가 남아 나중의 다른 해제 때 이동하지 않게 한다.
+  - 상수(`constants.ts`): `REF_DOC_BLOCK_SELECTOR`·`FIELD_ERROR_FLASH_CLASS`·`FIELD_ERROR_FLASH_MS`(1600)·`REF_DOC_FLASH_DELAY_MS`(60, 단계 전환 렌더 대기).
+- **i18n(ko/en 동시 1개)**: `request.toast_ba_confirm_released_reload` = "J/O 표가 바뀌어 참조 요청서 확정이 해제되었습니다. 아래 표를 수정하고 다시 확정하세요." /
+  "The J/O tables changed, so the reference request is no longer finalized. Edit the table below and finalize it again." (기존 키는 다른 해제 경로용으로 유지)
+- **가이드 기능 키**: 새 항목이 아니라 추가하지 않음.
+- **버그 수정 — 수정·재상신 때 제목 끝 번호가 바뀜(사용자 결정: 원인 조사 후 수정)**:
+  - 증상(실제 앱): 같은 날 같은 조합 문서 3건(`…_261130`, `…_261130_2`, `…_261130_3`) 중 `_2`·`_3` 을 재상신하면 `_4`·`_5` 가 됐다.
+  - 원인: 화면은 번호 없는 기본 제목을 보내고, `perform_update` → `_unique_title(base, exclude_id=자기)` 가 자기를 뺀 다른 문서 번호의 최댓값 + 1 로
+    다시 매겼다(자기 번호 `_2` 를 유지하지 못함). 재현 테스트 출력: `T_2 문서를 기본 제목 T 로 PATCH → T_4`.
+  - 수정(`views.py`): `_unique_title(..., current_title=)` — 지금 제목이 기본 제목 그대로이거나 `기본 제목_N` 이고 다른 문서가 쓰지 않으면 그대로 둔다.
+    `perform_update` 만 현재 제목을 넘긴다. 신규 작성(`perform_create`)·기본 제목이 바뀐 경우(날짜·조합 변경)는 기존 규칙 그대로.
+- **테스트**:
+  - 프론트 `reloadLatestLayer.test.tsx`: 기존 '확정 풀림' 테스트를 새 동작으로 바꾸고(J — 이동·깜빡임·전용 토스트·표 유지) O 이동 / 참조 요청서 미사용 문서는 이동 없음 /
+    조회 실패는 이동·해제 없음 3건 추가. 변경 전 `index.tsx` 로는 J·O 이동 2건이 실패함을 확인.
+  - 백엔드 `UniqueTitleKeepOnUpdateTest`(5건 — 번호 유지 / 기본 제목 유지 / 기본 제목 변경 / 바뀐 기본 제목이 이미 있으면 다음 번호 / 신규 작성은 기존대로 번호).
+    변경 전 `views.py` 로는 번호 유지 테스트가 실패함을 확인.
+  - 결과: 프론트 76 suites / 868건 통과, `tsc --noEmit` 에러 0, 백엔드 `manage.py test api` 1147건 OK.
+  - 결재 케이스 러너: 결재 액션·경로 판정·결재 화면을 바꾸지 않아 돌리지 않았다(제목 저장은 문서 수정 API 경로).
+  - 실제 앱(로컬 sqlite + `AUTH_MODE=dev` + dev 빌드 + Playwright): 3구역 자동 반려 문서 → 수정·재상신 → STEP3 불러오기 확인 → 0.45초 뒤 STEP1 참조 요청서 블록에
+    `field-error-flash` 확인(2.6초 뒤 제거) + 새 토스트 → 변경후 PP 수정 → 확정 성공. 제목: 반려 문서 2건을 기본 제목으로 PATCH → `_4`·`_5` 유지.
+- **수동 검증 시나리오**(개발환경):
+  1. [결재 현황 → 참조 요청서(변경전/변경후)를 확정해 둔 반려 문서 → '수정·재상신' → '다음'으로 STEP3] → ['↻ 최신값 다시 불러오기' → '확인']
+     → [기대: 바로 STEP1 로 이동, 참조 요청서 블록이 빨간 박스로 1.5초 깜빡이고 사라짐, 토스트 "…아래 표를 수정하고 다시 확정하세요." 실패 신호: STEP3 에 머묾 / "STEP1에서 다시 확정하세요" 토스트.]
+  2. [STEP4 O-ayer 에서 같은 버튼 → '확인'] → [기대: 1 과 같이 STEP1 로 이동.]
+  3. [참조 요청서를 쓰지 않는 문서(상세 목적 없음)에서 불러오기] → [기대: STEP3/4 에 그대로 머문다.]
+  4. [변경후 칸(빨간 테두리)을 새 값으로 고치고 '✔ 확정'] → [기대: "참조 요청서 내용을 확정했습니다."]
+  5. [같은 날 같은 라인·조합법·제품·조리법으로 문서 3건(제목 `…_YYMMDD`, `_2`, `_3`) → `_2` 문서를 반려 후 수정·재상신] → [기대: 제목이 `_2` 그대로. 실패 신호: `_4`.]
+
+### 기능 추가 (2026-11-30 — STEP1 '고객/업체명 · 모델명 · 요구 사항' 줄: 자유 입력 '모델명' 추가)
+
+- **의도(사용자)**: 고객사 쪽 모델명을 적을 칸이 필요하다. 상단 필수 칸 '제품 이름'(`partid_selection`)과 헷갈리지 않게 라벨은 **'모델명'**,
+  값은 **자유 입력**이다.
+- **변경**: STEP1 4번째 줄(`data-tour="customer-vendor"`)을 `고객/업체명(flex 1) · 모델명(flex 1) · 요구 사항(flex 2)` = **1/4 · 1/4 · 1/2** 로 바꿨다.
+  - 필드: `detail.model_name: string`(`DetailFormState`), 초기값 `INITIAL_DETAIL.model_name = ''`. 입력 칸은 `name="model_name"` + 공통
+    `handleDetailChange`, 비활성 조건은 고객/업체명과 같은 `!canSelectPurpose`. 필수 아님(검증 없음).
+  - 저장 위치: `additional_notes.detail` JSON — **DB 컬럼·마이그레이션·백엔드 변경 없음**(백엔드는 `customer_name` 도 직접 다루지 않는다).
+  - 편집 로드(`index.tsx` `setDetail({...parsed.detail, ...})`): '모델명' 도입 전 문서는 값이 없으므로 `model_name ?? ''` 로 백필한다(입력 칸 controlled 유지).
+  - Only MAP / MAP 삭제 / ADI CD 변경 초기화: 고객/업체명과 같이 **초기화 대상이 아니다**(초기화 로직이 이 필드를 건드리지 않는다).
+- **표시(고객/업체명과 동일 범위 — 사용자 결정)**:
+  - 상세 보기(`PagedDetailView` '기본 정보' 카드): 고객/업체명 · **모델명** · 요구 사항 칩을 1 : 1 : 2 로 표시. 값이 있을 때만 칩이 나오고,
+    고객/업체명만 있으면 종전처럼 전체 폭·가운데 정렬. 회차 간 변경 시 빨간 테두리 + '이력 확인'(`fieldKey="model_name"`).
+  - '모든 이력 확인'(`allHistSpecs.detail`): 고객/업체명 다음에 `request.model_name` 항목.
+  - 엑셀 export(`utils/detailExport.ts` '의뢰 상세(텍스트)' 블록): 고객/업체명 다음 줄(값이 있을 때만). 이미지 시트는 화면 캡처라 자동 반영.
+  - 가이드 투어 샘플(`makeTourDetail`): `model_name: '샘플 모델'` — 투어(`/request?embed=tour`, `/approval?embed=tour`)에서도 칸·칩이 채워져 보인다.
+- **i18n(ko/en 동시 1개)**: `request.model_name` = '모델명' / 'Model Name'.
+- **가이드 기능 키**: 새로 추가하지 않음 — 같은 줄의 기존 `step1_customer_vendor` 배지(고객/업체명 라벨 옆)를 공유한다(사용자 결정, 규칙 L).
+- **후속(2026-11-30, 사용자 승인)**: 단계 가이드 투어 문구 `guide.tour.step.groups.s1g7.desc`(ko/en)를
+  "고객사(업체)명, 모델명, 요구 사항을 입력합니다." / "Enter the customer (vendor) name, model name, and requirements." 로 바꿨다(제목은 그대로).
+  실제 앱에서 STEP1 '영상 가이드' → 8/8 단계에 새 문구가 나오는 것을 확인.
+- **바뀌지 않은 것(요청 범위 밖)**: 케이스 러너 payload(`scripts/approval_cases/payload.py`), 결재 알림 메일(원래 고객/업체명도 미포함), R 생략 판정 비교 필드(원래 고객/업체명도 비대상).
+- **검증 (2026-11-30, 원격 세션 — sqlite + `AUTH_MODE=dev` + dev 빌드 정적 서빙)**:
+  - `npx tsc --noEmit` 0건(변경 전 0건), 프론트 75 suites / 853건 통과, 백엔드 `manage.py test api` 1122건 OK.
+  - Playwright 실측(1440px): 세 칸 폭 338 / 338 / 675px. API 로 만든 임시저장 문서를 '수정' 모드로 열어 — 모델명 있는 문서는 값 표시,
+    도입 전 문서는 빈 칸 → 입력 후 임시저장하면 `additional_notes.detail.model_name` 에 저장됨. 이력 있는 문서에서 모델명 변경(OLD-1 → NEW-2)은
+    칩 빨간 테두리 + '모든 이력 확인' 행으로 나오고, 이전 회차에 키가 없고 현재 빈 값인 문서는 '변경 없음'(거짓 변경 없음).
+    export(기본·전체) xlsx 에 '고객/업체명 → 모델명 → 요구 사항' 순서로 들어간 것을 파일을 열어 확인.
+- **수동 검증**:
+  1. [의뢰서 작성 → STEP1] → [라인·조합법·제품 이름·조리법 선택] → [기대: '고객/업체명 · 모델명 · 요구 사항' 이 한 줄에 1/4 · 1/4 · 1/2 폭, 모델명에 자유 입력 가능]
+     → [실패 신호: 모델명 칸이 없거나 폭이 같지 않음, 라인 선택 전인데 모델명만 입력 가능]
+  2. [모델명 입력 → 임시저장 → 결재 현황 '임시저장' 탭 → 행 클릭] → [기대: '기본 정보' 카드에 모델명 칩]
+  3. [반려 문서를 '수정·재상신'으로 모델명만 바꿔 재상신 → 상세 보기] → [기대: 모델명 칩 빨간 테두리 + '이력 확인', '모든 이력 확인'에 변경 전/후]
+  4. [모델명 도입 전에 만든 문서를 '수정·재상신'으로 열기] → [기대: 모델명 빈 칸, 아무것도 안 바꿨으면 모델명이 '변경'으로 잡히지 않음]
+  5. [상세 보기 'export'] → [기대: 엑셀 '의뢰 상세' 텍스트에 고객/업체명 다음 줄 '모델명']
+
+### 기능 변경 (2026-11-28 — '자동 미진행' 키워드와 공유 필터를 '다음'·'상신' 한 번에 함께 적용)
+
+- **의도(사용자)**: 같은 표에 '자동 미진행' 키워드 행과 공유 필터 행이 함께 있으면 '다음'을 여러 번 눌러야 했고, 누를 때마다 일부만
+  적용된 것처럼 보였다(수정 전 실행 결과: '다음' 1회 → 키워드 행만, 2회 → 공유 필터 행, 3회 → STEP4 로 이동). 한 번에 적용돼야 한다.
+- **변경**: `index.tsx` 의 `applyNpKeyword`·`applySharedFilters` 를 **`applyNpRules(table)`** 하나로 합쳤다. 키워드 행과 공유 필터 행을
+  함께 구해(둘 다 걸리는 행은 키워드 쪽으로 한 번만 셈) 한 번에 ST 'X' + 요청 기준 '미진행' 으로 바꾸고, bb 매핑 해제·빨간 박스도 한 번에 한다.
+  `goToStep`('다음')과 `handleSubmitClick`('상신')이 이 함수를 한 번만 부른다. 결과: '다음' 1회 → 둘 다 적용·머묾, 2회 → 다음 단계.
+- **바뀌지 않은 것**: '차용' 자동 변경은 종전처럼 그 **다음**에 따로 확인·정지한다(사용자 선택 범위). 서버 검증(`_validate_np_keyword_rows`·
+  `_validate_layer_filter_rows`), J/O 결재 건너뛰기(Case V — 키워드 행만 인정), 잠금·예외(MASTER·가이드 투어)는 그대로다.
+- **토스트(사용자 결정 — 1개)**: 둘 다 적용되면 새 문구 `request.toast_np_shared_applied`(`{{table}}`·`{{npCount}}`·`{{sharedCount}}`) 1개만 띄운다.
+  한쪽만 적용되면 종전 문구(`request.toast_np_keyword_applied` / `request.toast_shared_filter_applied`)를 그대로 쓴다.
+- **i18n(ko/en 동시 1개)**: `request.toast_np_shared_applied`.
+- **가이드 기능 키**: 추가하지 않음(새 입력 항목 아님 — 규칙 L 대상 아님).
+- **테스트**: `sharedFilterAutoApply.test.tsx` 2건 추가 — 키워드 행+공유 필터 행이 '다음' 1회에 함께 바뀌고 빨간 박스·토스트 1개·bb 매핑 해제·
+  다시 '다음'이면 STEP4(수정 전 코드에서 실패 확인), 둘 다 걸리는 행은 키워드로 한 번만 셈. 상신 경로는 같은 함수를 부르는 것을 코드로만 확인했다
+  (작성 화면에서 STEP3 을 거치지 않고 상신 단계에 도달하는 테스트 하네스가 없다).
+- **수동 검증**:
+  1. [`.env.dev` 에 `JAYER_AUTO_NP_SD_KEYWORDS` 가 있고(예: DUMMY), 결재 현황 → J-ayer 정보 탭 '필터 관리'에 다른 SD 문구(예: GATE)로 공유 필터가 있는 상태]
+  2. [의뢰서 작성 → STEP3 J-ayer 표에 SD 가 DUMMY 인 행과 GATE 인 행을 모두 둔다(ST O·신규) → '다음' 1회]
+     → [기대: STEP3 에 머물고 두 행이 **함께** ST X·미진행 + 빨간 박스, 경고 토스트 1개("…키워드가 포함된 1개 행과 공유 필터에 해당하는 1개 행을…")]
+     → [실패 신호: 한 행만 바뀌거나 토스트가 2개]
+  3. ['다음' 1회 더] → [기대: STEP4 로 이동]
+
+### 기능 추가 (2026-11-28 — '다음'·'상신' 자동 변경으로 바뀐 J/O 행을 빨간 박스로 잠깐 강조)
+
+- **의도(사용자)**: 자동으로 바뀌는 행을 작성자가 바로 알아볼 수 있어야 한다. 자동 변경되는 것은 모두 같은 표시를 원한다.
+- **대상**: STEP3(J)·STEP4(O) '다음'·'상신' 때의 세 자동 변경 — '자동 미진행' 키워드(2026-11-16), 공유 필터(2026-11-27), '차용'(2026-11-12).
+  바뀐 행 **전체**에 빨간 테두리 + 옅은 빨간 배경을 주고 약 **1.5초**에 걸쳐 사라진다(기존 검증 오류 강조 `field-error-flash` 와 같은 색·길이).
+  '차용'의 요청 기준 칸 주황 강조(`data-auto-borrow`)는 그대로 유지된다(별개).
+- **구현**: `index.tsx` `flashAutoChangedRows(table, ids)` 가 적용 함수(`applyNpKeyword`·`applySharedFilters` — 2026-11-28 `applyNpRules` 로 통합 — ·`applyAutoBorrow`)에서 바뀐 행 id 를
+  기억했다가 `AUTO_CHANGE_FLASH_MS`(1600ms, `constants.ts`) 뒤 비운다. `Step2`(J)·`Step3`(O) 표의 `<tr>` 에 `AUTO_CHANGE_FLASH_CLASS`
+  (`row-auto-change-flash`, `global.css` 애니메이션)를 붙인다. 결재 현황 화면은 대상이 아니다(사용자 결정).
+- **같은 날 함께 바꾼 것**: 결재 현황 공유 필터 저장·미리보기가 그 표의 공유 필터 **전체**를 한 번에 적용한다(`docs/APPROVAL.md` §12-3).
+- **i18n**: 새 문구 없음(표시 효과). 공유 필터 미리보기·결과 토스트 문구만 "공유 필터 전체"로 수정(ko/en).
+- **가이드 기능 키**: 추가하지 않음(표시 효과일 뿐 새 입력 항목이 아님).
+- **테스트**: `sharedFilterAutoApply.test.tsx`(붙었다 사라짐), `npKeywordAutoApply.test.tsx`·`autoBorrowByProductName.test.tsx`(바뀐 행에만 붙음).
+
+### 기능 변경 (2026-11-27 — J/O 공유 필터를 '항상 자동 적용'으로 전환: 작성 시 ST X·미진행 자동 변경·잠금 + 진행 중 의뢰서 일괄 적용)
+
+- **의도(사용자)**: A·B·C 같은 공유 필터는 항상 적용할 규칙인데, 결재 현황에서 요청서마다 필터 버튼을 눌러 적용할 필요가 없다.
+  의뢰서 작성 때부터 적용되고, 결재 현황에서 D 를 추가하면 진행 중 요청서에도 바로 반영돼야 한다.
+- **작성 화면**: STEP3(J)·STEP4(O) '다음'·'상신' 때 공유 필터(서버 `LayerFilterSet`)에 걸리는 행을 **ST 'X' + 요청 기준 '미진행'**으로
+  바꾸고(제품 이름·STEP·ID 비움, J 는 bb 매핑 해제) ST·요청 기준을 잠근다. '자동 미진행' 키워드(2026-11-16)와 같은 방식·같은 예외
+  (MASTER·가이드 투어)이며, 키워드 확인 바로 다음·'차용' 자동 변경 전에 확인한다. 서버도 상신 4곳에서 검증한다(MASTER 통과).
+- **요청 기준을 '미진행'으로 채우는 이유(사용자 결정)**: 2026-11-06 규칙상 X 행도 요청 기준이 필수라, 비워 두면 작성자가 행마다 골라야
+  '다음'으로 갈 수 있다. 부수효과로 이 행들은 '변경 감지' 비교에서 빠진다(미진행 제외 규칙).
+- **진행 중 의뢰서**: 결재 현황 '필터 관리'에서 추가·수정 저장 시 미리보기 확인창 → '저장 및 적용'으로 결재가 진행 중(상신됨·검토중·중단)이고
+  그 팀이 아직 합의하지 않은 의뢰서 전부에 일괄 적용. **임시저장·반려 문서는 건드리지 않는다**(같은 날 후속 사용자 결정 — 재상신 때 작성 화면·
+  서버 검증이 적용). 삭제는 되돌리지 않는다. 문서별 적용·초기화 버튼과 API 는 삭제했고, 결재 현황 툴바에는 저장된 필터 이름 칩(표시 전용)과
+  '필터 관리' 버튼이 있다.
+- **개인 필터**(버튼 적용)는 그대로다. 저장 위치는 2026-11-28 부터 서버(본인만, 아래 "개인 필터 서버 저장" 절)다.
+- 규칙·API·대상 문서·테스트 전체는 `docs/APPROVAL.md` **§12**.
+- **i18n(ko/en 동시)**: `request.toast_shared_filter_applied`·`shared_filter_locked_title`·`shared_filter_locked`·`toast_shared_filter_load_error`,
+  `approval.layer_filter_manage_notice`·`layer_filter_applied_toast`·`layer_filter_preview_{title,message,empty,confirm_btn,col_title,col_status,col_rows}`.
+  미사용이 된 `approval.layer_filter_reset_confirm` 삭제(`layer_filter_reset_btn` 은 색상 적용 초기화가 계속 쓴다).
+- **가이드 기능 키**: 추가하지 않는다(사용자 결정) — 대신 필터 관리 창에 자동 적용 안내 문구를 넣었다.
+- **테스트**: `RequestPage/sharedFilterAutoApply.test.tsx`(5), `backend/api/tests.py` `LayerFilterSetTest`·`LayerFilterSubmitValidationTest`.
+
 ### 기능 추가 (2026-11-22 — 임시저장 문서 60일 자동 삭제 + 저장 안내 문구 + 20분 자동저장 안내 모달)
 
 - **자동 삭제(백엔드)**: 마지막 임시저장 후 60일이 지난 임시저장(`draft`) 문서를 매일 03:00 스케줄러 잡
@@ -378,7 +591,7 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 - **판정**: SD 또는 PP 가 그 표의 키워드 중 하나를 **포함**(대소문자 무관·부분 일치) — `helpers.ts` `matchesNpKeyword`
   (백엔드 `RequestDocument.matches_np_keyword` 와 같은 규칙). SP 는 보지 않는다. **표마다 자기 키워드만** 적용하고 반대편 표로
   전파하지 않는다(사용자 결정).
-- **자동 변경(`index.tsx` `applyNpKeyword`)**: STEP3(J)·STEP4(O)에서 '다음'을 누를 때, 그리고 '상신'을 누를 때(STEP5 에서 시작한
+- **자동 변경(`index.tsx` `applyNpKeyword` → 2026-11-28 공유 필터와 함께 `applyNpRules` 로 통합, 아래 2026-11-28 항목)**: STEP3(J)·STEP4(O)에서 '다음'을 누를 때, 그리고 '상신'을 누를 때(STEP5 에서 시작한
   임시저장 문서 대비) 키워드 행 중 아직 X·미진행이 아닌 행을 **ST 'X' + 요청 기준 '미진행'**으로 바꾼다. ST X 로 바꿀 때와 같이
   제품 이름·STEP(J 는 ID 도)을 비우고 J 는 bb 매핑을 푼다. 바꾼 행이 있으면 경고 토스트(`request.toast_np_keyword_applied`)를
   띄우고 그 단계에 머문다(상신이면 그 표의 단계로 이동) — 2026-11-12 '차용' 자동 변경과 같은 방식이며, 그보다 **먼저** 확인한다.
@@ -868,7 +1081,23 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   6. [`Only MAP`·`MAP 삭제`·`ADI CD 변경` 문서 상신] → [기대: J/O 가 0행이어도 확인 모달이 뜨지 않는다.]
   - 실패 신호: 1~2에서 조회 토스트가 다시 뜨지 않거나 표가 비어 있음 / 3에서 편집 값이 사라짐 / 4에서 모달 없이 상신 모달이 바로 열림.
 
-### 기능 변경 (2026-11-05 — Partial Shot 잠금: O 합의 이력이 있으면 MASTER 외 수정 불가)
+### 기능 변경 (2026-11-30 — Partial Shot 잠금 폐지: 합의한 O 는 값이 바뀌면 대기중으로)
+
+- **의도(사용자)**: MAP 정보는 R 합의 뒤 바뀌면 안 된다(그래서 'MAP 삭제'가 있다). 하지만 J/O 내용은 합의 뒤에도 고칠 수 있다 —
+  대신 합의한 J/O 의 내용이 바뀌면 합의 완료였어도 다시 **대기중**으로 돌아가야 한다. O 관련 내용 = 'Step 4 · O-ayer 정보' 화면 전체
+  (Oayer 표·Partial Shot·TBV/TLV). 아래 2026-11-05 잠금은 Partial Shot 이 O 생략 비교에 없어 생긴 구멍을 막는 우회책이었으므로 폐지한다.
+- **변경**
+  - 편집 화면 STEP4 'OVL 정보' 탭 Partial Shot O/X 토글: 잠금·🔒 안내 삭제(`Step3.tsx` `partialShotLocked` prop 삭제). 'Only MAP'·'MAP 삭제'
+    (`oayerInfoLocked`) 잠금은 그대로.
+  - 백엔드 `RequestDocumentViewSet.update` 의 Partial Shot 400(`PARTIAL_SHOT_LOCKED_MESSAGE`) 삭제, `doc_permissions.partial_shot_locked`·
+    `RequestDocument.has_o_approval`·상세 응답 `partial_shot_locked` 삭제.
+  - 합의한 O 의 재합의: 진행 중 변경 버튼은 즉시, 중단 중 편집은 재개 때, 반려 후 편집은 재상신 O 생략 비교(Partial Shot·TBV/TLV 추가)로 처리한다 —
+    `docs/APPROVAL.md` Case M(2026-11-30 블록)·Case U.
+- **i18n(ko/en 동시)**: `request.partial_shot_locked_notice` 삭제, `approval.partial_shot_updated_o_reset` 추가(진행 중 변경으로 O 가 대기중이 됐을 때 토스트).
+- **테스트**: `backend/api/tests.py::PartialShotLockTest`(이름 유지, 6건 — 잠금 없음·O 대기중·재상신 O 생략 안 함·중단 중 편집 후 재개),
+  `frontend/src/pages/RequestPage/components/Step3.partialShotLock.test.tsx`(2건 — 수정 가능 / `oayerInfoLocked` 만 잠김). 러너 X-15·X-16.
+
+### ~~기능 변경 (2026-11-05 — Partial Shot 잠금: O 합의 이력이 있으면 MASTER 외 수정 불가)~~ → 2026-11-30 폐지(위 항목)
 
 - **배경**: O 재합의 생략(`docs/APPROVAL.md` Case U) 도입 후, O 가 이미 합의한 요청서의 Partial Shot 을 바꿔도
   O 가 그 변경을 다시 보지 않고 승인까지 갈 수 있었다(재현: O 생략 회차의 진행 중 변경 버튼 `200`, 반려 후 편집 저장 `200`
@@ -3613,7 +3842,8 @@ direct-approve)는 그대로다.
   - 필터로 비활성화된 행은 필터 "정의"(`FilterSet`)가 브라우저 `localStorage` 에만 저장돼 있어, 다른
     PC·브라우저에서 같은 문서를 열면 그 필터가 계속 켜져 있는지 판정 자체가 달라질 수 있다(기존
     `docs/E2E_TEST_AND_BUGS.md` B-58 권고 ②·③ 항목 — 필터 정의를 서버 저장으로 옮기는 것은 이번
-    수정 범위 밖이라 아직 남아 있다).
+    수정 범위 밖이라 아직 남아 있다). → 2026-11-28 개인 필터 정의가 서버(사용자별)로 옮겨져, 같은 사용자는 어느 PC 에서나
+    같은 필터 목록을 본다(아래 "개인 필터 서버 저장" 절).
   - 필터로 비활성화된 J행에 Backbone 매핑이 걸려 있었다면, 필터 비활성화 경로가 `unmapJayerRows` 를
     호출하지 않는 기존 문제(B-59)로 인해 그 매핑이 정리되지 않은 채 남을 수 있다 — 이번 수정과는
     별개의 기존 이슈로, 손대지 않았다(`docs/E2E_TEST_AND_BUGS.md` B-59 참조).
@@ -7355,6 +7585,130 @@ O"/"초기화"가 걸러낼 대상이 하나도 남지 않는 자기모순이 �
   PAUSE 쪽은 수정 전 코드에서 실패함을 확인.
 - **수동 검증**: 결재 현황 → PAUSE 문서 → [▶ 수정 후 재개] → 상단 제목이 "의뢰서 수정 후 재개", 안내에 "반려 단계부터"가
   없으면 정상. 반려 문서 [수정·재상신] 은 종전 문구.
+
+### 문구 수정 (2026-11-30 — 중단 문서 버튼: 이동 '▶ 수정 후 재개' → '▶ 수정', 제출 → '재상신')
+
+- **문제(사용자 결정)**: 결재 현황 상세 모달·홈의 [▶ 수정 후 재개]는 누르면 편집 화면으로 이동만 하는데 '재개'라는 말 때문에
+  바로 재개되는 것처럼 읽혔다.
+- **변경**: 이동 버튼(결재 현황 상세 모달 `ApprovalPage.tsx`, 홈 표 행·상세 모달 `HomePage.tsx` `getHomeEditActions` 키
+  `resume` → `resume_edit`)은 새 키 `approval.resume_edit`("▶ 수정" / "▶ Edit"). 편집 화면(`RequestPage`)의 하단 제출 버튼과
+  제출 확인 창 제목·최종 버튼은 코드 변경 없이 기존 키 `approval.resume` 값만 "재상신" / "Resubmit" 으로 바꿨다
+  (버튼은 "📤 재상신"). 상단 제목 `request.resume_edit_title`("의뢰서 수정 후 재개")·확인 창 안내는 그대로.
+- **테스트**: `HomePage.editResubmit.test.tsx` 의 키·버튼 이름을 `resume_edit` 로 맞췄다.
+- **수동 검증**: 결재 현황 → PAUSE 문서 행 → 상세 모달 하단 [▶ 수정] → 편집 화면 마지막 단계 하단 [📤 재상신] →
+  확인 창 제목 "재상신"·최종 버튼 "📤 재상신"이면 정상. 홈 '나의 의뢰 현황'의 PAUSE 행·상세 모달 버튼도 [▶ 수정].
+
+### 기능 변경 (2026-11-27 — CC 적용 여부(`mshot_change_cc`) MAP 정보 잠금·R/O 재합의 제외)
+
+- **배경(사용자 결정)**: CC 적용 여부는 상세 모달에서 MAP 정보(R) 탭이 아니라 '의뢰 상세' 탭에 있는 항목이라 R팀과 관계가 없다.
+  R 합의 후 반려된 문서에서도 바꿀 수 있어야 하고, 바꿔도 R·O 가 다시 합의할 필요가 없다.
+- **백엔드**: `RequestDocument.MAP_INFO_NOT_REVIEWED_FIELDS = ('mshot_change_cc',)` / `MAP_INFO_REVIEWED_FIELDS` 신설.
+  잠금(`changed_map_info_fields`)·R 생략(`_should_skip_r_stage`)·O 생략(`o_review_content_same`)이 `MAP_INFO_REVIEWED_FIELDS` 로 비교한다.
+  `MAP_INFO_FIELDS` 는 `mapInfoDefaults()` 와 같은 키 목록 계약 때문에 그대로 둔다(2026-09-21 후속2 항목 참고 — 그 항목의
+  "잠금 우회" 회귀 테스트는 이번 결정으로 '잠금 상태에서도 200'으로 기대값이 바뀌었다).
+- **프론트(`StepMap.tsx`)**: 잠금을 영역 전체 `<fieldset disabled>` 1개(2026-11-10) → 구간별 `MapInfoLockArea` 로 나눴다
+  (display:contents fieldset, 잠기면 `disabled` + `.map-info-locked > *` 흐림·마우스 차단 — `global.css`). CC 선택칸만 구간 밖이라
+  잠긴 문서에서도 같은 자리에서 선택할 수 있다. 레이아웃·i18n 변경 없음.
+- **테스트·수동 검증**: `docs/APPROVAL.md` "CC 적용 여부 — 잠금·R/O 재합의 제외 (2026-11-27)" 절.
+
+### 기능 변경 (2026-11-28 — 개인 필터 서버 저장)
+
+- **배경(사용자 결정)**: STEP3(J)·STEP4(O) 개인 필터가 localStorage 에만 있어 PC 에 문제가 생기면 모두 사라졌다. 결재 상세 색상 필터와 함께
+  서버에 사용자별로 저장한다. 모델·API·자동 이전 규칙 전체는 `docs/APPROVAL.md` **§13-8**(kind `'filter'`).
+- **동작 변화 없음**: 필터는 여전히 버튼을 눌렀을 때만 적용되고(일회성 st='X' 기록), 공유 필터 자동 적용(§12)과 무관하다. 목록 순서는 추가한 순서.
+- **프론트(`RequestPage/index.tsx`)**: 마운트 시 `loadPersonalLayerFilters('filter', 'J'|'O')` 로 불러오며(가이드 투어 제외), 옛 키
+  `jayerFilterSets`/`oayerFilterSets` 의 목록은 서버에 덧붙여 올리고 지운다. 더 옛 키 `jayerFilterWords`/`oayerFilterWords` 는 종전처럼 먼저
+  `jayerFilterSets` 형태('기존 필터')로 바꾼 뒤 같은 이전을 탄다. 추가·수정은 `savePersonalFilter`, 삭제·전체 삭제는 API 호출 후 목록 갱신
+  (실패 시 에러 토스트, 관리 창 입력 유지).
+- **i18n(ko/en 동시)**: `request.personal_filter_load_error`·`personal_filter_save_error`·`personal_filter_delete_error`·
+  `personal_filter_migrated`·`personal_filter_migrate_error`.
+- **테스트**: `RequestPage` 테스트 중 `api/client` 를 직접 mock 하는 `adiCdUnregisteredAndVs`·`errorScrollTarget`·`productOptionsBroadValidity`
+  에 `personalLayerFiltersAPI` 빈 목록 mock 을 추가했다(없으면 '불러오지 못했습니다' 토스트가 검증하던 토스트를 가린다). 다른 RequestPage 테스트의
+  mock 에는 넣지 않았다 — 그 테스트들은 토스트를 검사하지 않아 통과하지만, 앞으로 에러 토스트를 검사하는 테스트를 만들 때는 같은 mock 이 필요하다.
+- **수동 검증**:
+  1. [이전] 개발자도구 Local Storage 에 `jayerFilterSets` 가 있는 PC 에서 의뢰서 작성 → 기대: "서버로 옮겼습니다" 토스트, 키 삭제,
+     STEP3 필터 버튼 목록이 그대로.
+  2. [추가] STEP3 '필터 관리' → 키워드 입력 → 추가 → 새로고침 후 다시 의뢰서 작성 STEP3 → 기대: 필터 버튼이 남아 있다. 다른 PC 에서도 보인다.
+  3. [적용] 그 필터 버튼 클릭 → 기대: 매칭 행이 st=X 로 바뀌는 종전 동작 그대로.
+  4. [삭제] 삭제·전체 삭제 → 새로고침 후에도 사라져 있다. STEP4(O) 도 같은 순서로 확인.
+
+### 버그 수정 (2026-12-01 — 'MAP 삭제' 전환 시 예외 구역 값이 남아 숨은 값으로 영업/기술지원 합의자가 필수가 되던 문제)
+
+- **증상(재현 확인)**: 다른 요청 목적에서 예외 구역을 '변경 있음' + 기본값과 다른 값(예: 350)으로 둔 뒤 STEP1 에서 `MAP 삭제` 로 바꾸면,
+  `applyMapOnlyScope` 가 `map_type`·삭제 이유만 초기화하고 `ea_change`/`ea_value` 는 그대로 남겼다. MAP 삭제 모드는 예외 구역 입력칸을
+  렌더하지 않으므로(`StepMap.tsx` `isMapReasonMode`) 사용자는 값을 볼 수도 되돌릴 수도 없는데, `requiresSalesAgreer`(프론트)·
+  `requires_sales_agreer()`(백엔드)는 이 값으로 합의자 지정(또는 미지정 사유)을 필수로 만들었다.
+  - 재현(프론트 임시 테스트, 수정 전): 저장 payload `ea_change=변경 있음 ea_value=350`.
+  - 재현(백엔드 임시 테스트): 같은 값의 MAP 삭제 문서 → SA 미지정 상신 400 / SA 지정 상신 시 `SA` 단계 생성.
+- **수정(사용자 결정)**: `applyMapOnlyScope` 의 MAP 삭제 분기에서 예외 구역을 `변경 없음` + 기본값(`eaDefaultValue(only_prodc)`, 일반 300 /
+  C가문 500)으로 되돌린다. ADI CD 변경이 진입 시 `mapInfoDefaults()` 로 MAP 정보 전체를 되돌리는 것과 같은 방식이다.
+  필수 → 필수 아님 전환이므로 기존 자동 초기화(`salesAgreerAutoClear`)에 따라 지정 합의자·사유도 함께 비워진다.
+- **범위 밖(그대로)**: 백엔드 `requires_sales_agreer()` 는 문서 유형으로 막지 않는다. 이 수정 이전에 값이 남은 채 **임시저장된** MAP 삭제 문서는
+  다시 열어도 값이 그대로다(목적을 다른 것으로 바꿨다가 다시 MAP 삭제로 고르면 초기화된다).
+- **수동 검증**:
+  1. [재현 경로] 의뢰서 작성 → STEP1 요청 목적 `신규` → STEP2 예외 구역 `변경 있음` + 값 `350` → STEP1 로 돌아가 요청 목적 `MAP 삭제` 클릭
+     (확인 모달이 뜨면 확인) → STEP2 에서 삭제 이유 입력 → `상신` 클릭 → 기대: 상신 모달에 '영업/기술지원 합의자' 칸이 **없다**.
+     칸이 보이고 비우면 상신이 막히면 실패.
+  2. [저장값] 같은 문서를 임시저장 → 결재 현황/임시저장 목록에서 다시 열어 요청 목적을 `신규` 로 바꾸고 STEP2 로 이동 → 기대: 예외 구역이
+     `변경 없음`(300). `변경 있음 / 350` 이 보이면 실패.
+  3. [C가문] Only MAP 에서 C가문 `Yes` + 예외 구역 `변경 있음 / 600` → `MAP 삭제` 로 전환 → 2번과 같이 확인 → 기대: `변경 없음`(500).
+
+### 기능 변경 (2026-12-01 — STEP4 TBV/TLV 비고 표: No → ILS, TARGET 열 추가, '+ 추가' 누락 방지)
+
+O팀 요청. STEP4 'OVL 정보' 탭의 TBV/TLV **비고** 표를 바꿨다.
+
+- **열 이름 No → ILS**: `request.tbvtlv_no` 값만 바꿨다(ko/en 모두 "ILS"). 칸 내용은 지금처럼 자동 순번이다.
+  같은 키를 쓰는 곳(작성 입력 표·추가된 항목·상세 보기·엑셀 내보내기)에 모두 반영된다.
+  이력 비교 미니 표(`PagedDetailView.tsx` `buildTbvtlvTable`)는 'No' 를 글자로 박아 두었던 것을 같은 키로 바꿨다('X'·'Y' 는 그대로 — 사용자 결정).
+- **TARGET 열 추가 (필수)**: 열 순서 `ILS / X / Y / TARGET / 사용 여부 / (삭제)`.
+  - SD 묶음(항목)당 값 **하나**다. 행이 몇 개든 TARGET 은 첫 행에 `rowSpan`(행 수)으로 그린 **합친 칸 하나**다.
+  - 저장: `tbvtlv_entries[].target?: string`(`types/index.ts`). 백엔드는 스키마 없는 JSON 저장이라 마이그레이션 불필요.
+    이전 저장분은 `target` 이 없으므로 화면·엑셀에서 '—'/'-' 로 보인다(다시 검사하지 않는다).
+  - 작성 중 값은 `index.tsx` `tbvtlvTarget` state → `Step3` prop(`tbvtlvTarget`/`setTbvtlvTarget`).
+  - **필수**: '+ 추가' 때 TARGET 이 비어 있으면 추가하지 않고 표 아래에 `request.tbvtlv_target_required` 오류를 보인다
+    (오류 키 `errors.tbvtlv_target`, 입력하면 지워진다). 추가 후 입력칸은 비워진다.
+  - 상세 보기(`PagedDetailView.tsx`)·작성 화면 '추가된 항목' 표도 합친 칸으로 그린다.
+  - 이력 비교 미니 표는 칸 합치기가 없어 **SD 묶음 첫 행에만** TARGET 을 적는다. 이력 문자열(`fmtTbvtlvEntries`)에도
+    `TARGET:<값>` 을 넣어 TARGET 만 바뀌어도 변경으로 보인다(target 이 없는 이전 저장분 문자열은 그대로).
+  - 엑셀(`detailExport.ts` `addOvlInfoSheet`): TARGET 열을 넣고 SD 묶음별로 **세로 병합**한다
+    (표 블록 타입에 `mergeCols?: number[]` 추가 — 비고 표만 사용).
+- **'+ 추가' 누락 방지 (`goToStep`)**: STEP4(O-ayer)를 지나갈 때(‘다음’·위쪽 단계 탭 클릭 모두) 작성 중인 비고가 있는데
+  추가하지 않았으면 이동을 막는다 — 오류 토스트 `request.tbvtlv_pending_add` + STEP4 에 머물며 'OVL 정보' 탭으로 전환.
+  - **'작성 중' 기준**: 어느 행이든 X 또는 Y 에 값이 있거나 TARGET 에 값이 있으면. 사용 여부(기본 O)·SD 선택만은 값이 아니다.
+  - 비고 입력칸이 화면에 보일 때(정보 탭 잠금 `isMapOnlyScope` 아님 + 활성 O-ayer 행 SD 에 TBV/TLV 있음)만 검사한다 —
+    TBV/TLV 행이 비활성이 돼 입력칸이 사라진 뒤 남은 값에 갇히지 않게 하기 위해서다.
+  - 기존 두께/비고 미입력 확인 모달(`tbvtlvWarnModal`)보다 먼저 검사한다. 같은 TBV/TLV 행 판정을 `hasTbvtlvActiveRow()` 로 함께 쓴다.
+- **SD 먼저 선택 (2026-12-01 추가)**: 'SD 선택 → 좌표 입력 → + 추가' 순서를 강제한다.
+  - SD 를 고르지 않으면 비고 입력(X·Y·TARGET·사용 여부·행 삭제·'+ 행 추가')이 모두 잠기고,
+    표 위에 `request.tbvtlv_select_sd_first` 안내가 보인다(남은 SD 가 없으면 안내는 숨긴다). 판정 `Step3.tsx` `tbvtlvNoteLocked`.
+  - 잠긴 X·Y·TARGET 입력칸·사용 여부 선택 상자는 앱 공용 잠금 모양(`.form-control:disabled`·`AutocompleteInput` 과 같은
+    배경 `var(--bg-secondary)`·투명도 0.6·커서 not-allowed)으로 보인다(`Step3.tsx` `tbvLockedInputStyle`). 버튼은 기존 `.btn:disabled`.
+  - **다른 SD 로 바꿔 누르면** 선택만 바뀌고 작성 중 값은 유지된다(SD 가 여러 개일 때).
+  - **선택된 SD 를 다시 눌러 끄면** 작성 중 값(행·TARGET·TARGET 오류)을 1행짜리 빈 표로 비운다(`resetTbvtlvDraft`).
+  - **선택 중이던 SD 의 행이 비활성/삭제돼 선택이 자동으로 풀려도** 같이 비운다(`index.tsx` TBV/TLV 정리 effect) —
+    잠긴 칸에 값이 남아 지울 수도 추가할 수도 없게 되는 것을 막기 위해서다.
+  - **남은 SD 없음 안내**: 추가 누락 검사에 걸렸는데 추가할 SD 가 남아 있지 않으면(`hasTbvtlvSdLeft()` false)
+    `request.tbvtlv_pending_add` 대신 `request.tbvtlv_pending_clear`("추가할 SD가 없습니다. 작성 중인 비고 값을 지워 주세요.")를 띄운다.
+    위 초기화 규칙 때문에 화면 조작으로는 보통 생기지 않는 상황이며, 만일을 위한 분기다(자동 테스트 없음).
+- **가이드 기능 키**: 새로 만들지 않았다 — 비고 표는 기존 `step4_tbvtlv` 에 묶어 둔다(사용자 결정).
+- **테스트**: `pages/RequestPage/tbvtlvTargetPendingAdd.test.tsx`(헤더·합친 칸·SD 미선택 잠금·SD 전환 시 유지/해제 시 초기화·자동 해제 시 초기화·TARGET 필수·추가 누락 차단·값 없으면 통과).
+- **수동 확인**: 의뢰서 작성 → STEP4 → 'OVL 정보' →
+  0. SD 를 고르기 전에는 비고 칸·'+ 행 추가'가 잠겨 있고 "SD를 먼저 선택해야…" 안내가 보인다. SD 를 누르면 풀린다.
+     값을 적은 뒤 다른 SD 를 누르면 값이 남고, 같은 SD 를 다시 눌러 끄면 값이 비워진다.
+  1. 비고 헤더가 `ILS / X / Y / TARGET * / 사용 여부` 인지, '+ 행 추가'를 눌러도 TARGET 칸이 하나로 늘어나는지 본다.
+  2. SD 선택 → X/Y 입력 → TARGET 비운 채 '+ 추가' → "TARGET을 입력해 주세요." 가 보이고 추가되지 않는다.
+  3. TARGET 입력 후 '+ 추가' → '추가된 항목' 표에 TARGET 이 합친 칸 하나로 보인다.
+  4. X 하나만 입력하고 추가하지 않은 채 '다음' → STEP4 에 머물며 안내 토스트. 값을 지우면 '다음'으로 넘어간다.
+  5. 상신 후 결재 현황 → 의뢰서 → O-ayer 정보 / 엑셀 내보내기 'OVL 정보' 시트에서 TARGET 열(병합) 확인.
+
+### 기능 변경 (2026-12-01 — 후결자 분리: 상신 화면의 '후결자' 입력은 '제품 후결자')
+- 고정 후결자(RFG 팀)와 작성자가 지정하는 후결자(PL)를 결재 단계 agent 로 나눴다 — 고정 = `RA`(**R 후결자**),
+  지정 = `PA`(**제품 후결자**). 결재 흐름은 그대로다. 상세는 `docs/APPROVAL.md` Case N-2.
+- 상신 화면(`RequestPage`)의 입력은 그대로 `detail.post_approvers` 에 저장한다(저장 형식 변경 없음). 문구만 바뀌었다:
+  `request.post_approver_label` '후결자' → '제품 후결자', 도움말 '고정 후결자 1명은 항상 포함' → 'R 후결자 1명은 항상 포함',
+  검색 placeholder·필수 안내도 '제품 후결자'. STEP1 잠금 안내(`step1_locked_notice`)의 '고정 후결자' → 'R 후결자'. ko/en 동시 반영.
+- 가이드 기능 키(`feature_key`)는 추가하지 않았다(사용자 결정 2026-12-01).
+- 검증: [/request → C가문 또는 연구소 제품 의뢰서 → 상신 모달] → [기대: 입력 라벨이 '제품 후결자', 도움말에 'R 후결자 1명은 항상 포함']
 
 ## 5. 검증 방법
 ```bash

@@ -69,7 +69,8 @@ PJO_AGENTS = ('P', 'PV', 'J', 'O')
 # 단계는 구역이 열릴 때 만들어지므로 존재 여부로 판정한다. 'MAP 삭제'의 R/RV 는 P·J·O 와 함께
 # 열리므로 여기 넣지 않아도 판정이 같다(일반 경로의 R/RV 는 2구역이라 넣으면 안 된다).
 # 1·2구역 문서는 변경이 감지돼도 자동 반려하지 않고 배지만 띄운다.
-ZONE3_AGENTS = ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA')
+# claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 3구역 단계
+ZONE3_AGENTS = ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
 
 # 요청 기준(new_or_copy)이 이 값인 J/O-layer 행은 변경 감지 비교에서 뺀다(배지·자동 반려 모두 없음).
 DRIFT_EXCLUDED_NEW_OR_COPY = ('layer삭제', '미진행')
@@ -374,7 +375,7 @@ def is_pjo_agreed(document):
     """현재 회차의 P(PV 포함)·J·O 단계가 하나 이상 있고 전부 합의(approved)했는지.
 
     합의가 끝난 문서는 마스터 DB 변경이 감지돼도 자동 반려하지 않고 '변경 감지' 배지만 띄운다.
-    E/EV·RA·R/RV 단계는 보지 않는다.
+    E/EV·RA·PA·R/RV 단계는 보지 않는다.
     """
     max_round = ApprovalStep.objects.filter(document=document).aggregate(Max('round'))['round__max']
     if max_round is None:

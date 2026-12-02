@@ -1,6 +1,7 @@
 # ⚠️ MASKING 처리된 파일. 이 파일에 포함된 비즈니스 용어는 {{ko.json}} 키로 마스킹되어 있습니다. 원래 용어를 확인하려면 다음 파일을 참조하세요: frontend/src/locales/ko.json
 
 import datetime
+import json  # claude 수정 (2026-11-27): LayerFilterSetViewSet 일괄 적용이 모듈 수준에서 사용
 from decimal import Decimal
 from html.parser import HTMLParser
 
@@ -35,7 +36,7 @@ from .models import (
     MapName, AddressBook, ProcessDesignRuleOverride, DocumentDesignRuleOverride,
     DocumentReviewItem, DocumentReviewItemReviewer, RejectionSnapshot, LayerFilterSet,
     PersonalMarkCategory, PersonalDocumentMark, RoundSubmission, PersonalFilterPreset,
-    WithdrawSnapshot, VocMention,
+    WithdrawSnapshot, VocMention, PersonalLayerFilter,
 )
 from .utils import LINE_TO_LINEID_MAP, resolve_employee_by_loginid, compute_map_table_cc_status
 from .search_filters import AdiCdTargetSearchFilter
@@ -54,16 +55,13 @@ from .serializers import (
     UserSerializer, GuideSerializer, UserGroupSerializer, UserGroupMemberSerializer, AddressBookSerializer,
     ProcessDesignRuleOverrideSerializer, DocumentDesignRuleOverrideSerializer,
     RejectionSnapshotSerializer, LayerFilterSetSerializer, PersonalMarkCategorySerializer,
-    PersonalFilterPresetSerializer, WithdrawSnapshotSerializer,
+    PersonalFilterPresetSerializer, WithdrawSnapshotSerializer, PersonalLayerFilterSerializer,
 )
 import os
 import uuid
 import logging
 from urllib.parse import quote
 import re
-
-# claude 수정 (2026-11-05): Partial Shot 잠금(O 합의 이력, MASTER 예외) 거부 메시지 — partial-shot API·update 공용
-PARTIAL_SHOT_LOCKED_MESSAGE = 'O 단계 합의 이력이 있는 의뢰서는 Partial Shot 을 변경할 수 없습니다.'
 
 
 def _is_dev() -> bool:
@@ -90,11 +88,14 @@ class IsMasterOrReadOnly(BasePermission):
         return bool(request.user and request.user.is_authenticated and request.user.role == 'MASTER')
 
 
+# claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 작성 화면이 적용하도록 목록·단건 조회는 로그인 사용자 전원 허용
 class CanManageLayerFilter(BasePermission):
-    """J-layer 공유 필터는 TE_J/MASTER만, O-layer 공유 필터는 TE_O/MASTER만 조회·관리할 수 있다.
+    """J/O-layer 공유 필터 권한.
 
-    개인별 필터(의뢰서 작성 화면, localStorage)와 달리 팀 전체가 공유하는 목록이라
-    _is_dev() 우회 없이 항상 인증 + 역할을 확인한다.
+    - 조회(목록·단건): 로그인 사용자 전원 — 의뢰서 작성 화면이 모든 공유 필터를 자동 적용해야 하므로.
+      목록은 어느 표인지 `?table=J|O` 가 필수다.
+    - 추가·수정·삭제·미리보기: J 필터는 TE_J/MASTER, O 필터는 TE_O/MASTER.
+    _is_dev() 우회 없이 항상 인증을 확인한다.
     """
     TABLE_ROLE = {'J': 'TE_J', 'O': 'TE_O'}
 
@@ -108,11 +109,12 @@ class CanManageLayerFilter(BasePermission):
         if request.method == 'POST':
             return self._allowed(request.user, request.data.get('table'))
         if view.action == 'list':
-            table = request.query_params.get('table')
-            return bool(table) and self._allowed(request.user, table)
+            return request.query_params.get('table') in self.TABLE_ROLE
         return True  # retrieve/update/destroy 는 has_object_permission 에서 판정
 
     def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
         return self._allowed(request.user, obj.table)
 
 
@@ -272,7 +274,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     _ROLE_TO_AGENT = {'TE_R': 'R', 'TE_P': 'P', 'TE_J': 'J', 'TE_O': 'O', 'TE_E': 'E'}
     # 구역별 '팀'을 대표하는 agent(reviewer 변형 RV/PV/EV는 같은 팀이라 대표에서 제외).
     # 철회 시 "이전 회차 도달 구역" 확인 대상을 이 agent 단위로 묶는다(Case J 2026-09).
-    _ZONE_MAIN_AGENTS = ('R', 'P', 'J', 'O', 'E', 'RA')
+    # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 서로 다른 팀으로 본다
+    _ZONE_MAIN_AGENTS = ('R', 'P', 'J', 'O', 'E', 'RA', 'PA')
 
     def _blocked_progress_response(self, document):
         """결재를 진행할 수 없는 문서 상태면 400 Response, 진행 가능하면 None 을 반환한다.
@@ -325,7 +328,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         - MASTER: 항상 허용
         - J/O/E/P(검토중): 누군가 검토중으로 선점(assignee 존재)하면 같은 팀(역할↔agent) 누구나 합의/반려
-        - 그 외(PL/R/RV/PV/EV/RA): 해당 step 의 assignee 본인만 (지정으로 배정됨)
+        - 그 외(PL/R/RV/PV/EV/RA/PA): 해당 step 의 assignee 본인만 (지정으로 배정됨)
         """
         role = getattr(user, 'role', '')
         if role == 'MASTER':
@@ -360,7 +363,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         - MASTER: claim 불필요(바로 합의 가능)하나 편의상 허용
         - J/O/E/P: 같은 팀(역할↔agent 일치) + pending + 아직 미배정일 때만
-        - 그 외 단계(PL/R/RV/PV/EV/RA): 검토중 방식 아님 → 불가
+        - 그 외 단계(PL/R/RV/PV/EV/RA/PA): 검토중 방식 아님 → 불가
         """
         if step.agent not in self._CLAIM_AGENTS:
             return False
@@ -403,7 +406,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """중단 요청 '확인' 인가.
 
         - MASTER: 항상 허용
-        - 담당자(assignee)가 있는 단계: 그 담당자 본인만 (PL·R·지정된 PV/EV/RA·검토중 선점된 J/O/E/P)
+        - 담당자(assignee)가 있는 단계: 그 담당자 본인만 (PL·R·지정된 PV/EV/RA/PA·검토중 선점된 J/O/E/P)
         - 담당자 미배정 단계: 같은 팀(역할↔agent 일치) 누구나
         """
         role = getattr(user, 'role', '')
@@ -610,12 +613,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                     return 'J-ayer/O-ayer 표의 ST 가 참조 요청서 내용과 다릅니다. STEP1 에서 참조 요청서를 다시 확정하세요.'
         return None
 
-    # claude 수정 (2026-11-16): J/O-ayer '자동 미진행' 키워드 행을 서버에서도 검증한다(API 직접 호출·화면 우회 대비)
+    # claude 수정 (2026-11-28): J/O-ayer '자동 미진행' 키워드 행을 서버에서도 검증한다(API 직접 호출·화면 우회 대비) — 프론트 함수 참조를 applyNpRules 로 갱신
     def _validate_np_keyword_rows(self, document, user):
         """키워드(.env `*_AUTO_NP_*_KEYWORDS`)에 걸리는 J/O 행은 ST 'X' + 요청 기준 '미진행' 이어야 한다.
 
         문제 있으면 error 문자열, 없으면 None. MASTER 가 상신·재상신하면 검사하지 않는다(사용자 결정
-        2026-11-16 — 'MASTER 가 누를 때만 예외'). 프론트 `RequestPage/index.tsx` applyNpKeyword 와 같은 규칙이다.
+        2026-11-16 — 'MASTER 가 누를 때만 예외'). 프론트 `RequestPage/index.tsx` applyNpRules 와 같은 규칙이다.
         """
         if getattr(user, 'role', None) == 'MASTER':
             return None
@@ -623,6 +626,22 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             if document.np_keyword_violations(table):
                 return (f'{label} 표에 자동 미진행 키워드 행이 ST X·요청 기준 미진행이 아닌 채로 있습니다. '
                         f'해당 단계에서 다음을 눌러 자동 변경을 적용한 뒤 상신하세요.')
+        return None
+
+    # claude 수정 (2026-11-28): 공유 필터(LayerFilterSet)에 걸리는 J/O 행을 상신 시 서버에서도 검증한다 — 프론트 함수 참조를 applyNpRules 로 갱신
+    def _validate_layer_filter_rows(self, document, user):
+        """저장된 공유 필터 중 하나라도 매칭되는 J/O 행은 ST 'X' + 요청 기준 '미진행' 이어야 한다.
+
+        문제 있으면 error 문자열, 없으면 None. MASTER 가 상신·재상신하면 검사하지 않는다
+        ('자동 미진행' 키워드와 같은 예외). 프론트 `RequestPage/index.tsx` applyNpRules 와 같은 규칙이다.
+        """
+        if getattr(user, 'role', None) == 'MASTER':
+            return None
+        data = document.get_detail()
+        for table, label in (('J', 'J-ayer'), ('O', 'O-ayer')):
+            if LayerFilterSet.violating_rows(table, data.get(LayerFilterSet.ROWS_KEYS[table]) or []):
+                return (f'{label} 표에 공유 필터에 해당하는 행이 ST X·요청 기준 미진행이 아닌 채로 있습니다. '
+                        f'해당 단계에서 다음을 눌러 공유 필터를 적용한 뒤 상신하세요.')
         return None
 
     def _validate_post_approvers(self, document):
@@ -802,6 +821,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if err:
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
 
+        err = self._validate_layer_filter_rows(document, request.user)
+        if err:
+            return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
+
         err = self._validate_post_approvers(document)
         if err:
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
@@ -848,21 +871,22 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'document': RequestDocumentSerializer(document).data,
         })
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자 반려 판정을 loginid 비교에서 agent='RA' 로, 추가 후결자는 'PA' 로
     def _should_skip_r_stage(self, document):
         """반려 후 재상신 시 2구역(R)을 생략해도 되는가.
 
         (2026-09) 일반 경로 전용. 가장 최근 반려(`RejectionSnapshot`)의 반려 단계에 따라
         판정이 갈린다:
-        - `R` 본인이 반려했거나, `RA` 이면서 **고정** 후결자(settings.POST_APPROVER_LOGINID)가
-          반려한 경우는 **항상 R을 다시 거친다**(생략 대상 아님) — R 이 아직 이 내용을 승인한
+        - `R` 본인이 반려했거나, `RA`(R 후결자 = 고정 후결자)가 반려한 경우는
+          **항상 R을 다시 거친다**(생략 대상 아님) — R 이 아직 이 내용을 승인한
           적이 없거나(R 반려), 최종 관문인 고정후결자가 반려했으므로 전체를 다시 확인해야 한다.
         - `PL`/`SA` 반려는 애초에 R을 만들기 전이라 생략 대상이 아니다(항상 정상 생성됨).
-        - `P`/`J`/`O`/`E`, 또는 `RA`(고정이 아닌 추가 후결자) 반려는 R 이 이미 그 내용을
-          승인한 뒤라 — MAP 정보(`MAP_INFO_FIELDS`)·Jayer 정보(`jayerRows`)·의뢰 상세
+        - `P`/`J`/`O`/`E`, 또는 `PA`(제품 후결자) 반려는 R 이 이미 그 내용을
+          승인한 뒤라 — MAP 정보(`MAP_INFO_REVIEWED_FIELDS` — CC 적용 여부 제외)·Jayer 정보(`jayerRows`)·의뢰 상세
           line~process_id 구간(`DETAIL_LINE_TO_PROCESS_ID_FIELDS`)이 반려 시점과 지금
           재상신하려는 내용 사이에 **하나도 바뀌지 않았을 때만** R을 생략한다.
         - (2026-11-20) `jayerRows` 는 내용만 비교한다(`RequestDocument.layer_rows_content_same` —
-          sortOrder·loaded·행 순서 무시). `resubmit` 과 `requester_resubmit` 이 함께 쓴다.
+          sortOrder·loaded·행 순서 무시, 2026-11-30 부터 id·updated 도 무시). `resubmit` 과 `requester_resubmit` 이 함께 쓴다.
         """
         if document.is_only_map() or document.is_map_delete_edit() or document.is_adi_cd_change():
             return False
@@ -872,13 +896,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return False
 
         agent = rejection.rejected_agent
-        if agent == 'R':
+        if agent in ('R', 'RA'):
             return False
-        if agent == 'RA':
-            fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
-            if fixed_lid and rejection.rejected_by_loginid == fixed_lid:
-                return False
-        elif agent not in ('P', 'J', 'O', 'E'):
+        if agent not in ('P', 'J', 'O', 'E', 'PA'):
             # PL/SA 등 R 이전 단계 반려는 생략 대상이 아니다.
             return False
 
@@ -890,7 +910,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         prev_detail = prev.get('detail') or {}
         curr_detail = curr.get('detail') or {}
-        compare_fields = RequestDocument.MAP_INFO_FIELDS + RequestDocument.DETAIL_LINE_TO_PROCESS_ID_FIELDS
+        # claude 수정 (2026-11-27): CC 적용 여부(mshot_change_cc)는 R 검토 대상이 아니라 비교에서 제외(MAP_INFO_REVIEWED_FIELDS)
+        compare_fields = RequestDocument.MAP_INFO_REVIEWED_FIELDS + RequestDocument.DETAIL_LINE_TO_PROCESS_ID_FIELDS
         return all(prev_detail.get(f) == curr_detail.get(f) for f in compare_fields)
 
     # claude 수정 (2026-11-16): J/O 표가 전부 '자동 미진행' 키워드 행이거나 0행이면 그 단계를 건너뛰는 판정 신설
@@ -937,7 +958,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         O step 이 없는 회차(그 구역까지 가지 못했거나 이미 O 가 생략된 회차)는 건너뛴다.
         - 그 회차의 O 가 합의(approved)가 아니면(O 본인 반려·대기 중 다른 단계 반려) → 생략하지 않는다.
         - 합의였으면 그 회차의 반려 스냅샷(`RejectionSnapshot`)과 지금 내용을 비교해
-          Jayer·Oayer·MAP 정보(`RequestDocument.o_review_content_same`)가 모두 같을 때만 생략한다.
+          Oayer·MAP 정보·Partial Shot·TBV/TLV(`RequestDocument.o_review_content_same`, 2026-11-30 Jayer 제외)가
+          모두 같을 때만 생략한다.
         누가 반려했는지(고정 후결자 포함)는 보지 않는다 — O 본인 반려만 재합의 대상이다.
         """
         if document.is_only_map() or document.is_adi_cd_change():
@@ -989,6 +1011,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
 
         err = self._validate_np_keyword_rows(document, request.user)
+        if err:
+            return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
+
+        err = self._validate_layer_filter_rows(document, request.user)
         if err:
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1105,6 +1131,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if err:
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
 
+        err = self._validate_layer_filter_rows(document, request.user)
+        if err:
+            return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
+
         err = self._validate_post_approvers(document)
         if err:
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
@@ -1203,6 +1233,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if err:
             return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
 
+        err = self._validate_layer_filter_rows(document, request.user)
+        if err:
+            return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
+
         with transaction.atomic():
             document.status = 'approved'
             document.submitted_at = _as_aware_datetime(submitted_date)
@@ -1237,6 +1271,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     _PAUSE_BLOCKED_BY_WITHDRAW_ERROR = '철회 요청 확인 대기 중인 의뢰서는 중단을 요청할 수 없습니다. 철회가 거부·취소된 뒤 요청해 주세요.'
     _WITHDRAW_BLOCKED_BY_PAUSE_ERROR = '중단 요청 확인 대기 중인 의뢰서는 철회할 수 없습니다. 중단 요청이 확정·거부·취소된 뒤 철회해 주세요.'
     _WITHDRAW_PENDING_EDIT_ERROR = '철회 요청 확인 대기 중인 의뢰서는 수정·재상신할 수 없습니다. 철회가 거부·취소된 뒤 진행해 주세요.'
+    # claude 수정 (2026-11-30): 중단 확인 대상이 되는 단계 상태 — 진행 중 + 이미 합의(같은 구역에서 관여한 팀)
+    _PAUSE_TARGET_ACTIONS = ('pending', 'approved')
+    # claude 수정 (2026-11-30): 진행 중 Partial Shot 변경으로 합의한 O 가 대기중이 됐을 때(또는 O 생략 회차에 O 가 생겼을 때)의 안내
+    _PARTIAL_SHOT_O_RESET_MESSAGE = '변경했습니다. O 단계가 다시 대기중으로 바뀌어 O팀의 재합의가 필요합니다.'
+    # claude 수정 (2026-11-30): O 생략 회차에 새로 만드는 O 단계의 기한 — 3구역 생성 시 O 기한(6영업일)과 같다
+    _O_STAGE_DUE_BUSINESS_DAYS = 6
 
     def _zone_index(self, document, agent):
         for i, zone in enumerate(document.pause_zones()):
@@ -1249,8 +1289,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         깊이 도달했던 구역의 팀들을 대표하는 ApprovalStep 목록을 반환한다(2026-09).
 
         팀(agent)당 단계 하나만 대표로 삼는다 — 몇 회차 전 반려자였는지는 따지지 않고, "지금 그
-        팀"의 확인만 받으면 되기 때문이다. **대기중(미선점, action='pending'이고 담당자 없음)** 은
-        관여가 아니고, 검토중·합의완료·반려는 관여로 본다.
+        팀"의 확인만 받으면 되기 때문이다. 관여 판정은 `_step_was_involved` 다 — 대기중(미선점)과
+        사람이 처리하지 않은 시스템 자동 처리(변경 감지 자동 반려 등, claude 수정 2026-11-30)는 관여가 아니다.
 
         claude 수정 (2026-11-22): 관여 판정을 '가장 최근 회차' 기준에서 '어느 회차든 한 번이라도
         관여' 기준으로 바꿨다(사용자 결정 — 진행 중 문서의 `_involved_pending_steps` 와 같은 원칙).
@@ -1263,13 +1303,26 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             zone_idx = self._zone_index(document, step.agent)
             if zone_idx is None or zone_idx <= current_zone_idx:
                 continue
-            if step.action == 'pending' and not step.assignee_id:
+            if not self._step_was_involved(step):
                 continue
             prev = latest_involved_by_agent.get(step.agent)
             if prev is None or step.round > prev.round:
                 latest_involved_by_agent[step.agent] = step
 
         return list(latest_involved_by_agent.values())
+
+    # claude 수정 (2026-11-30): 철회·중단 확인 대상의 '관여' 판정을 한 곳으로 모은다(시스템 자동 처리 단계 제외)
+    @staticmethod
+    def _step_was_involved(step):
+        """그 단계에 사람이 판정·관여한 흔적이 있는가 — 철회·중단 확인 대상 판정 공용.
+
+        - 담당자(assignee)가 있다: 검토중 선점·지정·상신 시 지정(PL·SA·RA·R·검토자) 또는 그 담당자가 처리했다.
+        - 처리자(acted_by)가 있다: MASTER·같은 팀원이 담당자 없이 대신 합의·반려했다.
+        - `was_involved` 가 켜져 있다: 합의했던 J/O 가 내용 변경으로 대기중이 되며 담당자·처리자가 비워졌다.
+        셋 다 없으면 관여가 아니다 — 아무도 잡지 않은 대기중 단계, 그리고 변경 감지 자동 반려·System R 판정처럼
+        사람이 처리하지 않은 단계(2026-11-30 사용자 결정 — 판정이나 관여를 했던 곳만 철회 확인 대상).
+        """
+        return bool(step.assignee_id or step.acted_by_id or step.was_involved)
 
     # claude 수정 (2026-11-22): 진행 중 문서 철회·중단 확인 대상을 '관여한 팀'으로 좁힌다(대기중 팀 제외, 사용자 결정)
     def _involved_pending_steps(self, document, pending, max_round):
@@ -1278,27 +1331,27 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         (2026-11-23) 중단 요청은 더 이상 이 함수를 쓰지 않는다 — 중단은 담당자가 있는 단계만 본다(`request_pause`).
 
         - 담당자가 있는 단계(검토중 P·J·O·E, 지정된 R, PL·SA, 검토자 RV·PV·EV)는 관여한 것으로 보고 포함한다.
-        - 후결자(RA)는 항상 포함한다(2026-11-22 사용자 결정 — 자동 지정이어도 확인 대상).
+        - 후결자(R 후결자 RA·제품 후결자 PA)는 항상 포함한다(2026-11-22 사용자 결정 — 자동 지정이어도 확인 대상).
         - 담당자 없는 대기중 단계는 한 번도 관여하지 않았으므로 뺀다. 단 같은 팀(agent)이 **이전 회차**에서
           검토중·합의·반려한 적이 있으면 관여한 팀으로 보고 포함한다(지금 그 팀 누구나 확인 — `_can_confirm_pause`).
+        - (2026-11-30) 합의했다가 내용 변경으로 대기중이 된 J/O(`was_involved`)도 관여한 팀으로 포함한다.
+          이전 회차 관여 판정은 `_step_was_involved` 를 쓴다(변경 감지 자동 반려 단계는 관여가 아니다).
         """
-        def _was_involved(step):
-            return not (step.action == 'pending' and not step.assignee_id)
-
         unassigned_agents = {s.agent for s in pending if not s.assignee_id}
         prior_involved_agents = {
             s.agent for s in ApprovalStep.objects.filter(
                 document=document, round__lt=max_round, agent__in=unassigned_agents,
             )
-            if _was_involved(s)
+            if self._step_was_involved(s)
         } if unassigned_agents else set()
 
+        # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 R 후결자(RA)처럼 항상 확인 대상
         return [
             s for s in pending
-            if s.assignee_id or s.agent == 'RA' or s.agent in prior_involved_agents
+            if self._step_was_involved(s) or s.agent in ('RA', 'PA') or s.agent in prior_involved_agents
         ]
 
-    # claude 수정 (2026-11-22): 진행 중 문서 철회 확인 대상 = 이 문서에 한 번이라도 관여한 팀 전부(사용자 결정)
+    # claude 수정 (2026-11-30): 1구역 관여 판정을 _step_was_involved 로 통일(이전: 2026-11-22 관여 팀 전부로 확대)
     def _in_progress_withdraw_target_steps(self, document, pending, max_round):
         """진행 중 문서 철회 시 확인을 받아야 하는 단계 목록 — 이 문서에 한 번이라도 관여한 팀 전부.
 
@@ -1320,7 +1373,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             step for step in ApprovalStep.objects.filter(
                 document=document, round=max_round, agent__in=RequestDocument.PAUSE_ZONE_1_AGENTS,
             )
-            if step.id not in current_ids and not (step.action == 'pending' and not step.assignee_id)
+            if step.id not in current_ids and self._step_was_involved(step)
         ]
         other_zones = [
             step for step in self._extra_zone_target_steps(document, 0)
@@ -1328,7 +1381,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         ]
         return current + zone_1 + other_zones
 
-    # claude 수정 (2026-11-09): 반려 문서 철회 확인 대상 = 1구역(최신 회차 PL·SA) + 2·3구역 관여 팀
+    # claude 수정 (2026-11-30): 1구역 관여 판정을 _step_was_involved 로 통일(이전: 2026-11-09 반려 문서 철회 대상 신설)
     def _rejected_withdraw_target_steps(self, document, max_round):
         """반려 문서 철회 시 확인을 받아야 하는 단계 목록 — 이 문서에 관여했던 팀 전원.
 
@@ -1342,19 +1395,19 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             step for step in ApprovalStep.objects.filter(
                 document=document, round=max_round, agent__in=RequestDocument.PAUSE_ZONE_1_AGENTS,
             )
-            if not (step.action == 'pending' and not step.assignee_id)
+            if self._step_was_involved(step)
         ]
         return zone_1_steps + self._extra_zone_target_steps(document, 0)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — RA 는 R 후결자(고정) 본인만, PA 는 현재 제품 후결자 누구나 확인(사용자 결정)
     def _can_confirm_extra_zone(self, user, step):
         """'이전 회차 도달 구역' 철회 확인 인가 — 그 회차의 담당자 개인이 아니라 '지금 그 팀'.
 
         MASTER는 항상. 팀 역할(_ROLE_TO_AGENT)이 있는 agent(R/P/J/O/E)는 같은 팀 누구나
-        확인할 수 있다(이전에 그 단계를 처리했던 사람일 필요 없음). RA(후결자)는 역할로
-        묶이는 팀이 없으므로, 그 대신 이 문서의 '팀'에 해당하는 현재 후결자 전원
-        (`mailer.post_approver_users` — 고정 후결자 + C가문 추가 후결자, RA 반려 수신자
-        산출과 같은 기준) 누구나 확인할 수 있다(2026-09, 그 회차에 배정됐던 개인으로 제한하지
-        않는다).
+        확인할 수 있다(이전에 그 단계를 처리했던 사람일 필요 없음). 후결자는 역할로 묶이는 팀이
+        없으므로 그 대신 이 문서의 현재 후결자로 판정한다 — R 후결자(RA)는 고정 후결자 본인
+        (`mailer.fixed_post_approver_users`), 제품 후결자(PA)는 이 문서의 현재 제품 후결자 전원
+        (`mailer.product_post_approver_users`) 누구나 확인할 수 있다(그 회차에 배정됐던 개인으로 제한하지 않는다).
         """
         role = getattr(user, 'role', '')
         if role == 'MASTER':
@@ -1365,7 +1418,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if not caller_loginid:
             return False
         if step.agent == 'RA':
-            return any(u.loginid == caller_loginid for u in mailer.post_approver_users(step.document))
+            return any(u.loginid == caller_loginid for u in mailer.fixed_post_approver_users())
+        if step.agent == 'PA':
+            return any(u.loginid == caller_loginid for u in mailer.product_post_approver_users(step.document))
         return bool(step.assignee_id and step.assignee.loginid == caller_loginid)
 
     # claude 수정 (2026-11-22): 삭제 직전 철회 이력(WithdrawSnapshot) 적재 추가 — 2026-08 '이력 미보존' 결정 변경(사용자 결정)
@@ -1691,7 +1746,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         comment = request.data.get('comment', '')
 
         # claude 수정 (2026-11-13): System R(RS) 추가 — 담당자가 없어 _can_act_on_step 상 MASTER 만 수동 합의할 수 있다
-        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA'):
+        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # 동시 합의 lost-update 방지: 문서 행을 잠가 같은 문서의 상태전이를 직렬화한다.
@@ -1706,7 +1761,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         max_round = self._max_round(document)
 
         # 잠근 뒤 최신 커밋본을 읽기 위해 locking read 사용
-        # RA(후결자)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
+        # 후결자(RA·PA)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
         # J/O/E/P(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 합의(인가는 _can_act_on_step).
         # claude 수정 (2026-11-11): step_id 로 처리할 단계를 지정(MASTER 가 대신할 팀 선택). 없으면 기존과 동일
         step_id, err = self._step_id_param(request)
@@ -1715,7 +1770,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         qs = ApprovalStep.objects.select_for_update().filter(
             document=document, agent=agent, action='pending', round=max_round
         )
-        if agent in ('RA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
+        if agent in ('RA', 'PA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
             qs = qs.filter(assignee__loginid=getattr(request.user, 'loginid', ''))
         if step_id is not None:
             qs = qs.filter(id=step_id)
@@ -1859,7 +1914,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             # 검토자·System R 합의 → 2구역(R·RV·RS)이 모두 끝났으면 병렬 단계로 전환
             new_status = self._advance_if_r_zone_complete(document, step, current_round)
 
-        elif agent in ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA'):
+        elif agent in ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             # (2026-08) J 가 P 뒤 순차 단계에서 병렬 단계로 분리되면서 P 도 마지막 합의자가 될 수
             # 있게 됐다. 그래서 P/PV 합의도 이 최종 판정 분기를 타야 한다 — 예전처럼 P 를 판정에서
             # 제외하면 P 가 마지막일 때 아무도 판정을 돌리지 않아 문서가 under_review 에 영구 정지한다.
@@ -1868,18 +1923,21 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 # (J 는 R 합의 시점에 이미 병렬로 생성돼 있어 여기서 만들지 않는다)
                 self._notify_after_p_review(document, current_round)
 
-            # P + J + O + [E, 검토자(EV) 포함] + 후결자(RA) 모두 합의 시 최종 승인.
+            # P + J + O + [E, 검토자(EV) 포함] + 후결자(R 후결자 RA·제품 후결자 PA) 모두 합의 시 최종 승인.
             # (Only MAP 은 P/O/E/J 없이 후결자만 종단 경로)
             j_steps = list(ApprovalStep.objects.select_for_update().filter(document=document, agent='J', round=current_round))
             o_step = ApprovalStep.objects.select_for_update().filter(document=document, agent='O', round=current_round).order_by('-id').first()
             e_exists = ApprovalStep.objects.select_for_update().filter(document=document, agent='E', round=current_round).exists()
-            ra_steps = list(ApprovalStep.objects.select_for_update().filter(document=document, agent='RA', round=current_round))
+            # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 함께 후결 경로로 판정한다
+            ra_steps = list(ApprovalStep.objects.select_for_update().filter(
+                document=document, agent__in=('RA', 'PA'), round=current_round,
+            ))
 
-            # 후결자: 존재하는 RA 전원 합의 (없으면 해당 경로 없음으로 간주 → True)
+            # 후결자: 존재하는 RA·PA 전원 합의 (없으면 해당 경로 없음으로 간주 → True)
             ra_ok = (len(ra_steps) == 0) or all(s.action == 'approved' for s in ra_steps)
 
             if document.is_only_map():
-                # Only MAP: 후결자(RA)만 종단 경로 — RA 전원 합의 시 최종 승인
+                # Only MAP: 후결자(RA·PA)만 종단 경로 — 전원 합의 시 최종 승인
                 all_approved = len(ra_steps) > 0 and ra_ok
             elif document.is_adi_cd_change():
                 # ADI CD 변경: R·O 없이 P·J 만 종단 경로 — 둘 다 합의 시 최종 승인.
@@ -1942,7 +2000,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         comment = request.data.get('comment', '')
 
         # claude 수정 (2026-11-13): System R(RS) 추가 — 담당자가 없어 _can_act_on_step 상 MASTER 만 수동 반려할 수 있다
-        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA'):
+        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # 문서 행을 잠가 합의(approve_step)와 반려가 동시에 같은 문서를 전이시키는 경쟁을 직렬화한다.
@@ -1954,7 +2012,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         max_round = self._max_round(document)
 
-        # RA(후결자)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
+        # 후결자(RA·PA)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
         # J/O/E/P(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 반려(인가는 _can_act_on_step).
         # claude 수정 (2026-11-11): step_id 로 처리할 단계를 지정(MASTER 가 대신할 팀 선택). 없으면 기존과 동일
         step_id, err = self._step_id_param(request)
@@ -1963,7 +2021,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         qs = ApprovalStep.objects.select_for_update().filter(
             document=document, agent=agent, action='pending', round=max_round
         )
-        if agent in ('RA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
+        if agent in ('RA', 'PA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
             qs = qs.filter(assignee__loginid=getattr(request.user, 'loginid', ''))
         if step_id is not None:
             qs = qs.filter(id=step_id)
@@ -2324,8 +2382,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def request_pause(self, request, pk=None):
         """중단 요청: 작성자가 진행 중(under_review) 결재의 중단을 요청한다(사유 필수).
 
-        요청 시점의 현재(pending) 결재 단계 중 **담당자가 있는(검토중·지정) 단계**만 target 으로 기록하고
-        (2026-11-23 — 대기중 단계는 이전 회차에 관여했어도 제외, 철회와 다름), 그 단계 전원이 '중단 확인'하면
+        **이번 회차·이번 구역에서 관여한 단계**(진행 중인 검토중·지정 단계 + 이미 합의한 단계, 2026-11-30)를
+        target 으로 기록하고(이전 회차 관여 여부는 보지 않는다 — 철회와 다름), 그 단계 전원이 '중단 확인'하면
         문서가 pause 로 전이된다. 상태 뱃지는 확인 완료 전까지 그대로 유지된다.
         확인할 단계가 하나도 없으면 확인 없이 **즉시 pause** 로 확정한다(응답 `paused: true`).
         """
@@ -2351,9 +2409,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if not pending:
             return Response({'error': '진행 중인 결재 단계가 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # claude 수정 (2026-11-23): 중단 확인 대상 = 현재 진행 중 단계 중 담당자가 있는(검토중·지정) 단계만 — 이전 회차 관여 여부는
-        # 보지 않는다(사용자 결정, 철회와 다름). 후결자(RA)는 늘 담당자가 있어 포함된다. 확인할 단계가 없으면 즉시 중단(PAUSE) 확정.
-        targets = [s for s in pending if s.assignee_id]
+        # claude 수정 (2026-11-30): 중단 확인 대상 = 이번 회차·이번 구역에서 관여한 단계(진행 중 + 이미 합의) — 사용자 결정
+        # 중단은 잠시 멈추고 고치는 것이라 이전 회차 관여 팀은 묻지 않는다(철회와 다름, 2026-11-23 유지). 같은 구역에서
+        # 이미 합의한 팀(예: 3구역 O 합의, J 검토중)도 확인한다. 후결자(RA)는 늘 담당자가 있어 포함된다.
+        # System R 은 사람이 확인할 수 없어 뺀다. 확인할 단계가 없으면 즉시 중단(PAUSE) 확정.
+        targets = self._pause_target_steps(document, pending, max_round)
         if not targets:
             PauseRequest.objects.create(
                 document=document,
@@ -2394,6 +2454,22 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'document': RequestDocumentSerializer(document, context={'request': request}).data,
         })
 
+    # claude 수정 (2026-11-30): 중단 확인 대상 산출 신설 — 이번 회차·이번 구역의 관여 단계(합의한 단계 포함)
+    def _pause_target_steps(self, document, pending, max_round):
+        """중단 확인 대상 단계 — 지금 진행 중인 단계가 속한 구역(`RequestDocument.pause_zone_for_agent`)의
+        이번 회차 단계 중 관여한(`_step_was_involved`) 진행 중·합의 단계. System R 은 제외한다."""
+        zone_agents = set()
+        for step in pending:
+            zone = document.pause_zone_for_agent(step.agent)
+            zone_agents.update(zone if zone else (step.agent,))
+        return [
+            step for step in ApprovalStep.objects.filter(
+                document=document, round=max_round, agent__in=zone_agents,
+                action__in=self._PAUSE_TARGET_ACTIONS,
+            ).exclude(agent='RS').order_by('id')
+            if self._step_was_involved(step)
+        ]
+
     @action(detail=True, methods=['post'], url_path='confirm-pause')
     @transaction.atomic
     def confirm_pause(self, request, pk=None):
@@ -2410,11 +2486,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         max_round = self._max_round(document)
 
-        # claude 수정 (2026-11-11): step_id 로 확인할 단계를 직접 지정(MASTER 팀 선택), agent 경로는 이미 확인한 단계 제외
-        # 호출자가 확인할 수 있는, target 에 포함된 현재 회차 pending 단계를 찾는다.
+        # claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 action 조건을 뺀다(이전: 2026-11-11 step_id 지정)
+        # 호출자가 확인할 수 있는, target 에 포함된 현재 회차 단계를 찾는다.
         base_qs = ApprovalStep.objects.select_for_update().filter(
-            document=document, action='pending',
-            round=max_round, id__in=pr.target_step_ids,
+            document=document, round=max_round, id__in=pr.target_step_ids,
         )
         step, err = self._pick_confirm_step(
             request, pr.target_step_ids, pr.confirmed_step_ids, base_qs,
@@ -2467,8 +2542,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return Response({'error': '진행 중인 중단 요청이 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         max_round = self._max_round(document)
+        # claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 action 조건을 뺀다
         candidates = ApprovalStep.objects.filter(
-            document=document, action='pending', round=max_round, id__in=pr.target_step_ids,
+            document=document, round=max_round, id__in=pr.target_step_ids,
         )
         if not any(self._can_confirm_pause(request.user, s) for s in candidates):
             return Response({'error': '거부 권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
@@ -2482,16 +2558,122 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'document': RequestDocumentSerializer(document, context={'request': request}).data,
         })
 
+    # claude 수정 (2026-11-30): 합의한 J/O 의 내용이 바뀌면 그 팀만 대기중으로 되돌리는 규칙 신설(사용자 결정)
+    _JO_PAGE_CONTENT_SAME = {
+        'J': RequestDocument.j_page_content_same,
+        'O': RequestDocument.o_page_content_same,
+    }
+
+    @staticmethod
+    def _reset_step_to_waiting(step):
+        """합의한 단계를 대기중(담당자 없음)으로 되돌린다 — 같은 팀 누구나 다시 검토중을 잡아 합의한다.
+
+        담당자·처리자를 비우므로 '이미 관여한 팀'이라는 사실은 `was_involved` 로 남긴다(철회 확인 대상 유지).
+        의견(comment)은 이력으로 남긴다.
+        """
+        step.action = 'pending'
+        step.acted_at = None
+        step.assignee = None
+        step.assignee_name = ''
+        step.acted_by = None
+        step.acted_by_name = ''
+        step.review_started_at = None
+        step.was_involved = True
+        step.save(update_fields=[
+            'action', 'acted_at', 'assignee', 'assignee_name', 'acted_by', 'acted_by_name',
+            'review_started_at', 'was_involved',
+        ])
+
+    def _reset_jo_if_content_changed(self, document, prev_data, round_no, agents=('J', 'O')):
+        """이번 회차에 합의한 J·O 중 자기 화면 내용이 `prev_data` 와 달라진 단계를 대기중으로 되돌린다.
+
+        `prev_data` 가 None 이면(비교 기준 없음) 바뀐 것으로 본다. 되돌린 단계 목록을 돌려준다.
+        검토중(합의 전)인 J·O 는 바뀐 내용을 보고 판단하므로 그대로 둔다.
+        """
+        current = document.get_detail()
+        reset = []
+        for agent in agents:
+            step = ApprovalStep.objects.filter(
+                document=document, agent=agent, round=round_no, action='approved',
+            ).order_by('-id').first()
+            if not step:
+                continue
+            if prev_data is not None and self._JO_PAGE_CONTENT_SAME[agent](prev_data, current):
+                continue
+            self._reset_step_to_waiting(step)
+            reset.append(step)
+        return reset
+
+    # claude 수정 (2026-11-30): System R 이 판정에 쓰는 값 — MAP 정보(Step 2 전체) + 요청 목적·라인~조리법
+    _SYSTEM_R_INPUT_FIELDS = RequestDocument.MAP_INFO_FIELDS + RequestDocument.MAP_LOCK_STEP1_FIELDS
+
+    def _reset_system_r_if_map_changed(self, document, prev_data, round_no):
+        """이번 회차 System R(RS)이 합의했는데 판정 입력값(MAP 정보·요청 목적·라인~조리법)이 `prev_data` 와
+        달라졌으면 RS 를 대기로 되돌려 스케줄러가 다시 판정하게 한다. 되돌렸으면 그 단계, 아니면 None.
+
+        `prev_data` 가 None 이면(비교 기준 없음) 바뀐 것으로 본다. R 이 합의한 뒤엔 MAP 정보가 잠겨
+        (`map_info_locked`) 바뀔 수 없으므로 실제로는 R 합의 전에 중단된 문서에서만 일어난다(2026-11-30 사용자 결정).
+        """
+        step = ApprovalStep.objects.filter(
+            document=document, agent='RS', round=round_no, action='approved',
+        ).order_by('-id').first()
+        if not step:
+            return None
+        if prev_data is not None:
+            prev_detail = prev_data.get('detail') or {}
+            curr_detail = document.get_detail().get('detail') or {}
+            if all(
+                RequestDocument._empty_to_none(prev_detail.get(f)) == RequestDocument._empty_to_none(curr_detail.get(f))
+                for f in self._SYSTEM_R_INPUT_FIELDS
+            ):
+                return None
+        step.action = 'pending'
+        step.acted_at = None
+        step.comment = ''
+        step.acted_by = None
+        step.acted_by_name = ''
+        step.save(update_fields=['action', 'acted_at', 'comment', 'acted_by', 'acted_by_name'])
+        return step
+
+    # claude 수정 (2026-11-30): O 생략 회차(Case U)에 O-ayer 화면 내용이 바뀌면 O 단계를 새로 만든다(사용자 결정)
+    def _create_o_if_skipped_and_changed(self, document, prev_data, round_no, notify=True):
+        """이번 회차가 O 생략 회차(P 는 있는데 O 가 없음)이고 O-ayer 화면 내용(Oayer 표·Partial Shot·TBV/TLV)이
+        `prev_data` 와 달라졌으면 O 단계를 대기중으로 만든다. 만들었으면 그 단계, 아니면 None.
+
+        - `prev_data` 가 None 이면 바뀐 것으로 본다(진행 중 Partial Shot 변경 버튼은 값이 실제로 달라졌을 때만 부른다).
+        - 'MAP 삭제'는 O-ayer 화면을 쓰지 않으므로 대상이 아니다. 바뀐 뒤에도 O 표가 '자동 미진행' 키워드 행뿐이거나
+          0행이면(Case V) 종전처럼 만들지 않는다.
+        - `notify`: O팀 도착 메일. 재개는 재개 알림(구역 전체)에 이 단계가 함께 들어가므로 False 로 부른다.
+        """
+        if document.is_map_delete_edit() or not document.is_o_skipped(round_no):
+            return None
+        if prev_data is not None and RequestDocument.o_page_content_same(prev_data, document.get_detail()):
+            return None
+        if self._should_skip_layer_stage(document, 'O'):
+            return None
+        from .utils import calculate_business_due_date
+        import datetime
+        o_step = ApprovalStep.objects.create(
+            document=document, agent='O', action='pending', is_parallel=True, round=round_no,
+            due_date=calculate_business_due_date(datetime.date.today(), self._O_STAGE_DUE_BUSINESS_DAYS),
+        )
+        if notify:
+            mailer.enqueue_stage_arrival(document, 'O', o_step)
+        return o_step
+
     @action(detail=True, methods=['post'])
     @transaction.atomic
     def resume(self, request, pk=None):
         """재개: 작성자가 중단(pause) 문서를 재개한다 → under_review.
 
-        중단 시점 진행 중이던 구역(zone)부터 결재가 이어진다(처음 PL 검토로 돌아가거나
-        회차를 새로 만들지 않는다). ✅ (2026-09) 단, 그 구역 안에서 이미 합의됐던 단계도
-        포함해 **구역 전체를 처음부터 다시 합의**하도록 초기화한다(아래 참조) — 문서 내용을
-        고쳐 재개하는 경우가 많아, 이미 끝난 합의를 그대로 두면 바뀐 내용을 못 보고 지나칠
-        수 있기 때문이다. 문서 내용 수정은 사전에 /request 화면에서 update 된다.
+        claude 수정 (2026-11-30): 중단은 현재 상태를 그대로 둔 채 잠시 멈추는 것이다(사용자 결정) — 재개 시
+        구역 전체를 다시 합의받도록 초기화하던 2026-09 동작과 재개 시 O 합의 유지 판정(Case U)을 없앴다.
+        검토중·지정 담당자, 검토자(RV/PV/EV), 합의 상태 모두 중단 전 그대로 이어진다(회차도 그대로).
+        예외는 **중단 중에 내용이 바뀐 경우**뿐이다 — 합의한 J·O 는 자기 화면 내용이 바뀌면 대기중으로
+        (`_reset_jo_if_content_changed`), 합의한 System R 은 MAP 정보·라인~조리법이 바뀌면 대기로 되돌려 다시
+        판정하고(`_reset_system_r_if_map_changed`), O 생략 회차는 O-ayer 화면 내용이 바뀌면 O 단계를 만든다
+        (`_create_o_if_skipped_and_changed`). MAP 정보는 R 합의 뒤 잠겨 바뀌지 않으므로 R 은 해당 없다.
+        문서 내용 수정은 사전에 /request 화면에서 update 된다.
         """
         document = self.get_object()
         # select_for_update 는 트랜잭션 안에서만 사용 가능하므로 메서드 전체를 atomic 으로 감싼다.
@@ -2502,53 +2684,17 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if document.status != 'pause':
             return Response({'error': '중단된 문서만 재개할 수 있습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # ✅ (2026-09) 재개 시 중단 시점 구역(zone) 전체를 처음부터 다시 합의하도록 초기화한다.
-        # - 검토중/지정 담당자(R/P/J/O/E)는 담당자를 완전히 비우고 대기중으로 되돌린다
-        #   (comment는 유지 — 과거 '되감기' 사고(EV step 삭제로 이력 소실)가 재발하지 않게
-        #   행 자체는 지우지 않는다).
-        # - 그 담당자가 지정하는 검토자(RV/PV/EV)는 담당자가 다시 정해질 때 이전 지정과
-        #   무관하게 새로 고를 수 있어야 하므로 행 자체를 지운다.
-        # - 작성자가 상신 시 직접 지정한 단계(PL/SA/RA)는 "미배정" 상태 자체가 없는
-        #   개인 지정 방식이라 담당자는 유지하고 대기중으로만 되돌린다. 재개 시점부터 다시
-        #   검토중이므로 검토중 시작 시각(review_started_at)은 재개 시각으로 기록한다.
-        _CLAIM_MAIN_AGENTS = {'R', 'P', 'J', 'O', 'E'}
-        _REVIEWER_AGENTS = {'RV', 'PV', 'EV'}
-        reset_round = self._max_round(document)
-        zone_agents = set()
-        for step in ApprovalStep.objects.filter(document=document, action='pending', round=reset_round):
-            zone = document.pause_zone_for_agent(step.agent)
-            zone_agents.update(zone if zone else (step.agent,))
         pr = PauseRequest.objects.filter(
             document=document, state='confirmed'
         ).order_by('-created_at').first()
-        # claude 수정 (2026-11-04): O 재합의 생략(Case U) — 이미 합의한 O 는 내용이 그대로면 초기화하지 않는다
-        # 중단 확정 시점 내용(content_snapshot)과 지금 내용의 Jayer·Oayer·MAP 정보가 같으면 O 를
-        # 초기화 대상(zone_agents)에서 빼고, 재개 알림 수신에서도 뺀다. 스냅샷이 없는(기능 도입 전)
-        # 중단 건은 비교할 수 없으므로 기존처럼 초기화한다.
-        kept_o_step_ids = []
-        if 'O' in zone_agents and pr and pr.content_snapshot:
-            o_step = ApprovalStep.objects.filter(
-                document=document, agent='O', round=reset_round,
-            ).order_by('-id').first()
-            snapshot_data = pr.get_content_snapshot()
-            if (o_step and o_step.action == 'approved' and snapshot_data is not None
-                    and RequestDocument.o_review_content_same(snapshot_data, document.get_detail())):
-                zone_agents.discard('O')
-                kept_o_step_ids.append(o_step.id)
-        if zone_agents:
-            ApprovalStep.objects.filter(
-                document=document, round=reset_round, agent__in=(zone_agents & _CLAIM_MAIN_AGENTS),
-            ).update(assignee=None, assignee_name='', action='pending', acted_at=None, review_started_at=None,
-                     acted_by=None, acted_by_name='')  # claude 수정 (2026-11-12): 처리자도 초기화
-            ApprovalStep.objects.filter(
-                document=document, round=reset_round, agent__in=(zone_agents & _REVIEWER_AGENTS),
-            ).delete()
-            individually_designated = zone_agents - _CLAIM_MAIN_AGENTS - _REVIEWER_AGENTS
-            if individually_designated:
-                ApprovalStep.objects.filter(
-                    document=document, round=reset_round, agent__in=individually_designated,
-                ).update(action='pending', acted_at=None, review_started_at=timezone.now(),
-                         acted_by=None, acted_by_name='')  # claude 수정 (2026-11-12): 처리자도 초기화
+        # 중단 확정 시점 내용(content_snapshot)과 지금 내용을 비교해 합의한 J·O 중 내용이 바뀐 팀만 대기중으로.
+        # 스냅샷이 없는(2026-11-04 기능 도입 전) 중단 건은 비교할 수 없으므로 바뀐 것으로 본다.
+        snapshot_data = pr.get_content_snapshot() if (pr and pr.content_snapshot) else None
+        resume_round = self._max_round(document)
+        self._reset_jo_if_content_changed(document, snapshot_data, resume_round)
+        # claude 수정 (2026-11-30): System R 재판정·O 생략 회차의 O 생성도 같은 스냅샷 비교로 처리한다
+        self._reset_system_r_if_map_changed(document, snapshot_data, resume_round)
+        self._create_o_if_skipped_and_changed(document, snapshot_data, resume_round, notify=False)
 
         # 멈춘 기간(중단 확정~재개)만큼 현재 pending 단계의 마감 기한을 미뤄, 중단 동안
         # 남은 기한이 깎이지 않게 한다(감사 #1). 달력일 기준으로 밀어 남은 여유를 보존한다.
@@ -2572,7 +2718,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         resumed_step_ids = list(ApprovalStep.objects.filter(
             document=document, action='pending', round=self._max_round(document)
         ).values_list('id', flat=True))
-        mailer.enqueue_pause_resumed(document, resumed_step_ids, exclude_step_ids=kept_o_step_ids)
+        mailer.enqueue_pause_resumed(document, resumed_step_ids)
 
         return Response({
             'message': '결재를 재개했습니다. 멈춘 단계부터 이어집니다.',
@@ -2669,10 +2815,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def update_partial_shot(self, request, pk=None):
         """진행 중 문서의 Partial Shot 계측 필요 여부를 상신자 본인(또는 공유 그룹 멤버)이 변경한다.
 
-        `update_validation_system`과 동일한 구조다 — 수정 창은 상신 직후부터
-        **O 단계가 완료되기 전까지** 열려 있다. O 는 P/E 와 달리 지정 검토자가 없어
-        (`_REVIEW_AGENT_OF`에 'O' 없음) `_stage_reviewers_complete(document, 'O', round)`는
-        곧 "O 담당자 본인이 합의했는가"와 같다. 메일은 보내지 않는다(2026-09 정책).
+        claude 수정 (2026-11-30): O 합의 이력 잠금(2026-11-05)을 없앴다(사용자 결정 — J/O 내용은 고칠 수 있다).
+        대신 이번 회차 O 가 합의한 상태에서 값이 바뀌면 O 를 대기중으로 되돌리고, O 생략 회차(O 단계 없음)면
+        O 단계를 새로 만들어 O팀에 도착 메일을 보낸다(MASTER 가 바꿔도 같다). 중단(pause) 중에 바뀐 값은 재개 시 내용 비교로 처리한다(`resume`).
+        값 변경 자체는 종전처럼 메일을 보내지 않는다(2026-09 정책).
         """
         document = self.get_object()
         document = RequestDocument.objects.select_for_update().get(pk=document.pk)
@@ -2695,14 +2841,6 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # claude 수정 (2026-11-05): 이번 회차 O 합의 → 지난 회차 포함 O 합의 이력으로 잠금 확대, MASTER 예외
-        # (O 재합의 생략 회차는 O step 이 없어 예전 판정으로는 열려 있었다 — docs/APPROVAL.md Case U)
-        if doc_permissions.partial_shot_locked(document, request.user):
-            return Response(
-                {'error': PARTIAL_SHOT_LOCKED_MESSAGE},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         previous = self._get_partial_shot(document)
         if previous == value:
             return Response({'message': '변경 사항이 없습니다.'})
@@ -2714,181 +2852,18 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+        # 진행 중이면 합의한 O 를 바로 대기중으로 되돌린다(비교 기준 없이 '바뀜' — 값이 실제로 달라진 경우만 여기 온다).
+        if document.status == 'under_review':
+            round_no = self._max_round(document)
+            reset = self._reset_jo_if_content_changed(document, None, round_no, agents=('O',))
+            for step in reset:
+                mailer.enqueue_stage_arrival(document, 'O', step)
+            # claude 수정 (2026-11-30): O 생략 회차(O 단계 없음)면 O 단계를 새로 만들어 O 가 보게 한다
+            created = self._create_o_if_skipped_and_changed(document, None, round_no)
+            if reset or created:
+                return Response({'message': self._PARTIAL_SHOT_O_RESET_MESSAGE, 'o_reset': True})
+
         return Response({'message': '변경했습니다.'})
-
-    def _layer_filter_gate(self, request, document, table, action_label='적용'):
-        """apply/reset-layer-filter 공통 게이트.
-
-        table='J' 는 TE_J/MASTER, table='O' 는 TE_O/MASTER 만 허용한다. 문서 진행 상태
-        판정은 결재 액션(approve_step 등)과 완전히 동일한 `_blocked_progress_response`를
-        그대로 재사용한다 — `document.status`만 보면 안 된다: 상신자가 중단/철회를
-        요청해도 대상 단계 팀 **전원이 확인하기 전까지는 `status`가 여전히
-        `under_review`**로 남아 있어(`PauseRequest`/`WithdrawRequest`의 `state='requested'`
-        구간), 상태값만 보는 게이트는 이 확인 대기 구간의 필터 적용/초기화를 못 막는다.
-        `_blocked_progress_response`는 이 확인 대기 구간 + `status=='pause'`(중단 확정) +
-        그 외 종료 상태까지 한 번에 판정해 준다.
-        해당 단계(J 또는 O)가 이번 회차에 아직 합의되지 않았을 때만 허용한다(합의된 뒤
-        데이터를 바꾸면 그 합의가 무의미해지는 것을 막는다).
-        문제 없으면 None, 문제 있으면 에러 Response를 반환한다.
-        """
-        if table not in ('J', 'O'):
-            return Response({'error': "table 은 'J' 또는 'O' 여야 합니다."}, status=status.HTTP_400_BAD_REQUEST)
-
-        role = getattr(request.user, 'role', '')
-        allowed_role = 'TE_J' if table == 'J' else 'TE_O'
-        if role != 'MASTER' and role != allowed_role:
-            return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
-
-        blocked = self._blocked_progress_response(document)
-        if blocked:
-            return blocked
-
-        max_round = self._max_round(document)
-        stage_step = ApprovalStep.objects.filter(document=document, agent=table, round=max_round).first()
-        if stage_step and stage_step.action == 'approved':
-            return Response(
-                {'error': f'{table} 단계 검토가 끝난 의뢰서는 {action_label}할 수 없습니다.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return None
-
-    @action(detail=True, methods=['post'], url_path='apply-layer-filter')
-    @transaction.atomic
-    def apply_layer_filter(self, request, pk=None):
-        """결재 상세페이지에서 J/O-layer 공유 필터(LayerFilterSet)를 적용해, 매칭된 행의
-        st를 'X'로 바꾼다(+ 의뢰서 작성 화면의 필터 적용과 동일하게 new_or_copy/product_name/
-        step(J면 item_id도) 초기화).
-
-        의뢰서 작성 화면의 필터는 개인별(localStorage)이지만 이건 팀 전체가 공유하는
-        LayerFilterSet 하나를 그대로 적용하는 것이라 별도 상태를 이 문서에 저장하지 않는다.
-        권한·상태·단계 조건은 `_layer_filter_gate` 참조.
-
-        이번 회차 첫 **유효한**(1건 이상 매칭돼 실제로 바뀐) 적용 시점에 한해, 바뀌기
-        직전의 행 전체를 `jayerFilterBaseline`/`oayerFilterBaseline`(`{round, rows}`)으로
-        그대로 저장해 둔다 — 상신 이후 이 표를 건드리는 곳은 이 액션뿐이므로, 이 시점
-        값이 곧 상신 시점 값이다. 매칭 0건인 호출은 baseline 을 만들지 않는다(아무것도
-        안 바뀌었는데 "초기화" 가능 상태가 되는 것을 막기 위해). 이후 몇 번을 다시
-        적용하더라도 baseline 은 절대 재작성하지 않는다(`reset_layer_filter` 가 항상 같은
-        원본으로 복원할 수 있어야 하기 때문). 회차가 바뀌면(반려 후 재상신) 이전 baseline
-        은 무효 처리하고 새 회차 첫 유효 적용 시점에 다시 저장한다.
-        """
-        document = self.get_object()
-        document = RequestDocument.objects.select_for_update().get(pk=document.pk)
-
-        table = request.data.get('table')
-        gate_error = self._layer_filter_gate(request, document, table, action_label='적용')
-        if gate_error:
-            return gate_error
-
-        try:
-            filter_set = LayerFilterSet.objects.get(pk=request.data.get('filter_id'), table=table)
-        except (LayerFilterSet.DoesNotExist, ValueError, TypeError):
-            return Response({'error': '필터를 찾을 수 없습니다.'}, status=status.HTTP_404_NOT_FOUND)
-
-        import json
-        try:
-            data = json.loads(document.additional_notes or '{}')
-        except (json.JSONDecodeError, TypeError):
-            return Response(
-                {'error': '의뢰서 데이터가 손상되어 적용할 수 없습니다.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-        rows_key = 'jayerRows' if table == 'J' else 'oayerRows'
-        baseline_key = 'jayerFilterBaseline' if table == 'J' else 'oayerFilterBaseline'
-        rows = data.get(rows_key, [])
-        words = filter_set.words or {}
-
-        max_round = self._max_round(document)
-        baseline = data.get(baseline_key)
-        needs_baseline = not baseline or baseline.get('round') != max_round
-        pre_snapshot = json.loads(json.dumps(rows, ensure_ascii=False)) if needs_baseline else None
-
-        def matches(row):
-            for field in ('sp', 'sd', 'pp'):
-                row_val = (row.get(field) or '').lower()
-                for kw in (words.get(field) or []):
-                    if kw and kw.lower() in row_val:
-                        return True
-            return False
-
-        matched_count = 0
-        for row in rows:
-            if row.get('st') == 'X' or not matches(row):
-                continue
-            matched_count += 1
-            row['st'] = 'X'
-            row['new_or_copy'] = ''
-            row['product_name'] = ''
-            row['step'] = ''
-            if table == 'J':
-                row['item_id'] = ''
-
-        if matched_count > 0:
-            if needs_baseline:
-                data[baseline_key] = {'round': max_round, 'rows': pre_snapshot}
-            data[rows_key] = rows
-            document.additional_notes = json.dumps(data, ensure_ascii=False)
-            document.save(update_fields=['additional_notes'])
-
-        return Response({
-            'message': f'{matched_count}건 적용했습니다.' if matched_count > 0 else '적용할 행이 없습니다.',
-            'matched_count': matched_count,
-            'document': RequestDocumentSerializer(document, context={'request': request}).data,
-        })
-
-    @action(detail=True, methods=['post'], url_path='reset-layer-filter')
-    @transaction.atomic
-    def reset_layer_filter(self, request, pk=None):
-        """apply_layer_filter 로 바뀐 J/O-layer 행을 이번 회차 상신 시점 값(baseline)으로
-        통째로 되돌린다. baseline 은 이번 회차 첫 유효 apply_layer_filter 호출 시 한 번만
-        저장되고 이후 절대 재작성되지 않으므로, 적용→초기화를 몇 번 반복해도 항상 같은
-        원본으로 복원된다(초기화 자체도 baseline 을 건드리지 않는다 — 재사용 가능).
-        권한·상태·단계 조건은 `_layer_filter_gate` 참조(apply_layer_filter 와 동일 —
-        `_blocked_progress_response`로 중단/철회 확인 대기·확정·종료 상태를 모두 거부).
-
-        baseline 이 없거나(이번 회차에 실제로 바뀐 적이 없음) 회차가 달라졌으면(반려 후
-        재상신) 에러가 아니라 200 + `reset: false` 로 "초기화할 내용이 없습니다"를
-        돌려준다 — apply_layer_filter 가 매칭 0건일 때 에러 대신 안내만 하는 것과 같은
-        방식이다.
-        """
-        document = self.get_object()
-        document = RequestDocument.objects.select_for_update().get(pk=document.pk)
-
-        table = request.data.get('table')
-        gate_error = self._layer_filter_gate(request, document, table, action_label='초기화')
-        if gate_error:
-            return gate_error
-
-        import json
-        try:
-            data = json.loads(document.additional_notes or '{}')
-        except (json.JSONDecodeError, TypeError):
-            return Response(
-                {'error': '의뢰서 데이터가 손상되어 초기화할 수 없습니다.'},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-        rows_key = 'jayerRows' if table == 'J' else 'oayerRows'
-        baseline_key = 'jayerFilterBaseline' if table == 'J' else 'oayerFilterBaseline'
-        baseline = data.get(baseline_key)
-        max_round = self._max_round(document)
-        if not baseline or baseline.get('round') != max_round:
-            return Response({
-                'message': '초기화할 내용이 없습니다.',
-                'reset': False,
-                'document': RequestDocumentSerializer(document, context={'request': request}).data,
-            })
-
-        data[rows_key] = json.loads(json.dumps(baseline.get('rows', []), ensure_ascii=False))
-        document.additional_notes = json.dumps(data, ensure_ascii=False)
-        document.save(update_fields=['additional_notes'])
-
-        return Response({
-            'message': '상신 시점 값으로 초기화했습니다.',
-            'reset': True,
-            'document': RequestDocumentSerializer(document, context={'request': request}).data,
-        })
 
     def _get_pending_pl_step(self, document):
         """현재 회차의 pending PL 단계 반환(첫 번째). 없으면 None."""
@@ -2957,11 +2932,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         ))
         return all(s.action == 'approved' for s in sa_steps)
 
+    # claude 수정 (2026-12-01): docstring 의 'MAP 삭제' 경로 설명을 현재 구역 구성(P·J·O → R)에 맞춤
     def _pl_stage_complete(self, document, round_no):
         """PL 검토 단계가 끝났는가 — 지정 PL 전원 **AND** 영업/기술지원 합의자 전원 합의.
 
         둘은 병렬이라 어느 쪽이 먼저 끝나도 상관없고, 마지막 한 명이 합의한 시점에
-        다음 단계(R, 또는 'MAP 삭제' 의 P·R·J·O 병렬)가 열린다.
+        다음 구역(일반·Only MAP 은 R ∥ RS, 'MAP 삭제' 는 P·J·O 병렬, 'ADI CD 변경' 은 P·J 병렬)이 열린다.
         """
         return (self._all_pl_approved(document, round_no)
                 and self._all_sales_agreers_approved(document, round_no))
@@ -3149,10 +3125,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def _advance_to_parallel(self, document, step, round_no):
         """R단계(담당자[→검토자]) 완료 후 병렬 단계 생성 → 반환할 새 status.
 
-        - Only MAP: P/J/O/E 없이 후결자(RA)만 생성(후결자 전원 합의 시 최종 승인).
+        - Only MAP: P/J/O/E 없이 후결자(R 후결자 RA·제품 후결자 PA)만 생성(후결자 전원 합의 시 최종 승인).
           후결자가 하나도 없으면 approve_step 이 미리 400 으로 막는다(B-04) — 여기까지 오면 예외로 롤백한다.
         - 일반: P(4영업일)·J(6영업일 병렬)·O(6영업일 병렬)·[E(plel 시 6영업일 병렬)]
-          + 후결자(RA, 6영업일 병렬) 생성.
+          + 후결자(RA·PA, 6영업일 병렬) 생성.
 
         (2026-08) J 는 예전에 P 완료 후 생성되는 순차 단계였다. 이제 P 와 무관한 병렬 단계로
         분리돼 여기서 함께 생성되며, 기한도 P(4영업일)가 아니라 O/E 와 같은 6영업일이다.
@@ -3200,15 +3176,17 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 )
                 mailer.enqueue_stage_arrival(document, 'E', e_step)
 
-        # 후결자(RA) 병렬 생성 — 고정 1명 + C가문 추가. 각자에게 개별 메일 발송
-        # (고정 후결자는 "[후결 요청]", 그 외는 다른 단계와 동일한 형식 — mailer 에서 자동 분기).
+        # claude 수정 (2026-12-01): 후결자 분리 — 고정 후결자는 RA(R 후결자), 작성자가 지정한 후결자는 PA(제품 후결자)로 만든다
+        # 후결자 병렬 생성 — 각자에게 개별 메일 발송
+        # (R 후결자는 "[후결 요청]", 제품 후결자는 다른 단계와 동일한 형식 — mailer 에서 자동 분기).
         for u in post_users:
-            ra_step = ApprovalStep.objects.create(
-                document=document, agent='RA', action='pending', is_parallel=True,
+            pa_agent = mailer.post_approver_agent(u)
+            pa_step = ApprovalStep.objects.create(
+                document=document, agent=pa_agent, action='pending', is_parallel=True,
                 round=round_no, due_date=ra_due,
                 assignee=u, assignee_name=(u.username or u.loginid),
             )
-            mailer.enqueue_stage_arrival(document, 'RA', ra_step, recipient_name=ra_step.assignee_name)
+            mailer.enqueue_stage_arrival(document, pa_agent, pa_step, recipient_name=pa_step.assignee_name)
         return 'under_review'
 
     def _resolve_designated_pls(self, request, document):
@@ -3249,14 +3227,15 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             pl_users.append(u)
         return pl_users, None
 
+    # claude 수정 (2026-12-01): docstring·주석의 'MAP 삭제' 경로 설명을 현재 구역 구성(P·J·O → R)에 맞춤
     def _open_stage_after_pl(self, document, round_no, step=None):
-        """PL 검토 단계 완료 후 다음 단계를 연다 — 일반 경로는 R, 'MAP 삭제' 는 P·R·J·O 병렬,
-        'ADI CD 변경' 은 R·O 없이 P·J 만 병렬.
+        """PL 검토 단계 완료 후 다음 단계를 연다 — 일반 경로는 R ∥ RS, 'MAP 삭제' 는 P·J·O 병렬
+        (전원 합의 후 R 이 3구역으로 열린다), 'ADI CD 변경' 은 R·O 없이 P·J 만 병렬.
 
         `step`은 방금 마지막으로 합의된 PL/SA step — 2구역(R)을 생략하는 회차(아래
         `r_skip_round` 참고)에서 3구역 병렬 단계의 기한 기준일(= PL 전원 합의 시각)로 쓴다.
         """
-        # 'MAP 삭제' 은 R 이 관문이 아니라 병렬 구성원이므로 여기서 4단계를 한 번에 만든다.
+        # 'MAP 삭제' 은 2구역(P·J·O)을 병렬로 만든다 — R 은 셋 다 합의한 뒤 3구역으로 따로 열린다.
         if document.is_map_delete_edit():
             self._create_map_delete_edit_parallel(document, round_no)
             return
@@ -3447,7 +3426,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     ROUTE_KEY_NOTIFIERS = 'notifiers'
     ROUTE_LABEL_PL = '검토자(PL)'
     ROUTE_LABEL_SA = '영업/기술지원 합의자'
-    ROUTE_LABEL_RA = '후결자'
+    # claude 수정 (2026-12-01): 후결자 분리 — 결재 경로 변경의 후결자 항목은 제품 후결자(PA)다
+    ROUTE_LABEL_RA = '제품 후결자'
 
     @staticmethod
     def _clean_loginid_list(raw):
@@ -3515,9 +3495,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             }
         return plan, None
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 변경 대상은 제품 후결자(PA) 단계, 후결 단계 존재·총원은 RA+PA 로 판정
     def _plan_route_post_approvers(self, request, document, round_no):
-        """후결자(RA) 변경 계획. (계획 dict 또는 None, error). RA 단계가 아직 없으면(R 합의 전)
-        detail.post_approvers 만 바꾸는 'detail_only' 계획이다."""
+        """제품 후결자(PA) 변경 계획. (계획 dict 또는 None, error). 후결자 단계(RA·PA)가 아직 없으면
+        (R 합의 전) detail.post_approvers 만 바꾸는 'detail_only' 계획이다."""
         if self.ROUTE_KEY_RA not in request.data:
             return None, None
         if document.is_map_delete_edit() or document.is_adi_cd_change():
@@ -3527,14 +3508,14 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return None, f'{self.ROUTE_LABEL_RA} 목록 형식이 올바르지 않습니다.'
         fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         if fixed_lid in desired:
-            return None, '고정 후결자와 중복 지정할 수 없습니다.'
+            return None, 'R 후결자(고정)와 중복 지정할 수 없습니다.'
         if document.requires_post_approver() and not desired:
-            return None, 'C가문 제품·연구소 제품은 (고정 후결자 외) 후결자를 최소 1명 지정해야 합니다.'
+            return None, 'C가문 제품·연구소 제품은 제품 후결자를 최소 1명 지정해야 합니다.'
 
         all_ra = list(ApprovalStep.objects.filter(
-            document=document, agent='RA', round=round_no
+            document=document, agent__in=('RA', 'PA'), round=round_no
         ).select_related('assignee'))
-        steps = [s for s in all_ra if not (s.assignee_id and s.assignee.loginid == fixed_lid)]
+        steps = [s for s in all_ra if s.agent == 'PA']
         detail = document.get_detail().get('detail', {}) or {}
         detail_names = {str((p or {}).get('loginid', '') or '').strip(): (p or {}).get('name', '')
                         for p in (detail.get('post_approvers') or [])}
@@ -3576,10 +3557,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'changed': bool(to_add or to_remove) or [lid for lid in detail_names if lid] != desired,
         }, None
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 같은 회차 후결자 기한은 RA·PA 어느 쪽이든 맞춘다
     def _post_approver_due_date(self, document, round_no):
-        """새 후결자의 기한: 같은 회차의 기존 RA 기한에 맞추고, 없으면 R 합의일 기준 6영업일. 못 구하면 None."""
+        """새 제품 후결자의 기한: 같은 회차의 기존 후결자(RA·PA) 기한에 맞추고, 없으면 R 합의일 기준 6영업일. 못 구하면 None."""
         sibling_ra = ApprovalStep.objects.filter(
-            document=document, agent='RA', round=round_no
+            document=document, agent__in=('RA', 'PA'), round=round_no
         ).exclude(due_date__isnull=True).order_by('-id').first()
         if sibling_ra:
             return sibling_ra.due_date
@@ -3716,12 +3698,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 removed_name = s.assignee_name
                 s.delete()
                 mailer.enqueue_post_approver_removed(document, removed_mail, removed_name)
+            # claude 수정 (2026-12-01): 후결자 분리 — 결재 경로 변경으로 추가되는 후결자는 제품 후결자(PA)
             for u in pa_plan['add']:
-                ra_step = ApprovalStep.objects.create(
-                    document=document, agent='RA', action='pending', is_parallel=True,
+                pa_step = ApprovalStep.objects.create(
+                    document=document, agent='PA', action='pending', is_parallel=True,
                     round=round_no, due_date=pa_plan['due_date'], assignee=u, assignee_name=(u.username or u.loginid),
                 )
-                mailer.enqueue_stage_arrival(document, 'RA', ra_step, recipient_name=ra_step.assignee_name)
+                mailer.enqueue_stage_arrival(document, 'PA', pa_step, recipient_name=pa_step.assignee_name)
 
         update_fields = []
         if 'PL' in plan and (plan['PL']['add'] or plan['PL']['remove']):
@@ -3895,13 +3878,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return True
         return doc_permissions.acts_as_requester(user, document)
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 추가하는 후결자는 제품 후결자(PA) 단계로 만든다
     @action(detail=True, methods=['post'], url_path='add-post-approver')
     @transaction.atomic
     def add_post_approver(self, request, pk=None):
-        """후결자 추가 — 작성자 또는 MASTER가 결재 진행 중 언제든 후결자를 추가한다.
+        """제품 후결자(PA) 추가 — 작성자 또는 MASTER가 결재 진행 중 언제든 제품 후결자를 추가한다.
 
-        ⚠️ 역할 검증은 하지 않는다(고정 후결자는 TE_R, 추가 후결자는 보통 PL로 애초에
-        역할이 섞여 있어 단일 역할 강제가 의미 없음 — 2026-07 정책).
+        ⚠️ 역할 검증은 하지 않는다(2026-07 정책). R 후결자(RA, 고정)는 추가 대상이 아니다.
         """
         from django.conf import settings
         document = self.get_object()
@@ -3921,7 +3904,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         if new_loginid == fixed_lid:
-            return Response({'error': '고정 후결자와 중복 지정할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'R 후결자(고정)와 중복 지정할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
             new_user = User.objects.get(loginid=new_loginid)
@@ -3929,13 +3912,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return Response({'error': '유효하지 않은 사용자입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         max_round = self._max_round(document)
-        if ApprovalStep.objects.filter(document=document, agent='RA', round=max_round,
+        if ApprovalStep.objects.filter(document=document, agent='PA', round=max_round,
                                        assignee__loginid=new_loginid).exists():
-            return Response({'error': '이미 후결자로 지정된 사용자입니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '이미 제품 후결자로 지정된 사용자입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # 기한 산정: 같은 회차에 이미 RA가 있으면 그 기한을 맞추고, 없으면 R 합의일 기준 6영업일로 새로 계산
+        # 기한 산정: 같은 회차에 이미 후결자(RA·PA)가 있으면 그 기한을 맞추고, 없으면 R 합의일 기준 6영업일로 새로 계산
         sibling_ra = ApprovalStep.objects.filter(
-            document=document, agent='RA', round=max_round
+            document=document, agent__in=('RA', 'PA'), round=max_round
         ).exclude(due_date__isnull=True).order_by('-id').first()
         if sibling_ra:
             ra_due = sibling_ra.due_date
@@ -3947,22 +3930,23 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             ra_due = calculate_business_due_date(r_step.acted_at.date(), 6)
 
         assignee_name = new_user.username or new_user.loginid
-        ra_step = ApprovalStep.objects.create(
-            document=document, agent='RA', action='pending', is_parallel=True,
+        pa_step = ApprovalStep.objects.create(
+            document=document, agent='PA', action='pending', is_parallel=True,
             round=max_round, due_date=ra_due, assignee=new_user, assignee_name=assignee_name,
         )
-        mailer.enqueue_stage_arrival(document, 'RA', ra_step, recipient_name=ra_step.assignee_name)
+        mailer.enqueue_stage_arrival(document, 'PA', pa_step, recipient_name=pa_step.assignee_name)
         self._sync_post_approvers_detail(document, add={'loginid': new_loginid, 'name': assignee_name})
 
         return Response({'message': '후결자가 추가되었습니다.',
                          'document': RequestDocumentSerializer(document, context={'request': request}).data})
 
+    # claude 수정 (2026-12-01): 후결자 분리 — 제거 대상은 제품 후결자(PA), Only MAP 총원은 RA+PA 로 센다
     @action(detail=True, methods=['post'], url_path='remove-post-approver')
     @transaction.atomic
     def remove_post_approver(self, request, pk=None):
-        """후결자 제거 — 아직 합의하지 않은(pending) 후결자만 뺄 수 있다.
+        """제품 후결자(PA) 제거 — 아직 합의하지 않은(pending) 제품 후결자만 뺄 수 있다.
 
-        고정 후결자(settings.POST_APPROVER_LOGINID)는 제거 불가. Only MAP(후결자가 유일한
+        R 후결자(RA, 고정 — settings.POST_APPROVER_LOGINID)는 제거 불가. Only MAP(후결자가 유일한
         종단 경로) 또는 requires_post_approver() 대상(C가문·연구소 제품, 상신 시 최소 1명이
         필수였음)인 문서는 마지막 남은 후결자를 제거할 수 없다 — 그 외 일반 문서는 0명까지 뺄 수 있다.
         """
@@ -3984,33 +3968,33 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         fixed_lid = (getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip()
         if target_loginid == fixed_lid:
-            return Response({'error': '고정 후결자는 제거할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': 'R 후결자(고정)는 제거할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         max_round = self._max_round(document)
         ra_step = ApprovalStep.objects.filter(
-            document=document, agent='RA', action='pending', round=max_round,
+            document=document, agent='PA', action='pending', round=max_round,
             assignee__loginid=target_loginid,
         ).first()
         if not ra_step:
-            return Response({'error': '제거 가능한(미합의) 후결자를 찾을 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({'error': '제거 가능한(미합의) 제품 후결자를 찾을 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Only MAP: 후결자(고정 포함)가 유일한 종단 경로라 총원이 0이 되면 영영 승인될 수 없다.
+        # Only MAP: 후결자(R 후결자 포함)가 유일한 종단 경로라 총원이 0이 되면 영영 승인될 수 없다.
         if document.is_only_map():
             remaining_total = ApprovalStep.objects.filter(
-                document=document, agent='RA', round=max_round
+                document=document, agent__in=('RA', 'PA'), round=max_round
             ).exclude(pk=ra_step.pk).count()
             if remaining_total == 0:
                 return Response({'error': 'Only MAP 의뢰서는 최종 승인 경로인 후결자를 최소 1명 유지해야 합니다.'}, status=status.HTTP_400_BAD_REQUEST)
-        # requires_post_approver(): 상신 시 "추가 후결자 1명 이상" 이 필수였던 대상(C가문·연구소
-        # 제품)과 일관되게, 고정 후결자를 제외한 추가 후결자가 0명이 되는 제거는 막는다
-        # (고정 후결자는 이 최소치에 포함되지 않음). 이전엔 only_prodc 만 직접 비교해 연구소
+        # requires_post_approver(): 상신 시 "제품 후결자 1명 이상" 이 필수였던 대상(C가문·연구소
+        # 제품)과 일관되게, 제품 후결자(PA)가 0명이 되는 제거는 막는다
+        # (R 후결자는 이 최소치에 포함되지 않음). 이전엔 only_prodc 만 직접 비교해 연구소
         # 제품 문서는 이 가드를 빠져나갔다(상신 검증은 통과시켜 놓고 진행 중엔 무력화됨).
         if document.requires_post_approver():
             remaining_additional = ApprovalStep.objects.filter(
-                document=document, agent='RA', round=max_round
-            ).exclude(pk=ra_step.pk).exclude(assignee__loginid=fixed_lid).count()
+                document=document, agent='PA', round=max_round
+            ).exclude(pk=ra_step.pk).count()
             if remaining_additional == 0:
-                return Response({'error': 'C가문 제품·연구소 제품은 (고정 후결자 외) 후결자를 최소 1명 유지해야 합니다. 변경을 원하시면 1명 추가 후 삭제하시기 바랍니다.'}, status=status.HTTP_400_BAD_REQUEST)
+                return Response({'error': 'C가문 제품·연구소 제품은 제품 후결자를 최소 1명 유지해야 합니다. 변경을 원하시면 1명 추가 후 삭제하시기 바랍니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         removed_mail = ra_step.assignee.mail if ra_step.assignee else ''
         removed_name = ra_step.assignee_name
@@ -4022,12 +4006,17 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return Response({'message': '후결자가 제거되었습니다.',
                          'document': RequestDocumentSerializer(document, context={'request': request}).data})
 
-    def _unique_title(self, base_title, exclude_id=None):
+    # claude 수정 (2026-12-01): 수정·재상신 때 자기 번호를 잃던 문제(T_2 → T_4) — current_title 이 같은 기본 제목의 번호면 유지
+    def _unique_title(self, base_title, exclude_id=None, current_title=None):
         """중복 제목 처리: 같은 제목이 있으면 _2, _3, ... suffix 를 붙여 반환.
 
         title 컬럼 max_length 를 절대 넘지 않도록 방어적으로 자른다(suffix 포함).
         긴 라인/조합법/제품 이름으로 자동 생성 제목이 한도를 초과해 저장이 실패하던
         문제를 막는다(감사 §4-1).
+
+        current_title(수정 시 지금 제목): 기본 제목 그대로이거나 `기본 제목_N` 이고 다른 문서가 쓰지 않으면
+        그대로 돌려준다 — 화면은 번호 없는 기본 제목을 보내므로, 이 검사가 없으면 저장할 때마다 다른 문서
+        번호의 최댓값 + 1 로 다시 매겨져 제목이 바뀌었다.
         """
         title_max = RequestDocument._meta.get_field('title').max_length
         base_title = base_title[:title_max]
@@ -4036,10 +4025,14 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if exclude_id is not None:
             qs = qs.exclude(id=exclude_id)
 
+        pattern = re.compile(r'^' + re.escape(base_title) + r'_(\d+)$')
+        if (current_title and (current_title == base_title or pattern.match(current_title))
+                and not qs.filter(title=current_title).exists()):
+            return current_title
+
         if not qs.filter(title=base_title).exists():
             return base_title
 
-        pattern = re.compile(r'^' + re.escape(base_title) + r'_(\d+)$')
         existing_numbers = []
         for title in qs.filter(title__startswith=base_title + '_').values_list('title', flat=True):
             m = pattern.match(title)
@@ -4316,26 +4309,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                         {'error': 'MAP 정보 검토(RFG)가 완료된 뒤에는 MAP 정보와 요청 목적·라인·조합법·제품 이름·조리법을 수정할 수 없습니다.'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-        # claude 수정 (2026-11-05): O 합의 이력이 있으면 편집 화면에서도 Partial Shot 변경 거부(MASTER 예외)
-        if doc_permissions.partial_shot_locked(document, request.user):
-            raw_notes = request.data.get('additional_notes')
-            if raw_notes is not None:
-                import json
-                try:
-                    new_detail = json.loads(raw_notes).get('detail', {}) or {}
-                except (TypeError, ValueError, AttributeError):
-                    new_detail = None
-                old_detail = document.get_detail().get('detail', {}) or {}
-                if new_detail is not None and new_detail.get('partial_shot') != old_detail.get('partial_shot'):
-                    return Response(
-                        {'error': PARTIAL_SHOT_LOCKED_MESSAGE},
-                        status=status.HTTP_400_BAD_REQUEST,
-                    )
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
         base_title = serializer.validated_data.get('title', serializer.instance.title)
-        serializer.save(title=self._unique_title(base_title, exclude_id=serializer.instance.id))
+        # claude 수정 (2026-12-01): 지금 제목을 넘겨 같은 기본 제목이면 기존 번호를 유지한다
+        serializer.save(title=self._unique_title(
+            base_title, exclude_id=serializer.instance.id, current_title=serializer.instance.title))
 
     @action(detail=False, methods=['get'])
     def stats(self, request):
@@ -4488,6 +4468,90 @@ class PersonalFilterPresetViewSet(viewsets.ModelViewSet):
                     preset.order = order
                     preset.save(update_fields=['order'])
         return Response(self.get_serializer(self.get_queryset(), many=True).data)
+
+
+# claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터 서버 저장(종전 localStorage) — 본인 것만 다룬다
+class PersonalLayerFilterViewSet(viewsets.ModelViewSet):
+    """개인 J/O 필터·색상 필터 CRUD. 항상 요청한 사용자 것만 조회·수정·삭제한다(남의 것은 404).
+
+    목록은 ?kind=filter|color&table=J|O 로 좁힌다. 'clear' 는 한 종류·한 표의 목록 전체 삭제,
+    'import' 는 브라우저 localStorage 에 남아 있던 목록을 순서 그대로 한 번에 등록한다(자동 이전용).
+    """
+    serializer_class = PersonalLayerFilterSerializer
+    permission_classes = [IsAuthenticatedInProd]
+    pagination_class = None
+    http_method_names = ['get', 'post', 'patch', 'delete', 'head', 'options']
+
+    def get_queryset(self):
+        user = self.request.user
+        if not getattr(user, 'is_authenticated', False):
+            return PersonalLayerFilter.objects.none()
+        qs = PersonalLayerFilter.objects.filter(user=user)
+        if self.action == 'list':
+            kind, table = self._kind_table(self.request.query_params, required=False)
+            if kind:
+                qs = qs.filter(kind=kind)
+            if table:
+                qs = qs.filter(table=table)
+        return qs
+
+    @staticmethod
+    def _kind_table(data, required=True):
+        """kind·table 값을 꺼내 검사한다. required 면 둘 다 있어야 한다."""
+        kind = data.get('kind') or None
+        table = data.get('table') or None
+        kinds = {k for k, _ in PersonalLayerFilter.KIND_CHOICES}
+        tables = {t for t, _ in PersonalLayerFilter.TABLE_CHOICES}
+        if (required or kind is not None) and kind not in kinds:
+            raise ValidationError({'kind': 'kind 는 filter 또는 color 여야 합니다.'})
+        if (required or table is not None) and table not in tables:
+            raise ValidationError({'table': 'table 은 J 또는 O 여야 합니다.'})
+        return kind, table
+
+    def _require_login(self):
+        # 개발 모드는 IsAuthenticatedInProd 가 비인증 요청도 통과시키므로 쓰기는 여기서 막는다(나만의 필터와 동일).
+        if not getattr(self.request.user, 'is_authenticated', False):
+            raise NotAuthenticated()
+
+    def perform_create(self, serializer):
+        self._require_login()
+        serializer.save()
+
+    @action(detail=False, methods=['post'])
+    def clear(self, request):
+        """body {kind, table} — 내 그 종류·그 표 필터를 모두 지운다. 다른 종류·표·사용자 것은 남는다."""
+        self._require_login()
+        kind, table = self._kind_table(request.data)
+        deleted, _ = PersonalLayerFilter.objects.filter(user=request.user, kind=kind, table=table).delete()
+        return Response({'deleted': deleted})
+
+    @action(detail=False, methods=['post'], url_path='import')
+    def import_items(self, request):
+        """body {kind, table, items: [{label, words}, ...]} — 순서대로 한 트랜잭션에 등록하고 그 표의 내 목록을 돌려준다.
+
+        이미 서버에 있는 필터는 그대로 두고 뒤에 덧붙인다(여러 PC 의 목록을 잃지 않기 위함 — 중복은 사용자가 지운다).
+        하나라도 형식이 틀리면 아무것도 저장하지 않는다.
+        """
+        self._require_login()
+        kind, table = self._kind_table(request.data)
+        items = request.data.get('items')
+        if not isinstance(items, list):
+            raise ValidationError({'items': 'items 는 배열이어야 합니다.'})
+        serializers_ = []
+        for idx, item in enumerate(items):
+            if not isinstance(item, dict):
+                raise ValidationError({'items': f'items[{idx}] 형식이 올바르지 않습니다.'})
+            ser = self.get_serializer(data={
+                'kind': kind, 'table': table, 'label': item.get('label', ''), 'words': item.get('words', {}),
+            })
+            if not ser.is_valid():
+                raise ValidationError({'items': {idx: ser.errors}})
+            serializers_.append(ser)
+        with transaction.atomic():
+            for ser in serializers_:
+                ser.save()
+        qs = PersonalLayerFilter.objects.filter(user=request.user, kind=kind, table=table)
+        return Response(self.get_serializer(qs, many=True).data, status=status.HTTP_201_CREATED)
 
 
 class RejectionSnapshotViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
@@ -4794,9 +4858,18 @@ class LineViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAuthenticatedInProd]
     pagination_class = None
 
+# claude 수정 (2026-11-30): 공유 필터 미리보기가 바뀌는 행마다 돌려주는 바뀌기 전 값의 칸(행 번호 no 는 따로 붙인다)
+PREVIEW_ROW_FIELDS = ('sp', 'sd', 'pp', 'st', 'new_or_copy')
 
+
+# claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 미리보기 추가, 추가·수정 저장 시 진행 중 문서 일괄 적용
 class LayerFilterSetViewSet(viewsets.ModelViewSet):
-    """결재 상세페이지 J/O-layer 공유 필터 CRUD. 목록 조회는 ?table=J|O 쿼리 파라미터 필수."""
+    """J/O-layer 공유 필터 CRUD + 미리보기. 목록 조회는 ?table=J|O 쿼리 파라미터 필수.
+
+    추가(POST)·수정(PATCH/PUT)을 저장하면 같은 트랜잭션에서 그 표의 공유 필터 **전체**를 `LayerFilterSet.target_documents` 의
+    문서 전체에 적용하고(2026-11-28), 응답에 `applied: {document_count, row_count}` 를 싣는다. 삭제는 이미 바뀐 행을 되돌리지 않는다.
+    화면은 저장 전에 `preview/` 로 바뀔 문서·행 수를 먼저 보여 준다(사용자 결정 2026-11-27).
+    """
     queryset = LayerFilterSet.objects.all()
     serializer_class = LayerFilterSetSerializer
     permission_classes = [CanManageLayerFilter]
@@ -4807,6 +4880,98 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
         qs = super().get_queryset()
         table = self.request.query_params.get('table')
         return qs.filter(table=table) if table else qs
+
+    # claude 수정 (2026-11-28): 필터 하나가 아니라 그 표의 공유 필터 전체(words 목록)를 한 번에 적용하도록 변경
+    @staticmethod
+    # claude 수정 (2026-11-30): 미리보기에 바뀌는 행의 바뀌기 전 값(행 번호·SP·SD·PP·ST·요청 기준)을 싣기 위해 details 옵션 추가
+    def _collect_changes(table, words_list, lock=False, details=False):
+        """words_list(필터 키워드 목록)를 대상 문서에 한 번에 적용했을 때 바뀌는 문서별
+        (문서, 바뀐 data, 바뀐 행 수, 바뀐 행 상세) 목록.
+
+        lock=True 면 대상 문서를 select_for_update 로 다시 읽어 잠근 뒤 계산한다(실제 적용용).
+        details=True 면 바뀐 행마다 바뀌기 **전** 값 `{no, sp, sd, pp, st, new_or_copy}`(no 는 표의 1부터 행 번호)를
+        네 번째 값에 담는다(미리보기용). False 면 빈 리스트.
+        """
+        rows_key = LayerFilterSet.ROWS_KEYS[table]
+        changes = []
+        for doc in LayerFilterSet.target_documents(table):
+            if lock:
+                doc = RequestDocument.objects.select_for_update().get(pk=doc.pk)
+            try:
+                data = json.loads(doc.additional_notes or '{}')
+            except (json.JSONDecodeError, TypeError):
+                continue  # 손상된 문서는 건너뛴다(다른 문서 적용을 막지 않는다)
+            rows = data.get(rows_key) or []
+            before = [dict(r) for r in rows] if details else []
+            count = LayerFilterSet.clear_matched_rows(table, rows, words_list)
+            if count:
+                data[rows_key] = rows
+                changed_rows = [
+                    {
+                        'no': idx + 1,
+                        **{field: prev.get(field) or '' for field in PREVIEW_ROW_FIELDS},
+                    }
+                    for idx, (prev, row) in enumerate(zip(before, rows))
+                    if not LayerFilterSet.is_applied_row(prev) and LayerFilterSet.is_applied_row(row)
+                ]
+                changes.append((doc, data, count, changed_rows))
+        return changes
+
+    def _apply_to_documents(self, table):
+        """그 표(table)의 저장된 공유 필터 **전체**를 대상 문서에 한 번에 적용하고 {document_count, row_count} 를 돌려준다.
+
+        필터 하나만 적용하면 그보다 먼저 만든 필터가 아직 적용되지 않은 문서(배포 전부터 진행 중·MASTER 상신 등)가
+        남는다 — 공유 필터는 항상 전부 적용되는 규칙이므로 저장할 때마다 전체를 다시 확인한다(사용자 결정 2026-11-28).
+        """
+        words_list = list(LayerFilterSet.objects.filter(table=table).values_list('words', flat=True))
+        changes = self._collect_changes(table, words_list, lock=True)
+        for doc, data, _count, _rows in changes:
+            doc.additional_notes = json.dumps(data, ensure_ascii=False)
+            doc.save(update_fields=['additional_notes'])
+        return {'document_count': len(changes), 'row_count': sum(c for _d, _data, c, _r in changes)}
+
+    @transaction.atomic
+    def create(self, request, *args, **kwargs):
+        response = super().create(request, *args, **kwargs)
+        response.data['applied'] = self._apply_to_documents(response.data['table'])
+        return response
+
+    @transaction.atomic
+    def update(self, request, *args, **kwargs):
+        response = super().update(request, *args, **kwargs)
+        response.data['applied'] = self._apply_to_documents(response.data['table'])
+        return response
+
+    @action(detail=False, methods=['post'], url_path='preview')
+    def preview(self, request):
+        """`{table, words, id?}` 필터를 지금 저장하면 바뀔 진행 중 문서·행 수(저장·변경 없음).
+
+        저장 시와 같이 **그 표의 공유 필터 전체 + 지금 입력한 키워드**로 계산한다. 수정 미리보기는 `id`(수정 중인 필터)를
+        보내면 그 필터의 옛 키워드 대신 새 키워드를 쓴다. 이미 X+미진행인 행은 세지 않는다.
+        응답: `{document_count, row_count, documents: [{id, title, status, row_count, rows}]}` —
+        `rows` 는 바뀌는 행의 바뀌기 전 값 `[{no, sp, sd, pp, st, new_or_copy}]`(2026-11-30).
+        """
+        table = request.data.get('table')
+        serializer = self.get_serializer(data={'table': table, 'label': 'preview', 'words': request.data.get('words')})
+        serializer.is_valid(raise_exception=True)
+        others = LayerFilterSet.objects.filter(table=table)
+        editing_id = request.data.get('id')
+        if editing_id not in (None, ''):
+            try:
+                others = others.exclude(pk=int(editing_id))
+            except (TypeError, ValueError):
+                return Response({'error': 'id 는 숫자여야 합니다.'}, status=status.HTTP_400_BAD_REQUEST)
+        words_list = list(others.values_list('words', flat=True)) + [serializer.validated_data['words']]
+        # claude 수정 (2026-11-30): 문서별로 바뀌는 행의 바뀌기 전 값(rows)을 함께 돌려준다 — 저장 전 직접 확인용(사용자 요청)
+        changes = self._collect_changes(table, words_list, details=True)
+        return Response({
+            'document_count': len(changes),
+            'row_count': sum(c for _d, _data, c, _r in changes),
+            'documents': [
+                {'id': doc.id, 'title': doc.title, 'status': doc.status, 'row_count': count, 'rows': changed_rows}
+                for doc, _data, count, changed_rows in changes
+            ],
+        })
 
 
 class AdminNoticeViewSet(viewsets.ModelViewSet):

@@ -286,6 +286,16 @@ export const NOC_NOT_PROCEEDING = '미진행';
 export const EMPTY_NP_KEYWORDS: LayerNpKeywords = { jayer: { sd: [], pp: [] }, oayer: { sd: [], pp: [] } };
 // claude 수정 (2026-11-12): '다음'·'상신' 때 요청 기준이 '차용'으로 자동 변경된 칸의 강조 테두리 색 (J/O-ayer 표 공용)
 export const AUTO_BORROW_HIGHLIGHT_COLOR = '#ea580c';
+// claude 수정 (2026-11-28): '다음'·'상신' 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행을 빨간 박스로 잠깐 강조 —
+// CSS(global.css .row-auto-change-flash)의 1.5초 애니메이션이 끝난 뒤 클래스를 뗀다.
+export const AUTO_CHANGE_FLASH_CLASS = 'row-auto-change-flash';
+export const AUTO_CHANGE_FLASH_MS = 1600;
+// claude 수정 (2026-12-01): '최신값 다시 불러오기'로 참조 요청서 확정이 풀리면 STEP1 참조 요청서 블록으로 이동해
+// 기존 오류 강조(global.css .field-error-flash — 1.5초 빨간 깜빡임)를 준다. 단계 전환 렌더가 끝난 뒤 DOM 을 찾도록 잠깐 늦춘다.
+export const REF_DOC_BLOCK_SELECTOR = '[data-tour="ref-doc-merge"]';
+export const FIELD_ERROR_FLASH_CLASS = 'field-error-flash';
+export const FIELD_ERROR_FLASH_MS = 1600;
+export const REF_DOC_FLASH_DELAY_MS = 60;
 export const ST_O = 'O';
 /** st 의 또 다른 'O 계열' 값 — 표의 선택지는 'O' / 'O (D)' / 'X' 셋뿐이다. */
 export const ST_O_D = 'O (D)';
@@ -427,6 +437,8 @@ export const INITIAL_DETAIL: DetailFormState = {
   process_selection: '',
   partid_selection: '',
   customer_name: '',
+  // claude 수정 (2026-11-30): 고객/업체명 옆 자유 입력 '모델명' 초기값
+  model_name: '',
   customer_requirement: '',
   product_manager: '',
   other_purpose: [],
@@ -661,6 +673,8 @@ export const makeTourDetail = (): DetailFormState => ({
   partid_selection: 'PART_1000',
   process_id: 'PROC_X1',
   customer_name: '샘플 고객사',
+  // claude 수정 (2026-11-30): 투어에서도 새 '모델명' 칸·칩이 채워져 보이도록 샘플 값 추가
+  model_name: '샘플 모델',
   customer_requirement: '신규 라인 제품 소개 지도 제작 요청',
   product_manager: '샘플 담당자',
   map_type: 'NEW',

@@ -113,14 +113,17 @@ function addJobSheet(
       product_name: r.product_name, step: r.step, item_id: r.item_id,
     });
     const reg = r.new_or_copy === '기등록' || isRowInactive(r.st);
-    row.eachCell((cell, col) => {
-      if (reg) { applyFill(cell, '#e5e7eb'); return; }
+    // claude 수정 (2026-11-28): row.eachCell 은 값이 없는 칸(예전 행의 Layer·ID 등)을 건너뛰어 회색 행 중간·끝 칸이 흰색으로 남았다 —
+    // 열 수만큼 직접 돌며 칠해 화면(행 전체 회색)과 같게 한다(사용자 결정, includeEmpty 는 끝 빈 칸을 여전히 건너뛰어 쓰지 않음).
+    for (let col = 1; col <= ws.columns.length; col += 1) {
+      const cell = row.getCell(col);
+      if (reg) { applyFill(cell, '#e5e7eb'); continue; }
       if (col === 3) applyFill(cell, matchLayerColor(colorFilterSets, activeColorFilterIds, 'sp', r.sp));
       else if (col === 4) applyFill(cell, matchLayerColor(colorFilterSets, activeColorFilterIds, 'sd', r.sd));
       else if (col === 6) applyFill(cell, isValidationKeywordRow(r.pp) ? VALIDATION_CELL_COLOR : matchLayerColor(colorFilterSets, activeColorFilterIds, 'pp', r.pp));
       else if (col === 7) applyFill(cell, ST_CELL_COLOR[r.st]);
       else if (col === 8) applyFill(cell, r.new_or_copy === '차용' ? '#eff6ff' : undefined);
-    });
+    }
   });
 }
 
@@ -148,14 +151,17 @@ function addOvlSheet(
       product_name: r.product_name, step: r.step,
     });
     const reg = r.new_or_copy === '기등록' || isRowInactive(r.st);
-    row.eachCell((cell, col) => {
-      if (reg) { applyFill(cell, '#e5e7eb'); return; }
+    // claude 수정 (2026-11-28): row.eachCell 은 값이 없는 칸(예전 행의 Layer·ID 등)을 건너뛰어 회색 행 중간·끝 칸이 흰색으로 남았다 —
+    // 열 수만큼 직접 돌며 칠해 화면(행 전체 회색)과 같게 한다(사용자 결정, includeEmpty 는 끝 빈 칸을 여전히 건너뛰어 쓰지 않음).
+    for (let col = 1; col <= ws.columns.length; col += 1) {
+      const cell = row.getCell(col);
+      if (reg) { applyFill(cell, '#e5e7eb'); continue; }
       if (col === 3) applyFill(cell, matchLayerColor(colorFilterSets, activeColorFilterIds, 'sp', r.sp));
       else if (col === 4) applyFill(cell, matchLayerColor(colorFilterSets, activeColorFilterIds, 'sd', r.sd));
       else if (col === 6) applyFill(cell, isValidationKeywordRow(r.pp) ? VALIDATION_CELL_COLOR : matchLayerColor(colorFilterSets, activeColorFilterIds, 'pp', r.pp));
       else if (col === 7) applyFill(cell, ST_CELL_COLOR[r.st]);
       else if (col === 8) applyFill(cell, r.new_or_copy === '차용' ? '#eff6ff' : undefined);
-    });
+    }
   });
 }
 
@@ -212,7 +218,8 @@ function addBbSheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<DetailFo
 type InfoBlock =
   | { kind: 'section'; label: string }
   | { kind: 'kv'; label: string; value: string }
-  | { kind: 'table'; label: string; headers: string[]; rows: string[][] };
+  // claude 수정 (2026-12-01): mergeCols — 표 전체 행을 세로로 하나로 합칠 열 위치(0부터, headers 기준). 비고 TARGET 용
+  | { kind: 'table'; label: string; headers: string[]; rows: string[][]; mergeCols?: number[] };
 
 function addInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string, blocks: InfoBlock[]): ExcelJS.Worksheet {
   const ws = wb.addWorksheet(sheetName);
@@ -244,7 +251,15 @@ function addInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string, blo
     headRow.getCell(1).font = { bold: true };
     headRow.getCell(1).alignment = { vertical: 'top', wrapText: true };
     headRow.eachCell((cell, col) => { if (col > 1) { cell.font = { bold: true }; applyFill(cell, '#f3f4f6'); } });
+    const firstDataRow = headRow.number + 1;
     b.rows.forEach((r) => ws.addRow(['', ...r]));
+    if (b.rows.length > 1) {
+      (b.mergeCols ?? []).forEach((c) => {
+        const col = c + 2; // A열은 라벨 칸
+        ws.mergeCells(firstDataRow, col, firstDataRow + b.rows.length - 1, col);
+        ws.getCell(firstDataRow, col).alignment = { vertical: 'middle', horizontal: 'center' };
+      });
+    }
   });
   return ws;
 }
@@ -351,6 +366,8 @@ function addDetailInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: strin
   blocks.push({ kind: 'kv', label: t('request.partid_selection'), value: detail.partid_selection || '-' });
   blocks.push({ kind: 'kv', label: t('request.process_id'), value: detail.process_id || '-' });
   if (detail.customer_name) blocks.push({ kind: 'kv', label: t('request.customer_name'), value: detail.customer_name });
+  // claude 수정 (2026-11-30): 내보내기 '의뢰 상세(텍스트)' 시트에 '모델명' 추가
+  if (detail.model_name) blocks.push({ kind: 'kv', label: t('request.model_name'), value: detail.model_name });
   if (detail.customer_requirement) blocks.push({ kind: 'kv', label: t('request.customer_requirement'), value: detail.customer_requirement });
   if (detail.product_manager) blocks.push({ kind: 'kv', label: t('request.product_manager'), value: detail.product_manager });
   if (!isAdiCdChange) blocks.push({ kind: 'kv', label: t('request.mshot_change_cc_label'), value: fmtCcText(detail, t) });
@@ -608,6 +625,9 @@ function addAgentESheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<Deta
   ]);
 }
 
+/** 비고 표에서 TARGET 열 위치(ILS·X·Y 다음) */
+const TBVTLV_TARGET_COL = 3;
+
 function addOvlInfoSheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<DetailFormState>): void {
   const blocks: InfoBlock[] = [];
   blocks.push({ kind: 'kv', label: t('request.partial_shot'), value: detail.partial_shot || '-' });
@@ -619,8 +639,9 @@ function addOvlInfoSheet(wb: ExcelJS.Workbook, t: TFunction, detail: Partial<Det
     entries.forEach((entry) => {
       const label = `${t('request.tbvtlv')} — ${t('request.tbvtlv_sd_select')}: ${entry.sds.join(', ')}`;
       if (entry.noteRows && entry.noteRows.length > 0) {
-        const rows = entry.noteRows.map((r, i) => [String(i + 1), r.x || '-', r.y || '-', r.used]);
-        blocks.push({ kind: 'table', label, headers: [t('request.tbvtlv_no'), t('request.tbvtlv_x'), t('request.tbvtlv_y'), t('request.tbvtlv_used')], rows });
+        // claude 수정 (2026-12-01): TARGET 열(Y 옆) 추가 — SD 묶음당 값 하나라 행 전체를 세로 병합한다
+        const rows = entry.noteRows.map((r, i) => [String(i + 1), r.x || '-', r.y || '-', i === 0 ? (entry.target || '-') : '', r.used]);
+        blocks.push({ kind: 'table', label, headers: [t('request.tbvtlv_no'), t('request.tbvtlv_x'), t('request.tbvtlv_y'), t('request.tbvtlv_target'), t('request.tbvtlv_used')], rows, mergeCols: [TBVTLV_TARGET_COL] });
       } else {
         blocks.push({ kind: 'kv', label, value: entry.note || '-' });
       }

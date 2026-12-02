@@ -1,7 +1,8 @@
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { documentsAPI, usersAPI, userGroupsAPI, layerFilterSetsAPI, markCategoriesAPI, filterPresetsAPI } from '../api/client';
+import { documentsAPI, usersAPI, userGroupsAPI, layerFilterSetsAPI, markCategoriesAPI, filterPresetsAPI, personalLayerFiltersAPI } from '../api/client';
+import { loadPersonalLayerFilters, toPersonalLayerSet } from '../utils/personalLayerFilters';
 import StatusBadge from '../components/StatusBadge';
 import StageGrid from '../components/StageGrid';
 import AdiCdTargetsCell from '../components/AdiCdTargetsCell';
@@ -20,7 +21,7 @@ import {
   sanitizePresetValues, isPresetActive, hasAnyPresetFilter, buildPresetSummary,
 } from '../components/FilterPresetModals';
 import RouteChangeModal from '../components/RouteChangeModal';
-import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, UserGroup, ReviewItem, LayerFilterSet, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor } from '../types';
+import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, UserGroup, ReviewItem, LayerFilterSet, LayerFilterPreview, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor } from '../types';
 import { formatDate, formatTime } from '../utils/date';
 import ExportAllButton from '../components/ExportAllButton';
 import FilterManageModal from './RequestPage/components/FilterManageModal';
@@ -100,6 +101,9 @@ type MarkCategoryFilterValue = number | 'none';
 const APPROVAL_LIST_PAGE_SIZE = 10;
 // 숫자 페이지 버튼 표시 시 현재 페이지 앞뒤로 보여줄 개수(그 밖은 '…'로 생략)
 const APPROVAL_PAGE_WINDOW = 2;
+// claude 수정 (2026-11-27): 공유 필터 삭제가 '이미 삭제됨'(404)으로 실패했는지 판별 — api/client request() 는 상태를 메시지 앞에 붙인다
+const HTTP_NOT_FOUND_PREFIX = 'HTTP 404';
+const isNotFoundError = (err: unknown): boolean => err instanceof Error && err.message.startsWith(HTTP_NOT_FOUND_PREFIX);
 
 // ===== Utils =====
 // 결재 현황 테이블 계산 헬퍼는 utils/approvalTable 로 이동(HomePage 최근 의뢰 현황과 공유).
@@ -135,11 +139,12 @@ const canConfirmPauseStep = (
   return agent === step.agent;
 };
 
+// claude 수정 (2026-12-01): 후결자 분리 — RA(R 후결자)·PA(제품 후결자)를 각자 agent 안에서만 근사한다
 // '이전 회차 도달 구역' 철회 확인 가능 여부 — 그 회차의 담당자 개인이 아니라 '지금 그 팀'이면
-// 된다(서버 `_can_confirm_extra_zone` 과 동일 규칙). MASTER 항상 / 같은 팀 누구나. RA(후결자)는
-// 역할로 묶이는 팀이 없으므로, 이 문서에서 RA 담당자로 등장한 적 있는 사람 누구나로 근사한다
-// (서버의 `post_approver_users` 기준과 정확히 같지는 않다 — 프론트는 하이라이트 힌트일 뿐이고
-// 실제 인가는 서버가 최종 판단한다).
+// 된다(서버 `_can_confirm_extra_zone` 과 동일 규칙). MASTER 항상 / 같은 팀 누구나. 후결자는
+// 역할로 묶이는 팀이 없으므로, 이 문서에서 같은 agent(RA 또는 PA) 담당자로 등장한 적 있는 사람
+// 누구나로 근사한다(서버의 `fixed_post_approver_users`/`product_post_approver_users` 기준과 정확히
+// 같지는 않다 — 프론트는 하이라이트 힌트일 뿐이고 실제 인가는 서버가 최종 판단한다).
 const canConfirmExtraZoneStep = (
   user: { role?: UserRole | string | null; username?: string },
   step: ApprovalStepFrontend,
@@ -150,8 +155,8 @@ const canConfirmExtraZoneStep = (
   if (agent === step.agent) return true;
   const loginid = user.username;
   if (!loginid) return false;
-  if (step.agent === 'RA') {
-    return allSteps.some((s) => s.agent === 'RA' && s.assignee_loginid === loginid);
+  if (step.agent === 'RA' || step.agent === 'PA') {
+    return allSteps.some((s) => s.agent === step.agent && s.assignee_loginid === loginid);
   }
   return !!step.assignee_loginid && step.assignee_loginid === loginid;
 };
@@ -169,8 +174,8 @@ const AGENT_LABEL_KEY: Record<AgentType, `approval.agent_${AgentType}`> = {
   PL: 'approval.agent_PL', SA: 'approval.agent_SA', R: 'approval.agent_R', RV: 'approval.agent_RV',
   P: 'approval.agent_P', PV: 'approval.agent_PV', J: 'approval.agent_J', O: 'approval.agent_O',
   E: 'approval.agent_E', EV: 'approval.agent_EV', RA: 'approval.agent_RA',
-  // claude 수정 (2026-11-13): System R(RS) — MASTER 대신 처리 창의 팀 이름
-  RS: 'approval.agent_RS',
+  // claude 수정 (2026-12-01): 제품 후결자(PA) 추가(후결자 분리). RS(2026-11-13) — MASTER 대신 처리 창의 팀 이름
+  PA: 'approval.agent_PA', RS: 'approval.agent_RS',
 };
 // 검토자(RV/PV/EV)는 라벨이 모두 '검토자'라 어느 팀 검토자인지 소속 팀 이름을 붙인다.
 const REVIEWER_PARENT_AGENT: Partial<Record<AgentType, AgentType>> = { RV: 'R', PV: 'P', EV: 'E' };
@@ -401,10 +406,21 @@ export default function ApprovalPage(): React.ReactElement {
   // 팀 전체가 공유하는 필터라 삭제는(개별/전체 모두) 확인 후 진행한다.
   const [layerFilterDeleteConfirm, setLayerFilterDeleteConfirm] = useState<{ table: 'J' | 'O'; id: number; label: string } | null>(null);
   const [layerFilterAllDeleteConfirm, setLayerFilterAllDeleteConfirm] = useState<'J' | 'O' | null>(null);
-  // 필터 초기화 확인(네이티브 confirm 대신 공통 ConfirmModal 사용)
-  const [layerFilterResetConfirm, setLayerFilterResetConfirm] = useState<'J' | 'O' | null>(null);
-  // 필터 적용/초기화가 서버에서 거부됐을 때 사유를 그대로 보여주는 공통 안내 모달
+  // 공유 필터 미리보기·저장이 서버에서 실패했을 때 사유를 그대로 보여주는 공통 안내 모달
   const [layerFilterErrorNotice, setLayerFilterErrorNotice] = useState<string | null>(null);
+  // claude 수정 (2026-11-27): 공유 필터 자동 적용 전환 — 저장 전 "진행 중 N건·M행이 바뀝니다" 미리보기 확인창
+  // resolve 는 FilterManageModal 의 onAdd/onEdit Promise 를 끝낸다(true=저장됨, false=취소·실패).
+  const [sharedFilterSaveConfirm, setSharedFilterSaveConfirm] = useState<{
+    table: 'J' | 'O';
+    filterId: number | null;
+    label: string;
+    words: LayerFilterSet['words'];
+    preview: LayerFilterPreview;
+    resolve: (saved: boolean) => void;
+  } | null>(null);
+  const [sharedFilterSaving, setSharedFilterSaving] = useState(false);
+  // claude 수정 (2026-11-30): 미리보기 확인창에서 바뀌는 행 상세를 펼친 의뢰서 id(창을 새로 열 때마다 모두 접는다)
+  const [sharedFilterPreviewExpanded, setSharedFilterPreviewExpanded] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     if (currentUser.role === 'TE_J' || currentUser.role === 'MASTER') {
@@ -416,8 +432,8 @@ export default function ApprovalPage(): React.ReactElement {
   }, [currentUser.role]);
 
   // ===== 결재 상세페이지 J/O-layer "색상 적용" — 위 공유 필터(LayerFilterSet, 데이터를 실제로
-  // 바꿈)와 달리 매칭된 셀의 배경색만 바꾸는 개인별(localStorage) 기능. 의뢰서 작성 화면의
-  // 개인별 필터(jayerFilterSets 등)와 같은 저장 방식이라 서버 조회는 필요 없다. =====
+  // 바꿈)와 달리 매칭된 셀의 배경색만 바꾸는 개인별 기능. 목록은 서버에 본인 것만 저장한다
+  // (/api/personal-layer-filters/, kind='color'). 켜짐 상태는 저장하지 않는다. =====
   const [jayerColorFilterSets, setJayerColorFilterSets] = useState<ColorFilterSet[]>([]);
   const [oayerColorFilterSets, setOayerColorFilterSets] = useState<ColorFilterSet[]>([]);
   // 지금 화면에 켜져 있는(체크된) 색상 필터 id — 문서를 바꿔 열면 초기화된다.
@@ -433,15 +449,28 @@ export default function ApprovalPage(): React.ReactElement {
   // 켜져 있는 표시(activeXayerColorFilterIds)만 비운다.
   const [colorFilterResetConfirm, setColorFilterResetConfirm] = useState<'J' | 'O' | null>(null);
 
+  // claude 수정 (2026-11-28): localStorage → 서버 목록 조회. 이 PC 에 남은 옛 목록은 서버로 자동 이전(성공 시 localStorage 삭제).
+  // 툴바를 볼 수 있는 역할(J: TE_J·MASTER, O: TE_O·MASTER)만 불러오고, 가이드 투어 화면에서는 부르지 않는다.
   useEffect(() => {
-    const loadColorSets = (key: string, setter: (v: ColorFilterSet[]) => void) => {
-      const saved = localStorage.getItem(key);
-      if (!saved) return;
-      try { setter(JSON.parse(saved)); } catch { /* 파싱 실패 시 기본값 유지 */ }
-    };
-    loadColorSets('jayerColorFilterSets', setJayerColorFilterSets);
-    loadColorSets('oayerColorFilterSets', setOayerColorFilterSets);
-  }, []);
+    if (isTourMode) return undefined;
+    let cancelled = false;
+    const tables: { table: 'J' | 'O'; setter: (v: ColorFilterSet[]) => void }[] = [];
+    if (currentUser.role === 'MASTER' || currentUser.role === 'TE_J') tables.push({ table: 'J', setter: setJayerColorFilterSets });
+    if (currentUser.role === 'MASTER' || currentUser.role === 'TE_O') tables.push({ table: 'O', setter: setOayerColorFilterSets });
+    tables.forEach(async ({ table, setter }) => {
+      try {
+        const { sets, migrated, migrateFailed } = await loadPersonalLayerFilters('color', table);
+        if (cancelled) return;
+        setter(sets);
+        if (migrated > 0) addToast(t('request.personal_filter_migrated', { count: migrated }), 'info');
+        if (migrateFailed) addToast(t('request.personal_filter_migrate_error'), 'warning');
+      } catch {
+        if (!cancelled) addToast(t('request.personal_filter_load_error'), 'error');
+      }
+    });
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser.role, isTourMode]);
 
   // 열려 있는 문서를 바꾸면 이전 문서에서 켜둔 색상 표시는 끈다(문서별 상태가 아니라
   // "지금 보고 있는 화면"의 표시 상태이므로).
@@ -546,6 +575,12 @@ export default function ApprovalPage(): React.ReactElement {
   // 다르게 도착할 수 있다(느린 "전체 목록" 요청이 빠른 "검색" 요청보다 늦게 도착 등).
   // 시퀀스 토큰으로 "가장 최근에 보낸 요청"의 응답만 반영하고 나머지는 버린다.
   const fetchSeqRef = useRef(0);
+  // claude 수정 (2026-11-27): 모달 핸들러는 누른 시점의 클로저를 쥐고 있어, 처리 API 가 도는 사이 검색어·탭이 바뀌면
+  // refreshAndSelect 가 옛 값으로 목록을 덮는다 — 재조회 시점의 최신 검색어·탭 필터를 ref 로 읽는다.
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const applyClientFilterRef = useRef(applyClientFilter);
+  applyClientFilterRef.current = applyClientFilter;
 
   const fetchDocs = useCallback(() => {
     if (isTourMode) {
@@ -991,23 +1026,19 @@ export default function ApprovalPage(): React.ReactElement {
 
   /**
    * Partial Shot 수정 창.
-   * 상신자 본인·공유 그룹 멤버(또는 MASTER)이고, 진행 중이며, 서버가 잠금이 아니라고 알려줄 때만 열린다.
-   * claude 수정 (2026-11-05): 이번 회차 O 합의 판정 → 서버 `partial_shot_locked`(지난 회차 포함 O 합의 이력,
-   * MASTER 예외)로 교체 — O 재합의 생략 회차는 O step 이 없어 예전 판정으로는 열려 있었다.
-   * 상세 조회 실패로 목록 응답(필드 없음)이 선택돼 있으면 열지 않는다(서버도 같은 규칙으로 거부한다).
+   * 상신자 본인·공유 그룹 멤버(또는 MASTER)이고, 진행 중(검토중·중단)일 때 열린다.
+   * claude 수정 (2026-11-30): O 합의 이력 잠금(partial_shot_locked) 폐지 — 합의한 O 는 값이 바뀌면 서버가 대기중으로 되돌린다.
    */
   const canEditPartialShot = (doc: RequestDocument | null): boolean => {
     if (!doc || isTourMode) return false;
     if (doc.status !== 'under_review' && doc.status !== 'pause') return false;
-    const isOwner = currentUser.role === 'MASTER' || actsAsRequester(doc);
-    if (!isOwner) return false;
-    return doc.partial_shot_locked === false;
+    return currentUser.role === 'MASTER' || actsAsRequester(doc);
   };
 
   /**
-   * 결재 상세페이지 J/O-layer 공유 필터 사용 가능 여부.
+   * 결재 상세페이지 J/O-layer 공유 필터 '필터 관리' 버튼(과 색상 적용 툴바) 노출 여부.
    * table='J' 는 TE_J/MASTER, table='O' 는 TE_O/MASTER. 문서가 under_review/pause 이고
-   * 해당 단계(J 또는 O)가 이번 회차에 아직 합의되지 않았을 때만 — 백엔드 apply_layer_filter 와 같은 규칙.
+   * 해당 단계(J 또는 O)가 이번 회차에 아직 합의되지 않았을 때만 보인다.
    */
   const canUseLayerFilter = (doc: RequestDocument | null, table: 'J' | 'O'): boolean => {
     if (!doc || isTourMode) return false;
@@ -1019,41 +1050,96 @@ export default function ApprovalPage(): React.ReactElement {
     return !step || step.action !== 'approved';
   };
 
-  const handleApplyLayerFilter = async (table: 'J' | 'O', filterId: number) => {
-    if (!selected) return;
-    try {
-      const { data } = await documentsAPI.applyLayerFilter(selected.id, table, filterId);
-      addToast(data.message, data.matched_count > 0 ? 'success' : 'info');
-      await refreshAndSelect(selected.id);
-    } catch (err) {
-      // 상태값만으로는 "중단/철회 확인 대기 중"까지 못 걸러내므로 항상 서버에 물어보고,
-      // 거부되면 서버가 준 실제 사유(err.message)를 그대로 공통 안내 모달에 띄운다.
-      setLayerFilterErrorNotice(err instanceof Error ? err.message : t('common.process_error'));
-    }
-  };
-
+  // claude 수정 (2026-11-27): 문서별 적용·초기화를 없애고, 필터 추가·수정 저장 시 미리보기 확인 → 진행 중 문서 일괄 적용으로 바꾼다
   /**
-   * 결재 상세페이지 J/O-layer 필터 "초기화" 버튼 노출 여부 — 필터 적용과 동일한 조건
-   * (canUseLayerFilter)이다. 실제 동작 가능 여부(중단/철회 확인 대기 중 등)는 노출 조건이
-   * 아니라 백엔드 게이트가 최종 판정하고, 거부 사유는 layerFilterErrorNotice 모달로 보여준다.
+   * 공유 필터 저장 요청 — 먼저 미리보기(바뀔 진행 중 문서·행 수)를 받아 확인창을 띄운다.
+   * 돌려주는 Promise 는 확인창에서 저장이 끝나면 true, 취소·실패면 false 로 끝난다(FilterManageModal 이 입력 유지 여부를 정한다).
    */
-  const canResetLayerFilter = canUseLayerFilter;
-
-  const handleResetLayerFilter = (table: 'J' | 'O') => {
-    if (!selected) return;
-    setLayerFilterResetConfirm(table);
+  const requestSharedFilterSave = async (
+    table: 'J' | 'O', filterId: number | null, label: string, words: LayerFilterSet['words'],
+  ): Promise<boolean> => {
+    try {
+      const preview = await layerFilterSetsAPI.preview(table, words, filterId); // claude 수정 (2026-11-28): 공유 필터 전체 기준 미리보기
+      return await new Promise<boolean>((resolve) => {
+        setSharedFilterPreviewExpanded(new Set());
+        setSharedFilterSaveConfirm({ table, filterId, label, words, preview, resolve });
+      });
+    } catch (err) {
+      setLayerFilterErrorNotice(err instanceof Error ? err.message : t('common.process_error'));
+      return false;
+    }
   };
 
-  const confirmResetLayerFilter = async () => {
-    const table = layerFilterResetConfirm;
-    if (!selected || !table) return;
+  const cancelSharedFilterSave = () => {
+    sharedFilterSaveConfirm?.resolve(false);
+    setSharedFilterSaveConfirm(null);
+  };
+
+  const confirmSharedFilterSave = async () => {
+    const req = sharedFilterSaveConfirm;
+    if (!req) return;
+    setSharedFilterSaving(true);
     try {
-      const { data } = await documentsAPI.resetLayerFilter(selected.id, table);
-      addToast(data.message, data.reset ? 'success' : 'info');
-      await refreshAndSelect(selected.id);
+      const saved = req.filterId === null
+        ? await layerFilterSetsAPI.create(req.table, req.label, req.words)
+        : await layerFilterSetsAPI.update(req.filterId, req.label, req.words);
+      const { applied, ...filterSet } = saved;
+      const setter = req.table === 'J' ? setJayerLayerFilterSets : setOayerLayerFilterSets;
+      setter((prev) => (req.filterId === null
+        ? [...prev, filterSet]
+        : prev.map((f) => (f.id === filterSet.id ? filterSet : f))));
+      addToast(t('approval.layer_filter_applied_toast', { docs: applied.document_count, rows: applied.row_count }), 'info');
+      setSharedFilterSaveConfirm(null);
+      req.resolve(true);
+      if (selected) await refreshAndSelect(selected.id);
+    } catch (err) {
+      setSharedFilterSaveConfirm(null);
+      req.resolve(false);
+      setLayerFilterErrorNotice(err instanceof Error ? err.message : t('common.process_error'));
+    } finally {
+      setSharedFilterSaving(false);
+    }
+  };
+
+  // claude 수정 (2026-11-27): 공유 필터 개별·전체 삭제 오류 처리 — 다른 팀원이 먼저 지운 필터(404)는 안내만 하고,
+  // 그 밖의 실패는 서버 사유를 안내 모달로 보여 준다. 성공·실패와 관계없이 끝나면 서버 목록을 다시 불러와 화면을 맞춘다.
+  const reloadSharedFilterSets = async (table: 'J' | 'O') => {
+    try {
+      const sets = await layerFilterSetsAPI.list(table);
+      (table === 'J' ? setJayerLayerFilterSets : setOayerLayerFilterSets)(sets);
     } catch (err) {
       setLayerFilterErrorNotice(err instanceof Error ? err.message : t('common.process_error'));
     }
+  };
+
+  const confirmSharedFilterDelete = async () => {
+    if (!layerFilterDeleteConfirm) return;
+    const { table, id } = layerFilterDeleteConfirm;
+    setLayerFilterDeleteConfirm(null);
+    try {
+      await layerFilterSetsAPI.delete(id);
+    } catch (err) {
+      if (isNotFoundError(err)) addToast(t('approval.layer_filter_already_deleted'), 'info');
+      else setLayerFilterErrorNotice(err instanceof Error ? err.message : t('common.process_error'));
+    }
+    await reloadSharedFilterSets(table);
+  };
+
+  /** 전체 삭제 — 하나가 실패해도 나머지는 계속 지운다(allSettled). 404 만 있으면 안내, 다른 실패가 있으면 첫 사유를 모달로. */
+  const confirmSharedFilterAllDelete = async () => {
+    const table = layerFilterAllDeleteConfirm;
+    if (!table) return;
+    setLayerFilterAllDeleteConfirm(null);
+    const sets = table === 'J' ? jayerLayerFilterSets : oayerLayerFilterSets;
+    const results = await Promise.allSettled(sets.map((fs) => layerFilterSetsAPI.delete(fs.id)));
+    const reasons = results.flatMap((r) => (r.status === 'rejected' ? [r.reason as unknown] : []));
+    const failure = reasons.find((reason) => !isNotFoundError(reason));
+    if (failure !== undefined) {
+      setLayerFilterErrorNotice(failure instanceof Error ? failure.message : t('common.process_error'));
+    } else if (reasons.length > 0) {
+      addToast(t('approval.layer_filter_already_deleted'), 'info');
+    }
+    await reloadSharedFilterSets(table);
   };
 
   // ===== 결재 상세페이지 J/O-layer "색상 적용" =====
@@ -1079,26 +1165,42 @@ export default function ApprovalPage(): React.ReactElement {
     addToast(t('request.color_filter_reset_toast'), 'info');
   };
 
-  const persistColorFilterSets = (table: 'J' | 'O', sets: ColorFilterSet[]) => {
-    (table === 'J' ? setJayerColorFilterSets : setOayerColorFilterSets)(sets);
-    localStorage.setItem(table === 'J' ? 'jayerColorFilterSets' : 'oayerColorFilterSets', JSON.stringify(sets));
+  // claude 수정 (2026-11-28): 추가·수정·삭제·전체 삭제를 localStorage 대신 서버 API 로 저장한다(실패 시 화면 목록은 그대로, 에러 토스트)
+  const colorSetter = (table: 'J' | 'O') => (table === 'J' ? setJayerColorFilterSets : setOayerColorFilterSets);
+
+  const addColorFilter = async (table: 'J' | 'O', label: string, words: ColorFilterSet['words']): Promise<boolean> => {
+    try {
+      const created = await personalLayerFiltersAPI.create('color', table, label, words);
+      colorSetter(table)((prev) => [...prev, toPersonalLayerSet(created)]);
+      return true;
+    } catch {
+      addToast(t('request.personal_filter_save_error'), 'error');
+      return false;
+    }
   };
 
-  const addColorFilter = (table: 'J' | 'O', label: string, words: ColorFilterSet['words']) => {
-    const sets = table === 'J' ? jayerColorFilterSets : oayerColorFilterSets;
-    persistColorFilterSets(table, [...sets, { id: String(Date.now()), label, words }]);
+  const editColorFilter = async (table: 'J' | 'O', filterId: string, label: string, words: ColorFilterSet['words']): Promise<boolean> => {
+    try {
+      const updated = toPersonalLayerSet(await personalLayerFiltersAPI.update<'color'>(Number(filterId), label, words));
+      colorSetter(table)((prev) => prev.map((f) => (f.id === filterId ? updated : f)));
+      return true;
+    } catch {
+      addToast(t('request.personal_filter_save_error'), 'error');
+      return false;
+    }
   };
 
-  const editColorFilter = (table: 'J' | 'O', filterId: string, label: string, words: ColorFilterSet['words']) => {
-    const sets = table === 'J' ? jayerColorFilterSets : oayerColorFilterSets;
-    persistColorFilterSets(table, sets.map((f) => (f.id === filterId ? { ...f, label, words } : f)));
-  };
-
-  const confirmColorFilterDelete = () => {
+  const confirmColorFilterDelete = async () => {
     if (!colorFilterDeleteConfirm) return;
     const { table, id, label } = colorFilterDeleteConfirm;
-    const sets = table === 'J' ? jayerColorFilterSets : oayerColorFilterSets;
-    persistColorFilterSets(table, sets.filter((f) => f.id !== id));
+    try {
+      await personalLayerFiltersAPI.delete(Number(id));
+    } catch {
+      setColorFilterDeleteConfirm(null);
+      addToast(t('request.personal_filter_delete_error'), 'error');
+      return;
+    }
+    colorSetter(table)((prev) => prev.filter((f) => f.id !== id));
     (table === 'J' ? setActiveJayerColorFilterIds : setActiveOayerColorFilterIds)((prev) => {
       if (!prev.has(id)) return prev;
       const next = new Set(prev);
@@ -1109,10 +1211,17 @@ export default function ApprovalPage(): React.ReactElement {
     addToast(t('request.color_filter_delete_toast', { label }), 'info');
   };
 
-  const confirmColorFilterAllDelete = () => {
+  const confirmColorFilterAllDelete = async () => {
     if (!colorFilterAllDeleteConfirm) return;
     const table = colorFilterAllDeleteConfirm;
-    persistColorFilterSets(table, []);
+    try {
+      await personalLayerFiltersAPI.clear('color', table);
+    } catch {
+      setColorFilterAllDeleteConfirm(null);
+      addToast(t('request.personal_filter_delete_error'), 'error');
+      return;
+    }
+    colorSetter(table)([]);
     (table === 'J' ? setActiveJayerColorFilterIds : setActiveOayerColorFilterIds)(new Set());
     setColorFilterAllDeleteConfirm(null);
     addToast(t('request.color_filter_all_delete_toast'), 'info');
@@ -1132,8 +1241,9 @@ export default function ApprovalPage(): React.ReactElement {
   const handlePartialShotChange = async (value: PartialShotValue) => {
     if (!selected) return;
     try {
-      await documentsAPI.updatePartialShot(selected.id, value);
-      addToast(t('approval.partial_shot_updated'), 'success');
+      // claude 수정 (2026-11-30): 합의한 O 가 대기중으로 돌아갔으면 그 사실을 알린다
+      const res = await documentsAPI.updatePartialShot(selected.id, value);
+      addToast(t(res.data.o_reset ? 'approval.partial_shot_updated_o_reset' : 'approval.partial_shot_updated'), 'success');
       await refreshAndSelect(selected.id);
     } catch {
       addToast(t('common.process_error'), 'error');
@@ -1226,13 +1336,25 @@ export default function ApprovalPage(): React.ReactElement {
     }
   };
 
+  // claude 수정 (2026-11-27): 모달 안 동작(검토중·반려·지정 등) 뒤 재조회가 검색어를 빠뜨려 검색이 풀리던 문제 — 현재 검색어로 다시 받고, fetchDocs 와 같은 시퀀스 토큰으로 더 최신 요청이 나간 뒤 도착한 응답은 버린다
   const refreshAndSelect = async (docId: number) => {
-    const listResult = await documentsAPI.list({});
-    const listData = listResult.data;
-    let newDocs: RequestDocument[] = Array.isArray(listData) ? listData : (listData as any).results ?? [];
-    newDocs = newDocs.filter((d) => d.status !== 'approved');
-    setAllDocs(newDocs);
-    setDocs(applyClientFilter(newDocs));
+    const seq = ++fetchSeqRef.current;
+    const params: Record<string, string> = {};
+    if (searchRef.current) params.search = searchRef.current;
+    let newDocs: RequestDocument[] = [];
+    try {
+      const listResult = await documentsAPI.list(params);
+      const listData = listResult.data;
+      newDocs = Array.isArray(listData) ? listData : (listData as any).results ?? [];
+      newDocs = newDocs.filter((d) => d.status !== 'approved');
+      if (seq === fetchSeqRef.current) {
+        setAllDocs(newDocs);
+        setDocs(applyClientFilterRef.current(newDocs));
+      }
+    } finally {
+      // 시퀀스를 올리면서 진행 중이던 fetchDocs 응답이 버려졌을 수 있다 — 로딩 표시가 남지 않게 여기서 끈다.
+      if (seq === fetchSeqRef.current) setLoading(false);
+    }
     const freshDoc = await documentsAPI.get(docId).then(r => r.data).catch(() => newDocs.find(d => d.id === docId));
     if (freshDoc) setSelected(freshDoc);
   };
@@ -1779,9 +1901,9 @@ export default function ApprovalPage(): React.ReactElement {
     }
     const pr = doc.pause_request;
     if (!pr || pr.state !== 'requested') return [];
+    // claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 pending 조건을 뺀다(대상 목록이 기준)
     return (doc.approval_steps ?? []).filter(
-      (s) => s.action === 'pending'
-        && pr.target_step_ids.includes(s.id)
+      (s) => pr.target_step_ids.includes(s.id)
         && !pr.confirmed_step_ids.includes(s.id)
         && canConfirmPauseStep(currentUser, s)
     );
@@ -3083,13 +3205,13 @@ export default function ApprovalPage(): React.ReactElement {
                 ? actsAsRequester(selected)
                 : selected.requester_name === currentUser.name)
             : false;
-          // 확인 가능한 대상 단계(요청됨 상태 + target pending + 미확인 + 확인권한)
+          // 확인 가능한 대상 단계(요청됨 상태 + target + 미확인 + 확인권한)
+          // claude 수정 (2026-11-30): 이미 합의한 단계도 중단 확인 대상이라 pending 조건을 뺀다
           // 투어 모드에서는 시연을 위해 확인 권한(canConfirmPauseStep) 판정을 건너뛴다(지정하기 시연과 동일한 패턴).
           let pauseConfirmAgent: AgentType | undefined;
           if (pr && pr.state === 'requested') {
             const target = (selected?.approval_steps ?? []).find(
-              (s) => s.action === 'pending'
-                && pr.target_step_ids.includes(s.id)
+              (s) => pr.target_step_ids.includes(s.id)
                 && !pr.confirmed_step_ids.includes(s.id)
                 && (isTourMode || canConfirmPauseStep(currentUser, s))
             );
@@ -3109,15 +3231,16 @@ export default function ApprovalPage(): React.ReactElement {
             && (isMaster || (!!wr.requester_loginid && wr.requester_loginid === currentUser.username));
 
           // 후결자 관리: 작성자 또는 MASTER + under_review + 병렬 단계(R 합의 이후) 진입 후 항상 노출
+          // claude 수정 (2026-12-01): 후결자 분리 — 칩은 R 후결자(RA, 잠금)·제품 후결자(PA, 제거 가능)를 agent 로 구분
           const fixedPa = selected?.post_approver_fixed_loginid ?? '';
           const raSteps = (selected?.approval_steps ?? []).filter(
-            (s) => s.agent === 'RA' && (s.round ?? 1) === currentRound && s.assignee_loginid !== fixedPa
+            (s) => s.agent === 'PA' && (s.round ?? 1) === currentRound
           );
           const fixedRaStep = (selected?.approval_steps ?? []).find(
-            (s) => s.agent === 'RA' && (s.round ?? 1) === currentRound && s.assignee_loginid === fixedPa
+            (s) => s.agent === 'RA' && (s.round ?? 1) === currentRound
           );
           const parallelReached = (selected?.approval_steps ?? []).some(
-            (s) => (s.round ?? 1) === currentRound && ['P', 'O', 'E', 'RA'].includes(s.agent)
+            (s) => (s.round ?? 1) === currentRound && ['P', 'O', 'E', 'RA', 'PA'].includes(s.agent)
           );
           // claude 수정 (2026-11-22): 철회·중단 요청 확인 대기 중에는 후결자 추가·제거도 숨긴다(서버도 400) — 확인 대상 단계가 사라지지 않게
           const canManagePa = !!selected && !progressFrozen && (isMaster || isPauseRequester) && selected.status === 'under_review' && parallelReached;
@@ -3353,9 +3476,10 @@ export default function ApprovalPage(): React.ReactElement {
                 </button>
               )}
               {/* 재개 (작성자·pause) */}
+              {/* claude 수정 (2026-11-30): 누르면 편집 화면으로 이동만 하므로 '▶ 수정 후 재개' → '▶ 수정'(approval.resume_edit). 실제 재개 버튼(RequestPage)은 approval.resume('재상신') */}
               {selected && selected.can_resume && (
                 <button className="btn btn-primary" onClick={() => handleResumeNav(selected)} disabled={processing}>
-                  {t('approval.resume')}
+                  {t('approval.resume_edit')}
                 </button>
               )}
               {/* claude 수정 (2026-11-09): 철회 요청 확인 대기 중에는 수정/재상신 숨김(서버도 400), 반려 문서 철회 버튼 노출 */}
@@ -3826,14 +3950,8 @@ export default function ApprovalPage(): React.ReactElement {
               canUseOayerFilter={canUseLayerFilter(selected, 'O')}
               jayerLayerFilterSets={jayerLayerFilterSets}
               oayerLayerFilterSets={oayerLayerFilterSets}
-              onApplyJayerLayerFilter={(filterId) => handleApplyLayerFilter('J', filterId)}
-              onApplyOayerLayerFilter={(filterId) => handleApplyLayerFilter('O', filterId)}
               onOpenJayerFilterManage={() => setJayerFilterManageOpen(true)}
               onOpenOayerFilterManage={() => setOayerFilterManageOpen(true)}
-              canResetJayerFilter={canResetLayerFilter(selected, 'J')}
-              canResetOayerFilter={canResetLayerFilter(selected, 'O')}
-              onResetJayerLayerFilter={() => handleResetLayerFilter('J')}
-              onResetOayerLayerFilter={() => handleResetLayerFilter('O')}
               canUseJayerColorFilter={canUseLayerFilter(selected, 'J')}
               canUseOayerColorFilter={canUseLayerFilter(selected, 'O')}
               jayerColorFilterSets={jayerColorFilterSets}
@@ -3862,14 +3980,9 @@ export default function ApprovalPage(): React.ReactElement {
         setNewFilter={setJayerFilterNewDraft}
         onAllDelete={() => setLayerFilterAllDeleteConfirm('J')}
         onRequestDelete={(fs) => setLayerFilterDeleteConfirm({ table: 'J', id: Number(fs.id), label: fs.label })}
-        onAdd={async (label, words) => {
-          const created = await layerFilterSetsAPI.create('J', label, words);
-          setJayerLayerFilterSets((prev) => [...prev, created]);
-        }}
-        onEdit={async (filterId, label, words) => {
-          const updated = await layerFilterSetsAPI.update(Number(filterId), label, words);
-          setJayerLayerFilterSets((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
-        }}
+        onAdd={(label, words) => requestSharedFilterSave('J', null, label, words)}
+        onEdit={(filterId, label, words) => requestSharedFilterSave('J', Number(filterId), label, words)}
+        notice={t('approval.layer_filter_manage_notice')}
       />
 
       {/* O-layer 공유 필터 관리 — TE_O/MASTER 전원이 같은 목록을 본다 */}
@@ -3882,26 +3995,15 @@ export default function ApprovalPage(): React.ReactElement {
         setNewFilter={setOayerFilterNewDraft}
         onAllDelete={() => setLayerFilterAllDeleteConfirm('O')}
         onRequestDelete={(fs) => setLayerFilterDeleteConfirm({ table: 'O', id: Number(fs.id), label: fs.label })}
-        onAdd={async (label, words) => {
-          const created = await layerFilterSetsAPI.create('O', label, words);
-          setOayerLayerFilterSets((prev) => [...prev, created]);
-        }}
-        onEdit={async (filterId, label, words) => {
-          const updated = await layerFilterSetsAPI.update(Number(filterId), label, words);
-          setOayerLayerFilterSets((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
-        }}
+        onAdd={(label, words) => requestSharedFilterSave('O', null, label, words)}
+        onEdit={(filterId, label, words) => requestSharedFilterSave('O', Number(filterId), label, words)}
+        notice={t('approval.layer_filter_manage_notice')}
       />
 
       <ConfirmModal
         isOpen={!!layerFilterDeleteConfirm}
         onClose={() => setLayerFilterDeleteConfirm(null)}
-        onConfirm={async () => {
-          if (!layerFilterDeleteConfirm) return;
-          const { table, id } = layerFilterDeleteConfirm;
-          await layerFilterSetsAPI.delete(id);
-          (table === 'J' ? setJayerLayerFilterSets : setOayerLayerFilterSets)((prev) => prev.filter((f) => f.id !== id));
-          setLayerFilterDeleteConfirm(null);
-        }}
+        onConfirm={confirmSharedFilterDelete}
         title={t('common.confirm')}
         message={t('request.filter_delete_confirm', { label: layerFilterDeleteConfirm?.label ?? '' })}
         confirmLabel={t('common.delete')}
@@ -3912,14 +4014,7 @@ export default function ApprovalPage(): React.ReactElement {
       <ConfirmModal
         isOpen={!!layerFilterAllDeleteConfirm}
         onClose={() => setLayerFilterAllDeleteConfirm(null)}
-        onConfirm={async () => {
-          const table = layerFilterAllDeleteConfirm;
-          if (!table) return;
-          const sets = table === 'J' ? jayerLayerFilterSets : oayerLayerFilterSets;
-          await Promise.all(sets.map((fs) => layerFilterSetsAPI.delete(fs.id)));
-          (table === 'J' ? setJayerLayerFilterSets : setOayerLayerFilterSets)([]);
-          setLayerFilterAllDeleteConfirm(null);
-        }}
+        onConfirm={confirmSharedFilterAllDelete}
         title={t('common.confirm')}
         message={t('request.filter_all_delete_confirm')}
         confirmLabel={t('common.delete')}
@@ -3927,15 +4022,6 @@ export default function ApprovalPage(): React.ReactElement {
         topLevel
       />
 
-      <ConfirmModal
-        isOpen={!!layerFilterResetConfirm}
-        onClose={() => setLayerFilterResetConfirm(null)}
-        onConfirm={confirmResetLayerFilter}
-        title={t('common.confirm')}
-        message={t('approval.layer_filter_reset_confirm')}
-        confirmLabel={t('approval.layer_filter_reset_btn')}
-        topLevel
-      />
 
       {/* J-layer 색상 적용 관리 — 개인별(localStorage), 데이터는 바꾸지 않고 표시 색만 관리 */}
       <ColorFilterManageModal
@@ -3996,6 +4082,111 @@ export default function ApprovalPage(): React.ReactElement {
         confirmLabel={t('approval.layer_filter_reset_btn')}
         topLevel
       />
+
+      {/* claude 수정 (2026-11-27): 공유 필터 저장 전 미리보기 확인 — '적용'을 눌러야 저장·진행 중 문서 일괄 적용 */}
+      {sharedFilterSaveConfirm && (
+        <Modal
+          isOpen
+          onClose={cancelSharedFilterSave}
+          title={t('approval.layer_filter_preview_title', { label: sharedFilterSaveConfirm.label })}
+          size="md"
+          hideFullscreen
+          topLevel
+          footer={
+            <>
+              <button className="btn btn-secondary" onClick={cancelSharedFilterSave} disabled={sharedFilterSaving}>
+                {t('common.cancel')}
+              </button>
+              <button className="btn btn-primary" onClick={confirmSharedFilterSave} disabled={sharedFilterSaving}>
+                {sharedFilterSaving ? t('common.loading') : t('approval.layer_filter_preview_confirm_btn')}
+              </button>
+            </>
+          }
+        >
+          <p style={{ color: 'var(--text-secondary)', lineHeight: 1.7, marginBottom: 10 }}>
+            {sharedFilterSaveConfirm.preview.document_count > 0
+              ? t('approval.layer_filter_preview_message', {
+                docs: sharedFilterSaveConfirm.preview.document_count,
+                rows: sharedFilterSaveConfirm.preview.row_count,
+              })
+              : t('approval.layer_filter_preview_empty')}
+          </p>
+          {/* claude 수정 (2026-11-30): 의뢰서 행을 누르면 그 아래에 바뀌는 행(바뀌기 전 값)을 펼쳐 저장 전에 직접 확인한다(사용자 요청) */}
+          {sharedFilterSaveConfirm.preview.documents.length > 0 && (
+            <p style={{ color: 'var(--text-secondary)', fontSize: 12, marginBottom: 6 }}>
+              {t('approval.layer_filter_preview_expand_hint')}
+            </p>
+          )}
+          {sharedFilterSaveConfirm.preview.documents.length > 0 && (
+            <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6 }}>
+              <table className="table" style={{ width: '100%', fontSize: 12 }}>
+                <thead>
+                  <tr>
+                    <th>{t('approval.layer_filter_preview_col_title')}</th>
+                    <th>{t('approval.layer_filter_preview_col_status')}</th>
+                    <th style={{ textAlign: 'right' }}>{t('approval.layer_filter_preview_col_rows')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {sharedFilterSaveConfirm.preview.documents.map((d) => {
+                    const expanded = sharedFilterPreviewExpanded.has(d.id);
+                    const toggle = () => setSharedFilterPreviewExpanded((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(d.id)) next.delete(d.id); else next.add(d.id);
+                      return next;
+                    });
+                    return (
+                      <React.Fragment key={d.id}>
+                        <tr
+                          onClick={toggle}
+                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } }}
+                          tabIndex={0}
+                          aria-expanded={expanded}
+                          style={{ cursor: 'pointer' }}
+                        >
+                          <td>{expanded ? '▼' : '▶'} {d.title}</td>
+                          <td><StatusBadge status={d.status} /></td>
+                          <td style={{ textAlign: 'right' }}>{d.row_count}</td>
+                        </tr>
+                        {expanded && (
+                          <tr>
+                            <td colSpan={3} style={{ background: 'var(--bg-secondary)', padding: 6 }}>
+                              <table className="table" style={{ width: '100%', fontSize: 11 }}>
+                                <thead>
+                                  <tr>
+                                    <th style={{ textAlign: 'right' }}>{t('approval.layer_filter_preview_col_no')}</th>
+                                    <th>{t('request.col_sp')}</th>
+                                    <th>{t('request.col_sd')}</th>
+                                    <th>{t('request.col_pp')}</th>
+                                    <th>{t(sharedFilterSaveConfirm.table === 'J' ? 'request.col_st_j' : 'request.col_st_o')}</th>
+                                    <th>{t('request.col_new_or_copy')}</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {d.rows.map((row) => (
+                                    <tr key={row.no}>
+                                      <td style={{ textAlign: 'right' }}>{row.no}</td>
+                                      <td>{row.sp}</td>
+                                      <td>{row.sd}</td>
+                                      <td>{row.pp}</td>
+                                      <td>{row.st}</td>
+                                      <td>{row.new_or_copy}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Modal>
+      )}
 
       {layerFilterErrorNotice && (
         <Modal

@@ -7,7 +7,7 @@ from .models import (
     RequestDocument, ApprovalStep, VOC, VocComment, Line, AdminNotice, VocHistory, Guide, UserGroup, AddressBook,
     ProcessDesignRuleOverride, DocumentDesignRuleOverride, DocumentReviewItem, DocumentReviewItemReviewer,
     RejectionSnapshot, ADDRESS_BOOK_MAIL_DOMAIN, LayerFilterSet, PersonalMarkCategory, RoundSubmission,
-    MapSchedule, PersonalFilterPreset, WithdrawSnapshot,
+    MapSchedule, PersonalFilterPreset, WithdrawSnapshot, PersonalLayerFilter,
 )
 from . import doc_permissions
 from .pop3_mail import TARGET_STATUSES as MAP_BADGE_TARGET_STATUSES
@@ -65,7 +65,6 @@ class DocPermFieldsMixin(serializers.Serializer):
     post_approver_fixed_loginid = serializers.SerializerMethodField()
     post_approver_fixed_name = serializers.SerializerMethodField()
     map_info_locked = serializers.SerializerMethodField()
-    partial_shot_locked = serializers.SerializerMethodField()
     requires_sales_agreer = serializers.SerializerMethodField()
     requester_loginid = serializers.SerializerMethodField()
     shared_group_name = serializers.CharField(source='shared_group.name', read_only=True, default=None)
@@ -128,12 +127,6 @@ class DocPermFieldsMixin(serializers.Serializer):
         요청자가 MASTER 면 항상 False 다(어떤 상황에서든 대처할 수 있어야 하므로).
         """
         return doc_permissions.map_info_locked(obj, self._perm_user())
-
-    # claude 수정 (2026-11-05): Partial Shot 잠금 플래그 — 진행 중 변경 버튼·편집 화면 Step3 토글 공용
-    def get_partial_shot_locked(self, obj):
-        """O 합의 이력이 있어 이 사용자가 Partial Shot 을 바꿀 수 없으면 True
-        (`doc_permissions.partial_shot_locked`). MASTER 는 항상 False 라 요청자 기준으로 계산한다."""
-        return doc_permissions.partial_shot_locked(obj, self._perm_user())
 
     def get_requires_sales_agreer(self, obj):
         """합의자(SA) 지정이 필수인 문서인가 — 결재 경로 변경 모달이 미지정 사유 입력칸을 보여줄지 판단한다."""
@@ -256,9 +249,10 @@ class ApprovalStepSerializer(serializers.ModelSerializer):
     acted_by_mail = serializers.SerializerMethodField()
     zone_index = serializers.SerializerMethodField()
 
+    # claude 수정 (2026-11-30): was_involved(재합의로 대기중이 된 J/O 의 관여 이력) 노출 — 철회 확인 대상 화면 판정용
     class Meta:
         model = ApprovalStep
-        fields = ['id', 'agent', 'action', 'acted_at', 'comment', 'is_parallel', 'assignee_loginid', 'assignee_name', 'assignee_mail', 'acted_by_loginid', 'acted_by_name', 'acted_by_mail', 'round', 'created_at', 'review_started_at', 'due_date', 'zone_index']
+        fields = ['id', 'agent', 'action', 'acted_at', 'comment', 'is_parallel', 'assignee_loginid', 'assignee_name', 'assignee_mail', 'acted_by_loginid', 'acted_by_name', 'acted_by_mail', 'was_involved', 'round', 'created_at', 'review_started_at', 'due_date', 'zone_index']
 
     def get_assignee_loginid(self, obj):
         return obj.assignee.loginid if obj.assignee else None
@@ -352,6 +346,7 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
     notifier_mails = serializers.SerializerMethodField()
     layer_drift_auto_rejected = serializers.SerializerMethodField()
     extra_layer_snapshot = serializers.SerializerMethodField()
+    num_check_baseline = serializers.SerializerMethodField()
 
     class Meta:
         model = RequestDocument
@@ -362,12 +357,12 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
             'designated_pl_loginid', 'designated_pl_name', 'approval_steps',
             'requester_loginid', 'can_edit', 'can_withdraw', 'notifier_mails',
             'can_request_pause', 'can_resume', 'can_requester_resubmit', 'pause_request', 'withdraw_request',
-            'post_approver_fixed_loginid', 'post_approver_fixed_name', 'map_info_locked', 'partial_shot_locked',
+            'post_approver_fixed_loginid', 'post_approver_fixed_name', 'map_info_locked',
             'mail_completion_matched',
             'shared_group', 'shared_group_name', 'review_items', 'layer_drift_detected',
             'layer_drift_auto_rejected', 'is_overseas', 'sales_agreer_none_reasons',
             'requires_sales_agreer', 'can_act_as_requester', 'is_shared_with_me', 'round_submitters',
-            'extra_layer_snapshot',
+            'extra_layer_snapshot', 'num_check_baseline',
         ]
         # shared_group 은 전체 저장(PUT/PATCH)에 값이 빠져 초기화되는 일이 없도록 read-only 로 두고,
         # 변경은 전용 액션 POST documents/{id}/set-shared-group/ 으로만 한다.
@@ -400,6 +395,17 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
         except (TypeError, ValueError):
             return []
         return rows if isinstance(rows, list) else []
+
+    # claude 수정 (2026-11-30): 편집 화면이 서버와 같은 기준으로 숫자 확인 칸 잠금을 판정하도록 기준값을 내려준다
+    def get_num_check_baseline(self, obj):
+        """R 이 마지막으로 합의한 회차의 숫자 확인 3개 값(`RequestDocument.num_check_baseline`) — 없으면 null.
+
+        MAP 정보가 잠긴 문서에서만 의미가 있으므로 잠기지 않은 문서는 조회하지 않고 null 을 돌려준다.
+        목록 응답(RequestDocumentListSerializer)에는 싣지 않는다.
+        """
+        if not doc_permissions.map_info_locked(obj, self._perm_user()):
+            return None
+        return obj.num_check_baseline()
 
     def get_notifier_mails(self, obj):
         """통보처(detail.notifiers) loginid → mail 매핑. 결재 경로 탭에서 이름 옆 이메일 표시용."""
@@ -633,17 +639,31 @@ class LayerFilterSetSerializer(serializers.ModelSerializer):
         fields = ['id', 'table', 'label', 'words', 'created_at', 'updated_at']
         read_only_fields = ['id', 'created_at', 'updated_at']
 
+    # claude 수정 (2026-11-23): 기존 필터의 대상 표(J/O) 변경은 MASTER 만 허용 — TE_J/TE_O 가 자기 필터를 다른 팀 목록으로 옮기던 권한 우회 차단
     def validate_table(self, value):
+        """대상 표는 'J'/'O' 만 받는다. 생성 후 다른 표로 바꾸는 것은 MASTER 만 가능하다.
+
+        권한(`CanManageLayerFilter.has_object_permission`)은 수정 **전** table 로만 판정하므로,
+        여기서 막지 않으면 TE_J 가 자기 J 필터의 table 을 'O' 로 바꿔 O팀 공유 목록에 넣을 수 있다.
+        같은 값을 다시 보내는 수정은 변경이 아니므로 허용한다.
+        """
         if value not in ('J', 'O'):
             raise serializers.ValidationError("table 은 'J' 또는 'O' 여야 합니다.")
+        if self.instance is not None and value != self.instance.table:
+            request = self.context.get('request')
+            if getattr(getattr(request, 'user', None), 'role', '') != 'MASTER':
+                raise serializers.ValidationError('필터의 대상 표(J/O)는 바꿀 수 없습니다.')
         return value
 
+    # claude 수정 (2026-11-27): 키워드가 문자열인지 검사 — 숫자 등이 저장되면 작성 화면(STEP3 멈춤·흰 화면)과 상신(500)이 전원 막힌다
     def validate_words(self, value):
         if not isinstance(value, dict) or not all(k in ('sp', 'sd', 'pp') for k in value.keys()):
             raise serializers.ValidationError("words 는 {sp, sd, pp} 형태여야 합니다.")
         for k in ('sp', 'sd', 'pp'):
             if k in value and not isinstance(value[k], list):
                 raise serializers.ValidationError(f"words.{k} 는 배열이어야 합니다.")
+            if k in value and not all(isinstance(kw, str) for kw in value[k]):
+                raise serializers.ValidationError(f"words.{k} 의 키워드는 문자열이어야 합니다.")
         return value
 
 
@@ -948,6 +968,69 @@ class PersonalFilterPresetSerializer(serializers.ModelSerializer):
         last = PersonalFilterPreset.objects.filter(user=owner).aggregate(m=Max('order'))['m']
         validated_data['user'] = owner
         validated_data['order'] = 0 if last is None else last + 1
+        return super().create(validated_data)
+
+
+# claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터를 서버에 저장 — 형식만 검사하고 이름 길이·개수 제한은 두지 않는다(사용자 결정)
+class PersonalLayerFilterSerializer(serializers.ModelSerializer):
+    """개인 J/O 필터 한 건. 소유자는 서버가 정하고, kind·table 은 만든 뒤 바꿀 수 없다.
+
+    words 는 {sp, sd, pp} 세 칸으로 맞춰 저장한다(빠진 칸은 빈 배열).
+    - kind 'filter': 각 칸이 키워드 문자열 배열
+    - kind 'color' : 각 칸이 {word: 문자열, color: 문자열} 배열
+    키워드가 문자열이 아니면 화면 매칭(toLowerCase)이 깨지므로 저장 단계에서 막는다(LayerFilterSet 과 같은 이유).
+    """
+
+    WORD_FIELDS = ('sp', 'sd', 'pp')
+
+    class Meta:
+        model = PersonalLayerFilter
+        fields = ['id', 'kind', 'table', 'label', 'words', 'created_at']
+        read_only_fields = ['id', 'created_at']
+
+    def validate_label(self, value):
+        label = value.strip()
+        if not label:
+            raise serializers.ValidationError('필터 이름을 입력하세요.')
+        return label
+
+    def validate(self, attrs):
+        if self.instance is not None:
+            for field in ('kind', 'table'):
+                if field in attrs and attrs[field] != getattr(self.instance, field):
+                    raise serializers.ValidationError({field: '만든 뒤에는 바꿀 수 없습니다.'})
+        kind = attrs.get('kind', getattr(self.instance, 'kind', None))
+        if 'words' in attrs:
+            attrs['words'] = self._clean_words(attrs['words'], kind)
+        elif self.instance is None:
+            attrs['words'] = {k: [] for k in self.WORD_FIELDS}
+        return attrs
+
+    def _clean_words(self, value, kind):
+        if not isinstance(value, dict) or not all(k in self.WORD_FIELDS for k in value.keys()):
+            raise serializers.ValidationError({'words': 'words 는 {sp, sd, pp} 형태여야 합니다.'})
+        cleaned = {}
+        for k in self.WORD_FIELDS:
+            items = value.get(k, [])
+            if not isinstance(items, list):
+                raise serializers.ValidationError({'words': f'words.{k} 는 배열이어야 합니다.'})
+            if kind == PersonalLayerFilter.KIND_COLOR:
+                ok = all(
+                    isinstance(e, dict) and isinstance(e.get('word'), str) and isinstance(e.get('color'), str)
+                    for e in items
+                )
+                if not ok:
+                    raise serializers.ValidationError(
+                        {'words': f'words.{k} 는 {{word, color}} 문자열 쌍의 배열이어야 합니다.'})
+                cleaned[k] = [{'word': e['word'], 'color': e['color']} for e in items]
+            else:
+                if not all(isinstance(e, str) for e in items):
+                    raise serializers.ValidationError({'words': f'words.{k} 의 키워드는 문자열이어야 합니다.'})
+                cleaned[k] = list(items)
+        return cleaned
+
+    def create(self, validated_data):
+        validated_data['user'] = self.context['request'].user
         return super().create(validated_data)
 
 

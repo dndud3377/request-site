@@ -10,6 +10,8 @@ import os
 import time
 import uuid
 import logging
+# claude 수정 (2026-11-30): _write_table_if_changed() 행 비교(중복 건수 포함)용
+from collections import Counter
 import pandas as pd
 from sqlalchemy import text
 from dotenv import load_dotenv
@@ -348,6 +350,64 @@ def _write_step_if_changed(engine, table, df, key_cols, line=None, table_type=No
     return len(df)
 
 
+# claude 수정 (2026-11-30): line 컬럼 없는 DCQ 단독 테이블 6종에도 변경 감지(같으면 skip) 적용 — 같은 데이터를
+# 매 회차 DELETE→INSERT 하며 id(AUTO_INCREMENT, 운영 DB 일부 테이블은 INT)를 소비해 최대치를 넘어 적재가 실패했다.
+# 비교 키는 last_synced 를 뺀 저장 컬럼 전체다(저장 컬럼 순서와 같다).
+PRODUCT_BARCODE_COLUMNS = [
+    'n7mto_date', 'n7cancel_date', 'n7cancel_ok', 'n7c_layer_num', 'n7prod_code', 'n7barcode', 'n7material_spec',
+]
+MAP_NAME_COLUMNS = ['lineid', 'partid', 'AAA1', 'AAA2', 'AAA3', 'AAA4', 'AAA5', 'AAA6']
+MAP_TABLE_COLUMNS = ['lineid', 'partid', 'm', 's']
+HOLIDAY_COLUMNS = ['date_name', 'isholiday', 'act_date']
+DESIGN_RULE_COLUMNS = ['process', 'design_rule']
+MAP_SCHEDULE_COLUMNS = ['line', 'process', 'product', 'scheduled_date']
+
+
+def _normalize_compare_value(value):
+    """비교 전용 값 정규화 — NULL/NaN/NaT 는 None, 나머지는 문자열로 맞춘다.
+
+    DCQ 결과(pandas)는 빈 값이 NaN 으로, DB 조회 결과는 None 으로 오고, 날짜·숫자 타입도 서로 다를 수 있어
+    그대로 비교하면 같은 데이터도 항상 '다름'으로 판정돼 skip 이 동작하지 않는다. 저장 값은 바꾸지 않는다.
+    """
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return str(value)
+
+
+def _write_table_if_changed(engine, table, df, key_cols, with_last_synced=True):
+    """
+    df 의 key_cols 행 목록이 table 전체와 같으면 쓰기를 건너뛰고 None 을 반환한다.
+    다르면 트랜잭션 내에서 DELETE(전체) → INSERT 후 저장 건수를 반환한다.
+
+    line 컬럼이 없는 테이블(바코드-품목/MAP 이름/MAP 테이블/공휴일/공정-디자인룰/MAP 예정일)용이다.
+    행 비교는 중복 건수까지 본다(Counter). 값은 `_normalize_compare_value()` 로 맞춘 뒤 비교한다.
+    with_last_synced=False 면 last_synced 컬럼을 붙이지 않는다(api_holiday 는 그 컬럼이 없다).
+    (table/컬럼명은 코드 내부 상수만 전달되므로 SQL 인젝션 대상이 아니다.)
+    """
+    with engine.connect() as conn:
+        rows = conn.execute(text(f"SELECT {', '.join(key_cols)} FROM {table}")).fetchall()
+    old_rows = Counter(tuple(_normalize_compare_value(v) for v in r) for r in rows)
+    new_rows = Counter(
+        tuple(_normalize_compare_value(v) for v in r)
+        for r in df[key_cols].itertuples(index=False, name=None)
+    )
+    if new_rows == old_rows:
+        return None
+
+    df = df[key_cols].copy()
+    if with_last_synced:
+        df['last_synced'] = pd.Timestamp.now()
+    with engine.begin() as db_conn:
+        db_conn.execute(text(f"DELETE FROM {table}"))
+        df.to_sql(table, db_conn, if_exists='append', index=False)
+    return len(df)
+
+
 def _send_sync_failure_alert(mailer_func_name, failures):
     """동기화 실패 알림 메일 적재 (RTDB/DCQ 공통 진입점).
 
@@ -630,17 +690,16 @@ def sync_form_options():
                     logger.warning(_("[scheduler] 바코드-품목 데이터가 없습니다"))
                     failures.append({'context': '-', 'target': '바코드-품목'})
                 else:
-                    df_pb['last_synced'] = pd.Timestamp.now()
                     # 값이 없을 수 있는 컬럼은 None으로 통일
                     for col in ['n7mto_date', 'n7cancel_date', 'n7cancel_ok', 'n7material_spec']:
                         df_pb[col] = df_pb[col].where(df_pb[col].notna() & (df_pb[col] != ''), other=None)
-                    df_pb = df_pb[['n7mto_date', 'n7cancel_date', 'n7cancel_ok', 'n7c_layer_num', 'n7prod_code', 'n7barcode', 'n7material_spec', 'last_synced']]
 
-                    with engine.begin() as db_conn:
-                        db_conn.execute(text("DELETE FROM api_productbarcode"))
-                        df_pb.to_sql('api_productbarcode', db_conn, if_exists='append', index=False)
-
-                    logger.info(_("[scheduler] 바코드-품목 {count}건 동기화 완료").format(count=len(df_pb)))
+                    # claude 수정 (2026-11-30): 같은 데이터면 쓰기 skip — 매 회차 재적재로 id(AUTO_INCREMENT) 최대치 초과 방지
+                    count = _write_table_if_changed(engine, 'api_productbarcode', df_pb, PRODUCT_BARCODE_COLUMNS)
+                    if count is None:
+                        logger.info(_("[scheduler] 바코드-품목 변경 없음 - skip"))
+                    else:
+                        logger.info(_("[scheduler] 바코드-품목 {count}건 동기화 완료").format(count=count))
             except Exception as e:
                 logger.error(_("[scheduler] 바코드-품목 동기화 실패: {e}").format(e=e), exc_info=True)
                 failures.append({'context': '-', 'target': '바코드-품목'})
@@ -663,14 +722,12 @@ def sync_form_options():
                     logger.warning(_("[scheduler] MAP 이름 데이터가 없습니다"))
                     failures.append({'context': '-', 'target': 'MAP 이름'})
                 else:
-                    df_mn['last_synced'] = pd.Timestamp.now()
-                    df_mn = df_mn[['lineid', 'partid', 'AAA1', 'AAA2', 'AAA3', 'AAA4', 'AAA5', 'AAA6', 'last_synced']]
-
-                    with engine.begin() as db_conn:
-                        db_conn.execute(text("DELETE FROM api_mapname"))
-                        df_mn.to_sql('api_mapname', db_conn, if_exists='append', index=False)
-
-                    logger.info(_("[scheduler] MAP 이름 {count}건 동기화 완료").format(count=len(df_mn)))
+                    # claude 수정 (2026-11-30): 같은 데이터면 쓰기 skip — 매 회차 재적재로 id(AUTO_INCREMENT) 최대치 초과 방지
+                    count = _write_table_if_changed(engine, 'api_mapname', df_mn, MAP_NAME_COLUMNS)
+                    if count is None:
+                        logger.info(_("[scheduler] MAP 이름 변경 없음 - skip"))
+                    else:
+                        logger.info(_("[scheduler] MAP 이름 {count}건 동기화 완료").format(count=count))
             except Exception as e:
                 logger.error(_("[scheduler] MAP 이름 동기화 실패: {e}").format(e=e), exc_info=True)
                 failures.append({'context': '-', 'target': 'MAP 이름'})
@@ -686,14 +743,12 @@ def sync_form_options():
                     logger.warning(_("[scheduler] MAP 테이블 데이터가 없습니다"))
                     failures.append({'context': '-', 'target': 'MAP 테이블'})
                 else:
-                    df_mt['last_synced'] = pd.Timestamp.now()
-                    df_mt = df_mt[['lineid', 'partid', 'm', 's', 'last_synced']]
-
-                    with engine.begin() as db_conn:
-                        db_conn.execute(text("DELETE FROM api_maptable"))
-                        df_mt.to_sql('api_maptable', db_conn, if_exists='append', index=False)
-
-                    logger.info(_("[scheduler] MAP 테이블 {count}건 동기화 완료").format(count=len(df_mt)))
+                    # claude 수정 (2026-11-30): 같은 데이터면 쓰기 skip — 매 회차 재적재로 id(AUTO_INCREMENT) 최대치 초과 방지
+                    count = _write_table_if_changed(engine, 'api_maptable', df_mt, MAP_TABLE_COLUMNS)
+                    if count is None:
+                        logger.info(_("[scheduler] MAP 테이블 변경 없음 - skip"))
+                    else:
+                        logger.info(_("[scheduler] MAP 테이블 {count}건 동기화 완료").format(count=count))
             except Exception as e:
                 logger.error(_("[scheduler] MAP 테이블 동기화 실패: {e}").format(e=e), exc_info=True)
                 failures.append({'context': '-', 'target': 'MAP 테이블'})
@@ -798,13 +853,13 @@ def sync_holidays():
             df = df[df['act_date'].notna()]
             df = df.drop_duplicates(subset=['act_date'], keep='first')
 
-            with engine.begin() as db_conn:
-                db_conn.execute(text("DELETE FROM api_holiday"))
-                df[['date_name', 'isholiday', 'act_date']].to_sql(
-                    'api_holiday', db_conn, if_exists='append', index=False
-                )
-
-            logger.info(_("[scheduler] 공휴일 {count}건 동기화 완료").format(count=len(df)))
+            # claude 수정 (2026-11-30): 같은 데이터면 쓰기 skip — 매 회차 재적재로 id(AUTO_INCREMENT) 최대치 초과 방지
+            # (api_holiday 는 last_synced 컬럼이 없다)
+            count = _write_table_if_changed(engine, 'api_holiday', df, HOLIDAY_COLUMNS, with_last_synced=False)
+            if count is None:
+                logger.info(_("[scheduler] 공휴일 변경 없음 - skip"))
+            else:
+                logger.info(_("[scheduler] 공휴일 {count}건 동기화 완료").format(count=count))
         except Exception as e:
             _send_sync_failure_alert('enqueue_dcq_sync_failed', [{'context': '-', 'target': '공휴일'}])
             logger.error(_("[scheduler] 공휴일 동기화 실패: {e}").format(e=e), exc_info=True)
@@ -849,14 +904,13 @@ def sync_design_rule():
                 return
 
             df = df.rename(columns={'n7process': 'process', 'n7design_rule': 'design_rule'})
-            df['last_synced'] = pd.Timestamp.now()
-            df = df[['process', 'design_rule', 'last_synced']]
 
-            with engine.begin() as db_conn:
-                db_conn.execute(text("DELETE FROM api_designrule"))
-                df.to_sql('api_designrule', db_conn, if_exists='append', index=False)
-
-            logger.info(_("[scheduler] 공정-디자인룰 {count}건 동기화 완료").format(count=len(df)))
+            # claude 수정 (2026-11-30): 같은 데이터면 쓰기 skip — 매 회차 재적재로 id(AUTO_INCREMENT) 최대치 초과 방지
+            count = _write_table_if_changed(engine, 'api_designrule', df, DESIGN_RULE_COLUMNS)
+            if count is None:
+                logger.info(_("[scheduler] 공정-디자인룰 변경 없음 - skip"))
+            else:
+                logger.info(_("[scheduler] 공정-디자인룰 {count}건 동기화 완료").format(count=count))
         except Exception as e:
             _send_sync_failure_alert('enqueue_dcq_sync_failed', [{'context': '-', 'target': '공정-디자인룰'}])
             logger.error(_("[scheduler] 공정-디자인룰 동기화 실패: {e}").format(e=e), exc_info=True)
@@ -912,13 +966,12 @@ def sync_map_schedule():
                 logger.warning(_("[scheduler] MAP 예정일 데이터가 없습니다"))
                 return
 
-            df['last_synced'] = pd.Timestamp.now()
-
-            with engine.begin() as db_conn:
-                db_conn.execute(text("DELETE FROM api_mapschedule"))
-                df.to_sql('api_mapschedule', db_conn, if_exists='append', index=False)
-
-            logger.info(_("[scheduler] MAP 예정일 {count}건 동기화 완료").format(count=len(df)))
+            # claude 수정 (2026-11-30): 같은 데이터면 쓰기 skip — 매 회차 재적재로 id(AUTO_INCREMENT) 최대치 초과 방지
+            count = _write_table_if_changed(engine, 'api_mapschedule', df, MAP_SCHEDULE_COLUMNS)
+            if count is None:
+                logger.info(_("[scheduler] MAP 예정일 변경 없음 - skip"))
+            else:
+                logger.info(_("[scheduler] MAP 예정일 {count}건 동기화 완료").format(count=count))
         except Exception as e:
             _send_sync_failure_alert('enqueue_dcq_sync_failed', MAP_SCHEDULE_ALERT_TARGET)
             logger.error(_("[scheduler] MAP 예정일 동기화 실패: {e}").format(e=e), exc_info=True)

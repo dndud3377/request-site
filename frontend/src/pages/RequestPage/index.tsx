@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
-import { documentsAPI, linesAPI, formOptionsAPI, uploadImageAPI, guidesAPI, usersAPI, addressBooksAPI, userGroupsAPI } from '../../api/client';
+import { documentsAPI, linesAPI, formOptionsAPI, uploadImageAPI, guidesAPI, usersAPI, addressBooksAPI, userGroupsAPI, layerFilterSetsAPI, personalLayerFiltersAPI } from '../../api/client';
+import { loadPersonalLayerFilters, toPersonalLayerSet } from '../../utils/personalLayerFilters';
 import { useToast } from '../../components/Toast';
 import { useIdleTimer } from '../../hooks/useIdleTimer';
 import { useCellSelection } from '../../hooks/useCellSelection';
@@ -39,7 +40,9 @@ import {
   AdiCdStep,
   MapInfo,
   NumCheckConfig,
+  NumCheckBaseline,
   LayerNpKeywords,
+  LayerFilterSet,
   DuplicateDocument,
   plRoleFor,
 } from '../../types';
@@ -87,6 +90,11 @@ import {
   ST_X,
   isStO,
   isRowInactive,
+  AUTO_CHANGE_FLASH_MS,
+  REF_DOC_BLOCK_SELECTOR,
+  FIELD_ERROR_FLASH_CLASS,
+  FIELD_ERROR_FLASH_MS,
+  REF_DOC_FLASH_DELAY_MS,
   makeTourDetail,
   makeTourJayerRows,
   makeTourOayerRows,
@@ -143,6 +151,7 @@ import {
   isInterAutoYesProcess, isNumericValue, sortRowsBySp, isNumCheckRequired, isNumCheckImageRequired,
   findAutoBorrowRowIds,
   matchesNpKeyword, isNpRow, findNpKeywordRowIds,
+  matchesSharedFilters, findSharedFilterRowIds,
 } from './helpers';
 import WizardIndicator from './components/WizardIndicator';
 import FilterManageModal from './components/FilterManageModal';
@@ -175,6 +184,8 @@ const autoMatchItemId = (
 const BARCODE_DEBOUNCE_MS = 300;
 
 // 작성 마법사 단계: 1 기본 정보 / 2 MAP 정보 / 3 J-ayer / 4 O-ayer / 5 Backbone
+// claude 수정 (2026-12-01): '최신값 다시 불러오기'로 참조 요청서 확정이 풀리면 돌아갈 의뢰 상세 단계 번호
+const STEP_DETAIL = 1;
 const STEP_MAP_INFO = 2;
 // claude 수정 (2026-11-12): 요청 기준 '차용' 자동 변경 관문이 걸리는 J-ayer·O-ayer 단계 번호
 const STEP_JAYER = 3;
@@ -350,6 +361,11 @@ export default function RequestPage(): React.ReactElement {
   // 임시저장 후 재진입·재상신 이후에도 되돌릴 수 있다.
   const [mergeSnapshot, setMergeSnapshot] = useState<MergeSnapshot | null>(null);
   const [mergeReselectConfirm, setMergeReselectConfirm] = useState(false);
+  // claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 확인 모달 — 대상 표(null=닫힘)
+  const [reloadLatestConfirm, setReloadLatestConfirm] = useState<'jayer' | 'oayer' | null>(null);
+  // claude 수정 (2026-12-01): 방금 '최신값 다시 불러오기'로 표를 바꿨는가 — 그 변화로 참조 요청서 확정이 풀리면
+  // 토스트만 띄우지 않고 STEP1 참조 요청서 블록으로 이동해 빨간 깜빡임을 준다(다른 이유로 풀리면 기존대로 토스트만).
+  const reloadReleasePendingRef = useRef(false);
   // 참조 요청서 있음/없음 전환 확인 — 확인해야 초기화와 함께 모드가 바뀐다(취소하면 아무것도 바뀌지 않는다).
   const [mergeModeConfirm, setMergeModeConfirm] = useState<MergeRefMode | null>(null);
   // BEFORE/AFTER 표에서 지금 선택한 행 id ('미등록'은 MERGE_UNREGISTERED_ID). 저장하지 않는 화면 상태.
@@ -422,8 +438,8 @@ export default function RequestPage(): React.ReactElement {
   const isResumeMode = editDocStatus === 'pause';
   // R(+RV) 합의 완료 후 중단된 문서 — StepMap(MAP 정보)을 read-only로 막는다(서버가 계산해 내려줌, 2026-09).
   const [mapInfoLocked, setMapInfoLocked] = useState(false);
-  // claude 수정 (2026-11-05): O 합의 이력이 있으면 Step3 Partial Shot 토글 잠금(MASTER 는 서버가 false 로 준다)
-  const [partialShotLocked, setPartialShotLocked] = useState(false);
+  // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값(서버 num_check_baseline) — 숫자 확인 칸 잠금 기준
+  const [numCheckBaseline, setNumCheckBaseline] = useState<NumCheckBaseline | null>(null);
   // 편집 대상 문서의 지역(국내/해외). 결재선 후보(지정 PL·통보자)를 어느 역할로 부를지 정한다.
   // 새 의뢰서는 아직 문서가 없으므로 작성자 역할로 판정한다 — 공유 그룹 멤버가 남의 임시저장을
   // 대신 상신할 때 로그인 역할로 판단하면 지역이 어긋나 서버 검증(400)에 걸리므로,
@@ -569,6 +585,26 @@ export default function RequestPage(): React.ReactElement {
   /** 키워드로 X·미진행이 된 행인가 — 참이면 ST·요청 기준 칸을 바꿀 수 없다(MASTER·투어 제외) */
   const isNpLocked = (table: 'jayer' | 'oayer', row: { sd: string; pp: string; st: string; new_or_copy: string }): boolean =>
     !npKeywordExempt && isNpRow(row) && matchesNpKeyword(row, npKeywords[table]);
+  // claude 수정 (2026-11-27): J/O 공유 필터(결재 현황 '필터 관리'에서 TE_J/TE_O/MASTER 가 관리) 자동 적용 —
+  // 매칭 행은 '다음'·'상신' 때 ST X + 요청 기준 미진행으로 바꾸고 둘 다 잠근다('자동 미진행'과 같은 결과 — 사용자 결정).
+  // 예외(MASTER·가이드 투어)도 '자동 미진행'과 같다.
+  const [sharedFilterSets, setSharedFilterSets] = useState<{ jayer: LayerFilterSet[]; oayer: LayerFilterSet[] }>({ jayer: [], oayer: [] });
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [jayer, oayer] = await Promise.all([layerFilterSetsAPI.list('J'), layerFilterSetsAPI.list('O')]);
+        if (!cancelled) setSharedFilterSets({ jayer, oayer });
+      } catch {
+        // 조회 실패 시 자동 적용을 못 한다 — 알리고, 서버 상신 검증이 미적용 행을 그대로 막는다
+        if (!cancelled) addToast(t('request.toast_shared_filter_load_error'), 'warning');
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** 공유 필터로 X·미진행이 된 행인가 — 참이면 ST·요청 기준 칸을 바꿀 수 없다(MASTER·투어 제외) */
+  const isSharedFilterLocked = (table: 'jayer' | 'oayer', row: { sp: string; sd: string; pp: string; st: string; new_or_copy: string }): boolean =>
+    !npKeywordExempt && isNpRow(row) && matchesSharedFilters(row, sharedFilterSets[table]);
   // 직전 판정 결과 — 기준에 해당하다가 해당하지 않게 된 순간에만 NO 로 되돌리기 위해 쓴다.
   const interAutoMatchedRef = useRef(false);
   // 자동 MAP 매칭이 source_line 을 세팅한 직후 1틱 — "원본 위치 변경 → 원본 제품 초기화" 효과가
@@ -597,6 +633,8 @@ export default function RequestPage(): React.ReactElement {
   const [oayerInfoTab, setOayerInfoTab] = useState<'table' | 'info'>('table');
   const [tbvtlvSdsSelected, setTbvtlvSdsSelected] = useState<string[]>([]);
   const [tbvtlvNoteRows, setTbvtlvNoteRows] = useState<TbvtlvNoteRow[]>([{ id: genId(), x: '', y: '', used: 'O' }]);
+  // claude 수정 (2026-12-01): O팀 요청 — 작성 중인 비고 표의 TARGET(SD 묶음당 값 하나, '+ 추가' 때 항목에 담긴다)
+  const [tbvtlvTarget, setTbvtlvTarget] = useState('');
   const [tbvtlvWarnModal, setTbvtlvWarnModal] = useState(false);
   const [bbResetConfirm, setBbResetConfirm] = useState(false);
   const [specialCareConfirm, setSpecialCareConfirm] = useState(false);
@@ -666,36 +704,43 @@ export default function RequestPage(): React.ReactElement {
       })
       .catch(console.error);
 
-    // localStorage에서 비활성화 FilterSet 로드 (구버전 jayerFilterWords 마이그레이션 포함)
+    // claude 수정 (2026-11-28): 개인 필터를 localStorage 대신 서버에서 불러온다. 구버전 jayerFilterWords 는 먼저 옛 키
+    // (jayerFilterSets)로 바꿔 두고, 옛 키에 남은 목록은 서버로 자동 이전한다(성공 시 localStorage 삭제). 가이드 투어는 부르지 않는다.
     const savedJayerSets = localStorage.getItem('jayerFilterSets');
-    if (savedJayerSets) {
-      try { setJayerFilterSets(JSON.parse(savedJayerSets)); } catch { /* 파싱 실패 시 기본값 유지 */ }
-    } else {
+    if (!savedJayerSets) {
       const oldJayer = localStorage.getItem('jayerFilterWords');
       if (oldJayer) {
         try {
           const w = JSON.parse(oldJayer);
           const migrated: FilterSet[] = [{ id: String(Date.now()), label: '기존 필터', words: { sp: Array.isArray(w.sp) ? w.sp : [], sd: Array.isArray(w.sd) ? w.sd : [], pp: Array.isArray(w.pp) ? w.pp : [] } }];
-          setJayerFilterSets(migrated);
           localStorage.setItem('jayerFilterSets', JSON.stringify(migrated));
           localStorage.removeItem('jayerFilterWords');
         } catch { /* noop */ }
       }
     }
     const savedOayerSets = localStorage.getItem('oayerFilterSets');
-    if (savedOayerSets) {
-      try { setOayerFilterSets(JSON.parse(savedOayerSets)); } catch { /* 파싱 실패 시 기본값 유지 */ }
-    } else {
+    if (!savedOayerSets) {
       const oldOayer = localStorage.getItem('oayerFilterWords');
       if (oldOayer) {
         try {
           const w = JSON.parse(oldOayer);
           const migrated: FilterSet[] = [{ id: String(Date.now() + 1), label: '기존 필터', words: { sp: Array.isArray(w.sp) ? w.sp : [], sd: Array.isArray(w.sd) ? w.sd : [], pp: Array.isArray(w.pp) ? w.pp : [] } }];
-          setOayerFilterSets(migrated);
           localStorage.setItem('oayerFilterSets', JSON.stringify(migrated));
           localStorage.removeItem('oayerFilterWords');
         } catch { /* noop */ }
       }
+    }
+    if (!isTourMode) {
+      ([['J', setJayerFilterSets], ['O', setOayerFilterSets]] as const).forEach(async ([table, setter]) => {
+        try {
+          const { sets, migrated, migrateFailed } = await loadPersonalLayerFilters('filter', table);
+          setter(sets);
+          if (migrated > 0) addToast(t('request.personal_filter_migrated', { count: migrated }), 'info');
+          if (migrateFailed) addToast(t('request.personal_filter_migrate_error'), 'warning');
+        } catch {
+          addToast(t('request.personal_filter_load_error'), 'error');
+        }
+      });
     }
 
     // 기능 가이드 키 목록 로드 — 필드 배지는 글 가이드가 실제로 있는 기능에만 노출한다
@@ -1283,6 +1328,12 @@ export default function RequestPage(): React.ReactElement {
       const next = prev.filter((sd) => activeTbvtlvSds.has(sd));
       return next.length === prev.length ? prev : next;
     });
+    // claude 수정 (2026-12-01): 선택 중이던 SD 가 사라져 선택이 풀리면 작성 중 비고도 비운다 —
+    // SD 를 고르지 않으면 비고 칸이 잠기므로, 남은 값을 지울 수 없게 되는 것을 막는다(SD 버튼으로 끌 때와 같은 동작).
+    if (tbvtlvSdsSelected.length > 0 && tbvtlvSdsSelected.every((sd) => !activeTbvtlvSds.has(sd))) {
+      setTbvtlvNoteRows([{ id: genId(), x: '', y: '', used: 'O' }]);
+      setTbvtlvTarget('');
+    }
   }, [oayerRows]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 편집 모드 (반려 재상신 or 지정 PL 수정 후 상신): 기존 문서 데이터 로드
@@ -1297,7 +1348,7 @@ export default function RequestPage(): React.ReactElement {
       const doc = res.data;
       setEditDocStatus(doc.status);
       setMapInfoLocked(Boolean(doc.map_info_locked));
-      setPartialShotLocked(Boolean(doc.partial_shot_locked));
+      setNumCheckBaseline(doc.num_check_baseline ?? null);
       editDocIsOverseasRef.current = Boolean(doc.is_overseas);
       try {
         const parsed = JSON.parse(doc.additional_notes ?? '{}');
@@ -1354,6 +1405,8 @@ export default function RequestPage(): React.ReactElement {
             ? savedVs
             : (legacyAuto === VS_NA ? VS_NA : VS_UNSELECTED);
           setDetail({ ...parsed.detail, other_purpose: normalizedOtherPurpose, bb_entries: loadedBbEntries, notifiers: parsed.detail.notifiers ?? [], validation_system: backfilledVs,
+            // claude 수정 (2026-11-30): '모델명' 도입 전 문서는 값이 없다 → 빈 값 백필(입력 칸이 controlled 로 유지되도록)
+            model_name: parsed.detail.model_name ?? '',
             // Merge 잠금 필드 도입 전 문서는 값이 없다 → 미Merge 로 백필한다.
             merge_ref_doc_id: parsed.detail.merge_ref_doc_id ?? null,
             merge_ref_doc_label: parsed.detail.merge_ref_doc_label ?? '',
@@ -2004,12 +2057,26 @@ export default function RequestPage(): React.ReactElement {
     [refDocStLocked, detail.merge_pairs, jayerRows, oayerRows],
   );
   // 확정 뒤 J/O 표가 바뀌어(행 추가·삭제, 값 변경) 확정 때 정한 st 와 맞지 않게 되면 확정을 푼다 — STEP1 에서 다시 확정해야 한다.
+  // claude 수정 (2026-12-01): '최신값 다시 불러오기'로 풀린 경우엔 STEP1 참조 요청서 블록으로 이동 + 빨간 깜빡임 + 전용 토스트
   useEffect(() => {
     if (!refDocStTargets || !detail.merge_confirmed) return;
     if (isRefDocStApplied(refDocStTargets, jayerRows, oayerRows)) return;
     setDetail((prev) => ({ ...prev, merge_confirmed: false }));
+    if (reloadReleasePendingRef.current) {
+      reloadReleasePendingRef.current = false;
+      addToast(t('request.toast_ba_confirm_released_reload'), 'warning');
+      clearAutoBorrowHighlight();
+      setStep(STEP_DETAIL);
+      flashRefDocBlock();
+      return;
+    }
     addToast(t('request.toast_ba_confirm_released'), 'warning');
   }, [refDocStTargets]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 위 effect 다음에 실행된다 — 불러오기로 바뀐 표가 한 번 반영되면(확정이 풀렸든 아니든) 표시를 지워,
+  // 뒤이은 다른 변경(STEP3 행 추가 등)으로 풀릴 때 이동하지 않게 한다.
+  useEffect(() => {
+    reloadReleasePendingRef.current = false;
+  }, [jayerRows, oayerRows]);
   // StepMap 에서 '수정'/'삭제' 를 고른 상태 — 이유 입력칸만 남기고 나머지 MAP 블록은 숨긴다.
   const isMapReasonMode = isMapDeleteEditType(detail.map_type);
   // '연구소 제품'(Only MAP 전용) — 선택 시 기존 C가문 후결자 기능이 그대로 켜진다.
@@ -2071,6 +2138,18 @@ export default function RequestPage(): React.ReactElement {
   // 사진 + 빈 칸이 최소 사진 수(NUM_CHECK_MIN_IMAGES)보다 적지 않도록 빈 칸을 보여준다.
   const numCheckBaseEmptySlots = Math.max(0, NUM_CHECK_MIN_IMAGES - numCheckImages.length);
   const numCheckEmptySlots = Math.max(numCheckExtraSlots, numCheckBaseEmptySlots);
+  // claude 수정 (2026-11-30): MAP 정보 잠금 중이라도 J/O PP 판정 변화로 '해당 있음'이 된 숫자 확인은 값·사진을 다시 입력할 수 있다
+  // 기준은 R 이 마지막으로 합의한 회차의 값(numCheckBaseline) — 그 값이 '해당 있음'이 아니면(R 합의 뒤 PPPP 가 새로 생김)
+  // 재상신 전까지 몇 번을 저장해도 계속 연다. 기준값이 없으면(스냅샷 없음) 불러온 저장본 기준 대체 규칙 — 저장본이 '해당 있음'이
+  // 아니었거나 덜 채워졌으면 연다. 백엔드 RequestDocument._num_check_change_allowed 와 같은 규칙.
+  const savedNumCheckDetail: Partial<DetailFormState> = prevParsedRef.current?.detail ?? {};
+  const savedNumCheckIncomplete = !(savedNumCheckDetail.num_check_value ?? '').trim()
+    || (isNumCheckImageRequired(savedNumCheckDetail.num_check_value)
+      && (savedNumCheckDetail.num_check_images ?? []).length < NUM_CHECK_MIN_IMAGES);
+  const numCheckUnlocked = mapInfoLocked && !numCheckLegacy && detail.num_check === NUM_CHECK_APPLIES
+    && (numCheckBaseline
+      ? numCheckBaseline.num_check !== NUM_CHECK_APPLIES
+      : ((savedNumCheckDetail.num_check || NUM_CHECK_NONE) !== NUM_CHECK_APPLIES || savedNumCheckIncomplete));
   // 판정이 바뀌면 해당 여부를 맞춘다: 참 → '해당 있음', 거짓 → '해당 없음' + 숫자·사진 비움
   // (조건부 항목 해제 시 숨은 값까지 비우는 R-2~R-5 규칙). deps 가 numCheckActive 라 전환에서만 실행된다.
   // 첫 화면은 항상 거짓(map_type 미선택·J/O 없음)이라 저장 문서를 불러와도 저장값을 지우지 않는다.
@@ -2078,7 +2157,21 @@ export default function RequestPage(): React.ReactElement {
   // Only MAP 으로 바꿔 J/O 가 비는 경우에도 값이 남는다(테스트로 확인).
   useEffect(() => {
     if (numCheckActive) {
-      setDetail((prev) => (prev.num_check === NUM_CHECK_APPLIES ? prev : { ...prev, num_check: NUM_CHECK_APPLIES }));
+      // claude 수정 (2026-11-30): R 이 PPPP 상태로 합의한 문서에서 PPPP 가 빠졌다가(값 삭제) 다시 생기면 R 합의 값을 되살린다
+      // (칸은 잠긴 채라 비어 있으면 상신이 막히므로 — 사용자 결정). 값·사진이 이미 있으면 건드리지 않는다.
+      setDetail((prev) => {
+        const restore = mapInfoLocked && numCheckBaseline?.num_check === NUM_CHECK_APPLIES
+          && !prev.num_check_value && (prev.num_check_images ?? []).length === 0;
+        if (restore && numCheckBaseline) {
+          return {
+            ...prev,
+            num_check: NUM_CHECK_APPLIES,
+            num_check_value: numCheckBaseline.num_check_value,
+            num_check_images: [...numCheckBaseline.num_check_images],
+          };
+        }
+        return prev.num_check === NUM_CHECK_APPLIES ? prev : { ...prev, num_check: NUM_CHECK_APPLIES };
+      });
       return;
     }
     setNumCheckExtraSlots(0);
@@ -2275,8 +2368,15 @@ export default function RequestPage(): React.ReactElement {
       tbvtlv_entries: [],
       // MAP 삭제 는 후보가 '삭제' 하나뿐이라 자동 고정한다(2026-08).
       // 이유는 새로 입력해야 하므로 비운다. Only MAP 은 기존대로 손대지 않는다.
+      // claude 수정 (2026-12-01): 예외 구역도 '변경 없음'+기본값으로 되돌린다 — MAP 삭제 모드는 입력칸을 숨기므로
+      // 이전 목적에서 입력한 값이 남으면 사용자가 볼 수도 고칠 수도 없는 영업/기술지원 합의자 지정이 필수가 됐다.
       ...(purpose === MAP_DELETE_EDIT_PURPOSE
-        ? { map_type: MAP_TYPE_DELETE_REQ, map_change_reason: INITIAL_DETAIL.map_change_reason }
+        ? {
+            map_type: MAP_TYPE_DELETE_REQ,
+            map_change_reason: INITIAL_DETAIL.map_change_reason,
+            ea_change: EA_NO_CHANGE,
+            ea_value: eaDefaultValue(prev.only_prodc),
+          }
         : {}),
       // ADI CD 변경은 MAP 정보 자체가 필요 없다 — StepMap 이 아예 렌더되지 않으므로 진입 시
       // 한 번만 초기화하면 이후 사용자가 값을 바꿀 방법이 없다. 변경전/변경후 표는 빈 템플릿으로 시작.
@@ -2798,7 +2898,8 @@ export default function RequestPage(): React.ReactElement {
       .filter(({ values }) => Object.keys(values).length > 0);
   };
 
-  const fetchJobFileLayerAndPopulateJayer = async (line: string, process: string) => {
+  // claude 수정 (2026-11-30): 조회 성공 여부를 돌려준다('최신값 다시 불러오기'가 성공했을 때만 bb 매핑을 푼다)
+  const fetchJobFileLayerAndPopulateJayer = async (line: string, process: string): Promise<boolean> => {
     try {
       const jobFileData = await formOptionsAPI.getJobFileLayer(line, process);
 
@@ -2821,13 +2922,16 @@ export default function RequestPage(): React.ReactElement {
         setJayerRows([]);
         addToast(t('request.toast_job_no_data'), 'warning');
       }
+      return true;
     } catch (e) {
       console.error('JOB FILE layer 정보 조회 실패:', e);
       addToast(t('request.toast_job_auto_fill_error'), 'error');
+      return false;
     }
   };
 
-  const fetchOvlLayerAndPopulateOayer = async (line: string, process: string) => {
+  // claude 수정 (2026-11-30): 조회 성공 여부를 돌려준다(J 와 같은 형태 — '최신값 다시 불러오기' 공용)
+  const fetchOvlLayerAndPopulateOayer = async (line: string, process: string): Promise<boolean> => {
     try {
       const ovlData = await formOptionsAPI.getOvlLayer(line, process);
 
@@ -2850,11 +2954,46 @@ export default function RequestPage(): React.ReactElement {
         setOayerRows([]);
         addToast(t('request.toast_ovl_no_data'), 'warning');
       }
+      return true;
     } catch (e) {
       console.error('OVL layer 정보 조회 실패:', e);
       addToast(t('request.toast_ovl_auto_fill_error'), 'error');
+      return false;
     }
   };
+
+  // claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 신설 — 변경 감지 자동 반려 문서를 최신 마스터 값으로 고칠 수 있게
+  /**
+   * 확인 모달의 '확인' — 그 표만 마스터 DB 에서 다시 조회해 행을 통째로 바꾼다(ST·요청 기준·제품 이름·STEP·ID 는 빈칸).
+   * J 는 조회에 성공하면 bb 매핑을 전부 푼다(행 id 가 모두 바뀌어 기존 매핑이 끊기므로). O 는 bb 와 무관하다.
+   * 조회 실패면 표·bb 를 그대로 둔다(fetch 함수가 오류 토스트를 띄운다). 변경전/변경후 표는 건드리지 않으며,
+   * 확정돼 있었다면 ST 가 확정 결과와 어긋나 기존 자동 해제(refDocStTargets effect)가 확정을 푼다.
+   */
+  const handleReloadLatestConfirm = async () => {
+    const table = reloadLatestConfirm;
+    setReloadLatestConfirm(null);
+    if (!table || !detail.line || !detail.process_id) return;
+    // claude 수정 (2026-12-01): 이번 표 교체로 참조 요청서 확정이 풀리면 STEP1 로 이동하도록 표시(조회 실패면 지운다)
+    reloadReleasePendingRef.current = true;
+    if (table === 'oayer') {
+      const oayerOk = await fetchOvlLayerAndPopulateOayer(detail.line, detail.process_id);
+      if (!oayerOk) reloadReleasePendingRef.current = false;
+      oayerCellSel.clearCellSelection();
+      return;
+    }
+    const ok = await fetchJobFileLayerAndPopulateJayer(detail.line, detail.process_id);
+    if (!ok) {
+      reloadReleasePendingRef.current = false;
+      return;
+    }
+    jayerCellSel.clearCellSelection();
+    setBbRows([]);
+    setMappedJayerRowIds(new Set());
+    setStagedMappings({});
+    setSelectedJayerRowId(null);
+  };
+  // 버튼 활성 조건 — 조회 기준(라인·조리법)이 있어야 한다. 가이드 투어 미리보기에서는 버튼을 넘기지 않는다.
+  const canReloadLatest = !!detail.line && !!detail.process_id;
 
   // 매핑된 J-layer 행이 수정/비활성화되면 매핑을 해제한다:
   // 해당 bb 행 제거 + mappedJayerRowIds/stagedMappings/선택 정리 → 원본 데이터 목록에 다시 노출.
@@ -2914,6 +3053,11 @@ export default function RequestPage(): React.ReactElement {
     // claude 수정 (2026-11-16): '자동 미진행' 키워드로 잠긴 행의 ST·요청 기준은 바꿀 수 없다(MASTER 제외)
     if ((field === 'st' || field === 'new_or_copy') && changedRow && isNpLocked('jayer', changedRow)) {
       addToast(t('request.np_keyword_locked'), 'error');
+      return;
+    }
+    // claude 수정 (2026-11-27): 공유 필터로 X·미진행이 된 행의 ST·요청 기준은 바꿀 수 없다(MASTER 제외)
+    if ((field === 'st' || field === 'new_or_copy') && changedRow && isSharedFilterLocked('jayer', changedRow)) {
+      addToast(t('request.shared_filter_locked'), 'error');
       return;
     }
     if (blockRefDocStChange(field, value, changedRow?.st)) return;
@@ -3212,8 +3356,11 @@ export default function RequestPage(): React.ReactElement {
   const handleOayerAfterClear = (changes: { rowId: string; values: Record<string, string> }[]) => clearNocOfStCleared(setOayerRows, changes);
   // claude 수정 (2026-11-16): '자동 미진행' 키워드로 잠긴 행의 ST·요청 기준은 붙여넣기·Delete 로도 바꿀 수 없다
   const isNpCol = (col: string) => col === 'st' || col === 'new_or_copy';
-  const isJayerCellLocked = (row: JayerRow, col: string) => isLayerCellLocked(row, col) || (isNpCol(col) && isNpLocked('jayer', row));
-  const isOayerCellLocked = (row: OayerRow, col: string) => isLayerCellLocked(row, col) || (isNpCol(col) && isNpLocked('oayer', row));
+  // claude 수정 (2026-11-27): 붙여넣기·Delete 도 공유 필터로 잠긴 ST·요청 기준 칸을 건너뛴다
+  const isJayerCellLocked = (row: JayerRow, col: string) => isLayerCellLocked(row, col)
+    || (isNpCol(col) && (isNpLocked('jayer', row) || isSharedFilterLocked('jayer', row)));
+  const isOayerCellLocked = (row: OayerRow, col: string) => isLayerCellLocked(row, col)
+    || (isNpCol(col) && (isNpLocked('oayer', row) || isSharedFilterLocked('oayer', row)));
   const jayerCellSel = useCellSelection<JayerRow>(jayerRows, setJayerRows, JAYER_EDITABLE_COLS, isJayerCellLocked, handleJayerAfterPaste, handleJayerAfterClear);
   const oayerCellSel = useCellSelection<OayerRow>(oayerRows, setOayerRows, OAYER_EDITABLE_COLS, isOayerCellLocked, handleOayerAfterPaste, handleOayerAfterClear);
 
@@ -3230,8 +3377,8 @@ export default function RequestPage(): React.ReactElement {
   };
   // claude 수정 (2026-11-16): 일괄 버튼(ST·요청 기준 '전체 …'·'초기화')은 '자동 미진행' 키워드로 잠긴 행을 건너뛴다
   const isBulkTarget = (
-    table: 'jayer' | 'oayer', r: { sd: string; pp: string; st: string; new_or_copy: string }, field: 'st' | 'new_or_copy', value: string,
-  ): boolean => !isNpLocked(table, r) && isBulkStOrNocTarget(r, field, value);
+    table: 'jayer' | 'oayer', r: { sp: string; sd: string; pp: string; st: string; new_or_copy: string }, field: 'st' | 'new_or_copy', value: string,
+  ): boolean => !isNpLocked(table, r) && !isSharedFilterLocked(table, r) && isBulkStOrNocTarget(r, field, value); // claude 수정 (2026-11-27): 공유 필터 잠금 행 제외
   /** claude 수정 (2026-11-06): 일괄 버튼 값을 한 행에 적용 — ST 는 직접 바꿀 때와 같이 요청 기준 등을 정리한다(stChangeExtra). */
   const applyBulkValue = <Row extends { st: string; new_or_copy: string }>(
     r: Row, field: 'st' | 'new_or_copy', value: string, hasItemId: boolean,
@@ -3311,6 +3458,11 @@ export default function RequestPage(): React.ReactElement {
     // claude 수정 (2026-11-16): '자동 미진행' 키워드로 잠긴 행의 ST·요청 기준은 바꿀 수 없다(MASTER 제외)
     if ((field === 'st' || field === 'new_or_copy') && changedRow && isNpLocked('oayer', changedRow)) {
       addToast(t('request.np_keyword_locked'), 'error');
+      return;
+    }
+    // claude 수정 (2026-11-27): 공유 필터로 X·미진행이 된 행의 ST·요청 기준은 바꿀 수 없다(MASTER 제외)
+    if ((field === 'st' || field === 'new_or_copy') && changedRow && isSharedFilterLocked('oayer', changedRow)) {
+      addToast(t('request.shared_filter_locked'), 'error');
       return;
     }
     if (blockRefDocStChange(field, value, changedRow?.st)) return;
@@ -4248,33 +4400,51 @@ export default function RequestPage(): React.ReactElement {
 
   // 필터는 적용 시 행의 st 를 즉시 기록하는 일회성 동작이라, 필터 "정의"를 지워도
   // 이미 st='X' 로 기록된 행에는 영향이 없다.
-  const handleFilterDeleteConfirm = () => {
+  // claude 수정 (2026-11-28): 개인 필터 삭제·전체 삭제를 localStorage 대신 서버 API 로 처리한다(실패 시 목록 유지 + 에러 토스트)
+  const handleFilterDeleteConfirm = async () => {
     if (!filterDeleteConfirm) return;
     const { type, filterId, label } = filterDeleteConfirm;
-    if (type === 'jayer') {
-      const updated = jayerFilterSets.filter(f => f.id !== filterId);
-      setJayerFilterSets(updated);
-      localStorage.setItem('jayerFilterSets', JSON.stringify(updated));
-    } else {
-      const updated = oayerFilterSets.filter(f => f.id !== filterId);
-      setOayerFilterSets(updated);
-      localStorage.setItem('oayerFilterSets', JSON.stringify(updated));
+    try {
+      await personalLayerFiltersAPI.delete(Number(filterId));
+    } catch {
+      addToast(t('request.personal_filter_delete_error'), 'error');
+      return;
     }
-    // claude 수정 (2026-10-27): 하드코딩 한글 토스트를 i18n 키로 교체(규칙 G)
+    (type === 'jayer' ? setJayerFilterSets : setOayerFilterSets)((prev) => prev.filter((f) => f.id !== filterId));
     addToast(t('request.filter_delete_toast', { label }), 'info');
   };
 
-  const handleFilterAllDeleteConfirm = () => {
+  const handleFilterAllDeleteConfirm = async () => {
     if (!filterAllDeleteConfirm) return;
-    if (filterAllDeleteConfirm === 'jayer') {
-      setJayerFilterSets([]);
-      localStorage.removeItem('jayerFilterSets');
-    } else {
-      setOayerFilterSets([]);
-      localStorage.removeItem('oayerFilterSets');
+    const type = filterAllDeleteConfirm;
+    try {
+      await personalLayerFiltersAPI.clear('filter', type === 'jayer' ? 'J' : 'O');
+    } catch {
+      addToast(t('request.personal_filter_delete_error'), 'error');
+      return;
     }
-    // claude 수정 (2026-10-27): 하드코딩 한글 토스트를 i18n 키로 교체(규칙 G)
+    (type === 'jayer' ? setJayerFilterSets : setOayerFilterSets)([]);
     addToast(t('request.filter_all_delete_toast'), 'info');
+  };
+
+  // claude 수정 (2026-11-28): 개인 필터 추가·수정을 서버에 저장한다 — false 를 돌려주면 FilterManageModal 이 입력을 유지한다
+  const savePersonalFilter = async (
+    type: 'jayer' | 'oayer', filterId: string | null, label: string, words: FilterSet['words'],
+  ): Promise<boolean> => {
+    const setter = type === 'jayer' ? setJayerFilterSets : setOayerFilterSets;
+    try {
+      if (filterId === null) {
+        const created = toPersonalLayerSet(await personalLayerFiltersAPI.create('filter', type === 'jayer' ? 'J' : 'O', label, words));
+        setter((prev) => [...prev, created]);
+      } else {
+        const updated = toPersonalLayerSet(await personalLayerFiltersAPI.update<'filter'>(Number(filterId), label, words));
+        setter((prev) => prev.map((f) => (f.id === filterId ? updated : f)));
+      }
+      return true;
+    } catch {
+      addToast(t('request.personal_filter_save_error'), 'error');
+      return false;
+    }
   };
 
   // claude 수정 (2026-10-28): 수동 정렬(bb SP 헤더 클릭·J/O 'STEP 정렬' 토글)을 없애고 '다음'·'상신' 시 SP 자동 정렬로 대체.
@@ -5161,16 +5331,22 @@ export default function RequestPage(): React.ReactElement {
       setOayerRows(toBorrow);
       setAutoBorrowOayerIds(idSet);
     }
+    flashAutoChangedRows(table, ids); // claude 수정 (2026-11-28): 바뀐 행 빨간 박스
     addToast(t('request.toast_auto_borrow', { table: t(table === 'jayer' ? 'request.jayer' : 'request.oayer'), count: ids.length }), 'warning');
     return ids.length;
   };
 
-  // claude 수정 (2026-11-16): SD·PP 가 '자동 미진행' 키워드를 포함한 J/O 행을 ST X + 요청 기준 미진행으로 바꾸고(잠금) 이유를 토스트로 알린다.
-  // ST X 로 바꿀 때와 같이 제품 이름·STEP(·ID)을 비우고 J 는 bb 매핑을 푼다. 반대편 표로는 전파하지 않는다(표마다 자기 키워드만 — 사용자 결정).
-  // 바꾼 행 수를 돌려준다(0 이면 아무것도 하지 않음). MASTER·가이드 투어 미리보기는 제외.
-  const applyNpKeyword = (table: 'jayer' | 'oayer'): number => {
+  // claude 수정 (2026-11-28): '자동 미진행' 키워드와 공유 필터를 '다음'·'상신' 한 번에 함께 적용하도록 두 함수를 합침(토스트도 1개 — 사용자 결정)
+  // SD·PP 가 '자동 미진행' 키워드를 포함하거나 공유 필터에 걸리는 J/O 행을 ST X + 요청 기준 미진행으로 바꾸고(잠금) 토스트로 알린다.
+  // ST X 로 바꿀 때와 같이 제품 이름·STEP(·ID)을 비우고 J 는 bb 매핑을 푼다. 반대편 표로는 전파하지 않는다(표마다 자기 키워드·필터만).
+  // 둘 다 걸리는 행은 키워드 쪽으로 한 번만 센다. 바꾼 행 수를 돌려준다(0 이면 아무것도 하지 않음). MASTER·가이드 투어 미리보기는 제외.
+  const applyNpRules = (table: 'jayer' | 'oayer'): number => {
     if (npKeywordExempt) return 0;
-    const ids = findNpKeywordRowIds(table === 'jayer' ? jayerRows : oayerRows, npKeywords[table]);
+    const tableRows = table === 'jayer' ? jayerRows : oayerRows;
+    const npIds = findNpKeywordRowIds(tableRows, npKeywords[table]);
+    const npIdSet = new Set(npIds);
+    const sharedIds = findSharedFilterRowIds(tableRows, sharedFilterSets[table]).filter((id) => !npIdSet.has(id));
+    const ids = [...npIds, ...sharedIds];
     if (ids.length === 0) return 0;
     const idSet = new Set(ids);
     if (table === 'jayer') {
@@ -5183,14 +5359,65 @@ export default function RequestPage(): React.ReactElement {
         ? { ...r, st: ST_X, new_or_copy: NOC_NOT_PROCEEDING, product_name: '', step: '' }
         : r)));
     }
-    addToast(t('request.toast_np_keyword_applied', { table: t(table === 'jayer' ? 'request.jayer' : 'request.oayer'), count: ids.length }), 'warning');
+    flashAutoChangedRows(table, ids);
+    const tableLabel = t(table === 'jayer' ? 'request.jayer' : 'request.oayer');
+    if (npIds.length > 0 && sharedIds.length > 0) {
+      addToast(t('request.toast_np_shared_applied', { table: tableLabel, npCount: npIds.length, sharedCount: sharedIds.length }), 'warning');
+    } else if (npIds.length > 0) {
+      addToast(t('request.toast_np_keyword_applied', { table: tableLabel, count: npIds.length }), 'warning');
+    } else {
+      addToast(t('request.toast_shared_filter_applied', { table: tableLabel, count: sharedIds.length }), 'warning');
+    }
     return ids.length;
+  };
+
+  // claude 수정 (2026-11-28): 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행 id — 표에서 그 행을 빨간 박스로 잠깐 강조한다
+  const [autoChangeFlashIds, setAutoChangeFlashIds] = useState<{ jayer: ReadonlySet<string>; oayer: ReadonlySet<string> }>(
+    { jayer: new Set(), oayer: new Set() },
+  );
+  const autoChangeFlashTimers = useRef<{ jayer?: ReturnType<typeof setTimeout>; oayer?: ReturnType<typeof setTimeout> }>({});
+  useEffect(() => () => {
+    clearTimeout(autoChangeFlashTimers.current.jayer);
+    clearTimeout(autoChangeFlashTimers.current.oayer);
+  }, []);
+  const flashAutoChangedRows = (table: 'jayer' | 'oayer', ids: string[]) => {
+    clearTimeout(autoChangeFlashTimers.current[table]);
+    setAutoChangeFlashIds((prev) => ({ ...prev, [table]: new Set(ids) }));
+    autoChangeFlashTimers.current[table] = setTimeout(() => {
+      setAutoChangeFlashIds((prev) => ({ ...prev, [table]: new Set<string>() }));
+    }, AUTO_CHANGE_FLASH_MS);
+  };
+
+  // claude 수정 (2026-12-01): STEP1 참조 요청서 블록으로 스크롤해 기존 오류 강조(빨간 깜빡임)를 준다 — 단계 전환 렌더 뒤에 DOM 을 찾는다.
+  const flashRefDocBlock = () => {
+    setTimeout(() => {
+      const block = document.querySelector<HTMLElement>(REF_DOC_BLOCK_SELECTOR);
+      if (!block) return;
+      block.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      block.classList.add(FIELD_ERROR_FLASH_CLASS);
+      setTimeout(() => block.classList.remove(FIELD_ERROR_FLASH_CLASS), FIELD_ERROR_FLASH_MS);
+    }, REF_DOC_FLASH_DELAY_MS);
   };
 
   const clearAutoBorrowHighlight = () => {
     setAutoBorrowJayerIds(new Set());
     setAutoBorrowOayerIds(new Set());
   };
+
+  // claude 수정 (2026-12-01): 활성 O-ayer 행 중 SD 에 TBV/TLV 가 있는가(비고 입력칸 표시 조건 — Step3 과 같은 판정)
+  const hasTbvtlvActiveRow = (): boolean => oayerRows.some(
+    r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV'))
+  );
+  // claude 수정 (2026-12-01): 아직 '+ 추가'하지 않은 활성 TBV/TLV SD 가 남아 있는가(Step3 의 SD 선택 버튼 목록과 같은 판정)
+  const hasTbvtlvSdLeft = (): boolean => {
+    const usedSds = new Set((detail.tbvtlv_entries ?? []).flatMap(e => e.sds));
+    return oayerRows.some(
+      r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV')) && !usedSds.has(r.sd)
+    );
+  };
+  // claude 수정 (2026-12-01): '+ 추가' 전 작성 중인 비고 데이터가 있는가 — X·Y·TARGET 중 하나라도 값(사용 여부·SD 선택만은 제외)
+  const hasPendingTbvtlvInput = (): boolean =>
+    tbvtlvTarget.trim() !== '' || tbvtlvNoteRows.some(r => r.x.trim() !== '' || r.y.trim() !== '');
 
   const goToStep = (target: number) => {
     if (target === step || target < 1 || target > lastStep) return;
@@ -5203,8 +5430,17 @@ export default function RequestPage(): React.ReactElement {
     }
 
     for (let s = step; s < target; s++) {
-      // claude 수정 (2026-11-16): '자동 미진행' 키워드 행 변경을 '차용' 자동 변경보다 먼저 확인한다 — 바꾼 행이 있으면 그 단계에 머문다.
-      if ((s === STEP_JAYER || s === STEP_OAYER) && applyNpKeyword(s === STEP_JAYER ? 'jayer' : 'oayer') > 0) {
+      // claude 수정 (2026-12-01): 비고(X·Y·TARGET)를 써 두고 '+ 추가'를 누르지 않았으면 O-ayer 단계에서 막는다 —
+      // 비고 입력칸이 화면에 보일 때(정보 탭 잠금 아님 + 활성 TBV/TLV 행 있음)만 검사해, 안 보이는 값에 갇히지 않게 한다.
+      if (s === STEP_OAYER && !isMapOnlyScope && hasTbvtlvActiveRow() && hasPendingTbvtlvInput()) {
+        // claude 수정 (2026-12-01): 추가할 SD 가 남아 있지 않으면 '추가' 대신 '값을 지워 달라'고 안내한다
+        addToast(t(hasTbvtlvSdLeft() ? 'request.tbvtlv_pending_add' : 'request.tbvtlv_pending_clear'), 'error');
+        if (s !== step) setStep(s);
+        setOayerInfoTab('info');
+        return;
+      }
+      // claude 수정 (2026-11-28): '자동 미진행' 키워드·공유 필터를 한 번에 확인한다('차용' 자동 변경보다 먼저) — 바꾼 행이 있으면 그 단계에 머문다.
+      if ((s === STEP_JAYER || s === STEP_OAYER) && applyNpRules(s === STEP_JAYER ? 'jayer' : 'oayer') > 0) {
         if (s !== step) setStep(s);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -5248,10 +5484,7 @@ export default function RequestPage(): React.ReactElement {
         return;
       }
       if (s === 4 && !ackedStepGatesRef.current.tbvtlv) {
-        const hasTbvtlvActive = oayerRows.some(
-          r => !isRowInactive(r.st) && (r.sd.toUpperCase().includes('TBV') || r.sd.toUpperCase().includes('TLV'))
-        );
-        if (hasTbvtlvActive) {
+        if (hasTbvtlvActiveRow()) {
           const thicknessEmpty = !detail.tbvtlv_thickness.trim();
           const entriesEmpty = (detail.tbvtlv_entries ?? []).length === 0;
           if (thicknessEmpty || entriesEmpty) {
@@ -5327,9 +5560,9 @@ export default function RequestPage(): React.ReactElement {
     // claude 수정 (2026-11-12): STEP5 에서 시작한 임시저장 문서 등 STEP3·4 '다음'을 거치지 않은 경우를 위해 상신 때도
     // 요청 기준 '차용' 자동 변경을 확인한다. 바꾼 행이 있으면 상신을 멈추고 먼저 바뀐 표의 단계로 이동한다.
     if (lastStep === STEP_LAST) {
-      // claude 수정 (2026-11-16): 상신 때도 '자동 미진행' 키워드 행 변경을 먼저 확인한다 — 바꾼 행이 있으면 그 표의 단계로 이동해 멈춘다.
-      const npJ = applyNpKeyword('jayer');
-      const npO = applyNpKeyword('oayer');
+      // claude 수정 (2026-11-28): 상신 때도 '자동 미진행' 키워드·공유 필터를 한 번에 먼저 확인한다 — 바꾼 행이 있으면 그 표의 단계로 이동해 멈춘다.
+      const npJ = applyNpRules('jayer');
+      const npO = applyNpRules('oayer');
       if (npJ + npO > 0) {
         setStep(npJ > 0 ? STEP_JAYER : STEP_OAYER);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -5747,6 +5980,7 @@ export default function RequestPage(): React.ReactElement {
           numCheckImageRequired={numCheckImageRequired}
           numCheckConfig={numCheckConfig}
           numCheckEmptySlots={numCheckEmptySlots}
+          numCheckUnlocked={numCheckUnlocked}
           handleNumCheckPaste={handleNumCheckPaste}
           handleNumCheckAddSlot={handleNumCheckAddSlot}
           handleNumCheckRemoveImage={handleNumCheckRemoveImage}
@@ -5806,9 +6040,13 @@ export default function RequestPage(): React.ReactElement {
           handleJayerChange={handleJayerChange}
           cellSel={jayerCellSel}
           autoBorrowRowIds={autoBorrowJayerIds}
+          autoChangeFlashRowIds={autoChangeFlashIds.jayer}
           npLockedRowIds={new Set(jayerRows.filter((r) => isNpLocked('jayer', r)).map((r) => r.id))}
+          sharedFilterLockedRowIds={new Set(jayerRows.filter((r) => isSharedFilterLocked('jayer', r)).map((r) => r.id))}
           GuideTourBadge={<StepTourBadge step={3} />}
           GuideBadge={GuideBadge}
+          onReloadLatest={isTourMode ? undefined : () => setReloadLatestConfirm('jayer')}
+          reloadLatestDisabled={!canReloadLatest}
           validationSystem={detail.validation_system}
           vsNotApplicable={autoValidationSystem(jayerRows) === VS_NA}
           onValidationSystemChange={(v) => {
@@ -5826,7 +6064,6 @@ export default function RequestPage(): React.ReactElement {
           oayerInfoTab={oayerInfoTab}
           setOayerInfoTab={setOayerInfoTab}
           oayerInfoLocked={isMapOnlyScope}
-          partialShotLocked={partialShotLocked}
           detail={detail}
           setDetail={setDetail}
           errors={errors}
@@ -5835,13 +6072,19 @@ export default function RequestPage(): React.ReactElement {
           setTbvtlvSdsSelected={setTbvtlvSdsSelected}
           tbvtlvNoteRows={tbvtlvNoteRows}
           setTbvtlvNoteRows={setTbvtlvNoteRows}
+          tbvtlvTarget={tbvtlvTarget}
+          setTbvtlvTarget={setTbvtlvTarget}
           handleOayerSetAll={handleOayerSetAll}
           handleOayerResetField={handleOayerResetField}
           handleOayerApplyFilter={handleOayerApplyFilter}
           handleOayerChange={handleOayerChange}
           cellSel={oayerCellSel}
           autoBorrowRowIds={autoBorrowOayerIds}
+          autoChangeFlashRowIds={autoChangeFlashIds.oayer}
           npLockedRowIds={new Set(oayerRows.filter((r) => isNpLocked('oayer', r)).map((r) => r.id))}
+          sharedFilterLockedRowIds={new Set(oayerRows.filter((r) => isSharedFilterLocked('oayer', r)).map((r) => r.id))}
+          onReloadLatest={isTourMode ? undefined : () => setReloadLatestConfirm('oayer')}
+          reloadLatestDisabled={!canReloadLatest}
           GuideTourBadge={<StepTourBadge step={4} />}
           GuideBadge={GuideBadge}
         />
@@ -5947,16 +6190,8 @@ export default function RequestPage(): React.ReactElement {
         setNewFilter={setJayerNewFilter}
         onAllDelete={() => setFilterAllDeleteConfirm('jayer')}
         onRequestDelete={(fs) => setFilterDeleteConfirm({ type: 'jayer', filterId: fs.id, label: fs.label })}
-        onAdd={(label, words) => {
-          const updated = [...jayerFilterSets, { id: String(Date.now()), label, words }];
-          setJayerFilterSets(updated);
-          localStorage.setItem('jayerFilterSets', JSON.stringify(updated));
-        }}
-        onEdit={(filterId, label, words) => {
-          const updated = jayerFilterSets.map(f => f.id === filterId ? { ...f, label, words } : f);
-          setJayerFilterSets(updated);
-          localStorage.setItem('jayerFilterSets', JSON.stringify(updated));
-        }}
+        onAdd={(label, words) => savePersonalFilter('jayer', null, label, words)}
+        onEdit={(filterId, label, words) => savePersonalFilter('jayer', filterId, label, words)}
       />
 
       {/* O-ayer 필터 관리 모달 */}
@@ -5969,16 +6204,8 @@ export default function RequestPage(): React.ReactElement {
         setNewFilter={setOayerNewFilter}
         onAllDelete={() => setFilterAllDeleteConfirm('oayer')}
         onRequestDelete={(fs) => setFilterDeleteConfirm({ type: 'oayer', filterId: fs.id, label: fs.label })}
-        onAdd={(label, words) => {
-          const updated = [...oayerFilterSets, { id: String(Date.now()), label, words }];
-          setOayerFilterSets(updated);
-          localStorage.setItem('oayerFilterSets', JSON.stringify(updated));
-        }}
-        onEdit={(filterId, label, words) => {
-          const updated = oayerFilterSets.map(f => f.id === filterId ? { ...f, label, words } : f);
-          setOayerFilterSets(updated);
-          localStorage.setItem('oayerFilterSets', JSON.stringify(updated));
-        }}
+        onAdd={(label, words) => savePersonalFilter('oayer', null, label, words)}
+        onEdit={(filterId, label, words) => savePersonalFilter('oayer', filterId, label, words)}
       />
 
       {/* claude 수정 (2026-11-22): 20분 무조작 자동저장 안내 모달(자동 삭제 규칙 포함) */}
@@ -6820,6 +7047,18 @@ export default function RequestPage(): React.ReactElement {
           </div>
         )}
       </Modal>
+
+      {/* claude 수정 (2026-11-30): J/O '최신값 다시 불러오기' 확인 — 표에 입력한 값이 지워진다(J 는 bb 매핑도 해제) */}
+      <ConfirmModal
+        isOpen={reloadLatestConfirm !== null}
+        onClose={() => setReloadLatestConfirm(null)}
+        onConfirm={handleReloadLatestConfirm}
+        title={t('request.reload_latest_confirm_title')}
+        message={reloadLatestConfirm === 'jayer'
+          ? t('request.reload_latest_confirm_msg_jayer')
+          : t('request.reload_latest_confirm_msg_oayer')}
+        danger
+      />
 
       <ConfirmModal
         isOpen={mergeReselectConfirm}

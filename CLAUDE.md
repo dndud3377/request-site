@@ -10,17 +10,23 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 
 - **1구역**: `PL`(검토) + `SA`(영업·기술지원 합의자) — 병렬
 - **2구역**: `R`(RFG) / `RV`(검토자) + `RS`(System R — MAP 정보 시스템 검증, 2026-11-13) — 병렬
-- **3구역**: `P`(PHPSI)/`PV`, `J`(JOB), `O`(OVL), `E`(MASK)/`EV`, `RA`(후결자) — 병렬
+- **3구역**: `P`(PHPSI)/`PV`, `J`(JOB), `O`(OVL), `E`(MASK)/`EV`, `RA`(R 후결자 — 고정, RFG 팀) + `PA`(제품 후결자 — 작성자가 지정한 PL, 2026-12-01 분리) — 병렬
 
 문서 유형(`request_purpose`)마다 구역 구성이 다르다 — 상세는 `docs/APPROVAL.md` §2 참조:
 
 | 문서 유형 | 1구역 | 2구역 | 3구역 |
 |---|---|---|---|
-| 일반 | PL+SA | R/RV + RS | P/PV, J, O, E/EV, RA |
-| Only MAP | PL | R + RS | RA만 |
-| MAP 삭제 | PL | (없음 — R이 3구역으로 이동) | P/PV, R/RV, J, O |
-| ADI CD 변경 | PL+SA | (없음 — R 자체가 없음) | P/PV, J |
-| 일반 + 기타 목적 'Overlay만 변경' 단독 | PL+SA | (없음 — R 생성 안 함, 2026-10-19) | P/PV, O, E/EV, RA (J 없음) |
+| 일반 | PL+SA | R/RV + RS | P/PV, J, O, E/EV, RA, PA |
+| Only MAP | PL+SA | R/RV + RS | RA + PA만 |
+| MAP 삭제 | PL | P/PV, J, O | R/RV (2구역 전원 합의 후 단독) |
+| ADI CD 변경 | PL | P/PV, J | (없음) |
+| 일반 + 기타 목적 'Overlay만 변경' 단독 | PL+SA | (없음 — R 생성 안 함, 2026-10-19) | P/PV, O, E/EV, RA, PA (J 없음) |
+
+- 구역 번호는 코드의 `RequestDocument.pause_zones()`(`backend/api/models.py`) 정의를 따른다.
+- `SA` 는 예외 구역이 '변경 있음'이고 값이 기본값(일반 300 / C가문 500)과 다를 때만 생긴다.
+  MAP 삭제·ADI CD 변경은 화면에 예외 구역 입력이 없어 SA 가 생기지 않는다(백엔드는 문서 유형으로 막지 않는다).
+- `RA` 는 고정 후결자(`POST_APPROVER_LOGINID`) 1명으로 항상 생긴다. `PA` 는 작성자가 후결자를 지정했을 때만 생긴다
+  (C가문·연구소 제품은 1명 이상 필수). MAP 삭제·ADI CD 변경에는 둘 다 없다.
 
 사용자가 "1구역/2구역/3구역"이라고 말하면 위 표(문서 유형이 명시되지 않았으면 **일반 경로** 기준)로 해석한다.
 

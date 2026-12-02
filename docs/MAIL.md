@@ -66,6 +66,19 @@ System R 이 AAA5(Map Option)·AAA6(MAP 목적 CLONE) 불일치로 **보류**하
 대상은 TE_R/P/J/O/E·MASTER 이고 PL 은 제외된다. VOC 를 뺀 **모든 의뢰서 메일**에 적용된다(§3.0).
 기본 상태는 **'전체 받기'**(`receive_all_mail=True`)라 설정을 건드리지 않은 사용자는 종전과 똑같이 모든 메일을 받는다.
 
+### 후결자 분리 — R 후결자(RA) / 제품 후결자(PA) (2026-12-01)
+고정 후결자(RFG 팀)와 작성자가 지정한 후결자(PL)를 agent 로 나눴다 — 고정 = `RA`(R 후결자), 지정 = `PA`(제품 후결자).
+상세는 `docs/APPROVAL.md` **Case N-2**.
+- **제목**: `[후결 요청] {제목}` 은 `agent='RA'` 일 때만(판정을 loginid 비교에서 agent 로 바꿈 — `_is_fixed_post_approver`·
+  `is_fixed_post_approver` 인자 삭제). `PA` 는 다른 개인 지정 메일과 같은 `[이름님] [결재 요청] {제목}`. 제목 문구 자체는 그대로다(사용자 결정).
+  본문 헤드라인은 둘 다 `후결 요청이 도착했습니다.`.
+- **결재 경로 카드 라벨**: `AGENT_LABEL` 에 `RA: R 후결자`·`PA: 제품 후결자`. `POST_APPROVER_FIXED_LABEL`(`RFG 후결`)·
+  `POST_APPROVER_EXTRA_LABEL`(`추가후결자`)은 삭제했다. 제품 후결자를 지정하지 않은 문서는 `제품 후결자` 행이 `해당없음`.
+- **수신자**: `post_approver_users()` = `fixed_post_approver_users()`(R 후결자) + `product_post_approver_users(document)`(제품 후결자).
+  반려 잔여 결재선 개인 수신자는 RA·PA 를 **각자 합의 여부로 따로** 판정한다. 철회 완료·중단 확정 개인 수신자(`_reached_stage_individual_emails`)와
+  팀 메일 제외 목록에 PA 를 넣었다. 결재선 상수(`ROUTE_AGENTS_DEFAULT`·`ROUTE_AGENTS_ONLY_MAP`·`ROUTE_DISPLAY_ORDER`)에 `PA` 추가.
+- 아래 2026-08·2026-09 항목의 '고정/추가 후결자' 설명은 당시 기록이다 — 지금은 위 규칙을 따른다.
+
 ### RA 제목 분기 + P 단계 통보 (2026-08)
 1. **RA(후결자) 제목 분기** — 고정 후결자(`settings.POST_APPROVER_LOGINID`)는 기존대로 `[후결 요청] {제목}`, 그 외 추가 후결자(C가문)는 다른 개인 지정 메일과 동일한 `[이름님] [결재 요청] {제목}` 형식으로 분리(§3 표, §3 "제목·본문 규칙").
 2. **`stage_arrival` 제목 접미사 삭제** — 모든 단계의 메일 제목에서 `- {단계라벨}` 접미사를 제거. 단계 구분은 본문 KPI 카드로만 표시.
@@ -261,7 +274,7 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 | stage_arrival | PL 검토 | 지정 PL **전원**(각 PL step의 `assignee.mail`, 다중 지정 시 각각 발송, 제목에 `[이름님]`, 2026-07 추가) |
 | stage_arrival | R | 담당자 지정 시 그 1명(제목에 `[이름님]`), **미지정(도착 시점)이면 TE_R 팀 전원** |
 | stage_arrival | RV(검토자) | 담당자 합의로 검토자 차례가 된 시점에 그 1명(제목에 `[이름님]`) |
-| stage_arrival | RA(후결자) | 병렬 진행 시작 시 후결자 각각에게 개별 발송. **고정 후결자**(`settings.POST_APPROVER_LOGINID`)는 제목 `[후결 요청]` 고정, **그 외(C가문 추가 후결자)**는 다른 개인 지정 메일과 동일하게 `[이름님] [결재 요청] {제목}` 형식(2026-08 변경) |
+| stage_arrival | RA(R 후결자)·PA(제품 후결자) | 병렬 진행 시작 시 후결자 각각에게 개별 발송. **R 후결자(RA, 고정 후결자)**는 제목 `[후결 요청]` 고정, **제품 후결자(PA)**는 다른 개인 지정 메일과 동일하게 `[이름님] [결재 요청] {제목}` 형식(2026-08 변경, 2026-12-01 agent 분리) |
 | stage_arrival | P | 담당자(claim) 지정 시 그 1명, 미지정 시 TE_P **팀 전원** |
 | stage_arrival | PV/EV(검토자, 2026-07) | `approve-step/`(agent P/E)에 `reviewer_loginids`를 함께 보낼 때 지정된 검토자 각각에게 개별 발송(제목에 `[이름님]`) — RV와 동일하게 담당자 합의와 같은 시점(같은 요청)에 발송된다 |
 | stage_arrival | J | 담당자(claim) 지정 시 그 1명, 미지정(도착 시점)이면 고정 주소 |
@@ -363,7 +376,7 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 
 | 이벤트 | 시점 | 수신자 |
 |---|---|---|
-| `withdraw_requested` | 철회 요청 접수 | **확인 대상 단계**의 담당자(assignee) 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**(`resolve_withdraw_target_recipients`). ⚠️ **통보처는 제외** — 확인 주체가 아니다. **(2026-11-22)** 확인 대상이 '이 문서에 한 번이라도 관여한 팀 전부'로 바뀌어, 이미 합의를 마친 PL·R 등도 이 메일을 받고, 대기중(어느 회차에서도 관여 안 함) 팀은 받지 않는다 — 그 팀은 철회가 확정되면 `withdraw_completed`(진행된 팀 통보)로 알게 된다. 관여 팀이 0팀이면 요청 메일 없이 바로 `withdraw_completed` 가 나간다 |
+| `withdraw_requested` | 철회 요청 접수 | **확인 대상 단계**의 담당자(assignee) 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**(`resolve_withdraw_target_recipients`). ⚠️ **통보처는 제외** — 확인 주체가 아니다. **(2026-11-22)** 확인 대상이 '이 문서에 한 번이라도 관여한 팀 전부'로 바뀌어, 이미 합의를 마친 PL·R 등도 이 메일을 받고, 대기중(어느 회차에서도 관여 안 함) 팀은 받지 않는다 — 그 팀은 철회가 확정되면 `withdraw_completed`(진행된 팀 통보)로 알게 된다. 관여 팀이 0팀이면 요청 메일 없이 바로 `withdraw_completed` 가 나간다. **(2026-11-30)** '관여'는 사람이 판정·관여한 흔적(담당자·처리자·`was_involved`)이 있는 단계만이다 — 변경 감지 자동 반려로만 찍힌 미선점 팀은 받지 않고, 내용 변경으로 대기중이 된 J/O 팀(담당자 없음)은 팀 전원이 받는다(`docs/APPROVAL.md` Case J) |
 | `withdraw_completed` | 철회 확정(문서 삭제 직전) · 즉시 삭제 경로 | 개인 수신자 메일 1통(① 상신 시 **지정된 PL 전원** ② **통보처 전원** ③ RA/SA 개인 담당자 ④ **작성자**) + **실제로 결재가 진행된 단계의 담당 팀별로 각각 별도 메일**(`resolve_withdraw_completed_recipients`) |
 | `withdraw_rejected` | 대상 단계가 철회 거부 | 철회를 **요청한 사람** + 의뢰서 **작성자** (분리 대상 아님) |
 | `withdraw_cancelled` | 요청자가 철회 요청 취소 | 요청 메일을 받았던 **확인 대상 단계**의 담당자(개인 수신자 메일)/팀(팀별로 각각 별도 메일) |
@@ -411,11 +424,12 @@ VOC 메일 본문에는 `FRONTEND_URL/voc?id={voc_id}` 형태의 직접 링크�
 | `pause_requested` | 중단 요청 접수 | ✅ **(2026-09 확장) 확인 대상 단계가 속한 구역 전체**(요청 시점 pending 단계 + 같은 구역에서 이미 합의를 마친 단계, `mailer._pause_zone_step_ids`) — 각 단계 담당자 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**. `resolve_withdraw_target_recipients()`를 그대로 재사용한다(withdraw_requested 와 동일 규칙). 확인 의무(`target_step_ids`) 자체는 여전히 pending 단계만이다 — 넓어진 건 메일 수신 범위뿐 |
 | `pause_confirmed` | 중단 확정(대상 단계 **전원 확인 완료**로 문서가 pause 로 전이되는 시점. **(2026-11-22)** 확인할 관여 팀이 0팀이라 요청 즉시 pause 되는 경우도 이 메일 1회만 나가고 `pause_requested` 는 없다) | 개인 수신자 메일 1통(**작성자** + 진행된 단계의 RA/SA 개인 담당자) + **실제로 결재가 진행된 단계의 담당 팀별로 각각 별도 메일**(`_reached_stage_team_groups` 재사용, withdraw_completed 와 동일 판정 기준). ⚠️ 부분 확인 시점에는 발송하지 않는다 — 대상 단계가 병렬이면 마지막 확인자가 확정시킬 때 1회만 나간다 |
 | `pause_rejected` | 대상 단계가 중단 거부 | 중단을 **요청한 사람** + 의뢰서 **작성자**(withdraw_rejected 와 동일 패턴, 분리 대상 아님) |
-| `pause_resumed` | 재개(작성자가 pause 문서를 under_review 로 되돌릴 때) | ✅ **(2026-09 확장) 재개 시점 pending 단계가 속한 구역 전체**(`pause_requested`와 동일한 `_pause_zone_step_ids`) — 담당자 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**. `resolve_withdraw_target_recipients()`를 그대로 재사용한다. 중단 중엔 결재가 막혀 구역 구성이 바뀌지 않으므로, 결과적으로 `pause_requested` 를 받았던 사람 전원이 재개 알림도 받는다 |
+| `pause_resumed` | 재개(작성자가 pause 문서를 under_review 로 되돌릴 때) | ✅ **(2026-09 확장) 재개 시점 pending 단계가 속한 구역 전체**(`pause_requested`와 동일한 `_pause_zone_step_ids`) — 담당자 1명이면 개인 수신자 메일에, 미배정 단계면 그 **담당 팀별로 각각 별도 메일**. `resolve_withdraw_target_recipients()`를 그대로 재사용한다. 중단 중엔 결재가 막혀 구역 구성이 바뀌지 않으므로, 결과적으로 `pause_requested` 를 받았던 사람 전원이 재개 알림도 받는다. **(2026-11-30)** 재개가 상태를 초기화하지 않으므로 같은 구역의 합의 팀도 받는다(재개 시 O 유지 제외 목록 `exclude_step_ids` 삭제). 담당자가 남아 있으면 그 사람 개인에게 간다. 본문: "결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. (합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)" |
 | `document_deleted` | `delete` 액션으로 의뢰서가 완전히 삭제되는 시점(삭제 **전**에 적재) | withdraw_completed 와 동일한 수신자 규칙(`resolve_withdraw_completed_recipients()` 재사용) — 개인 수신자 메일 1통(지정 PL 전원 + 통보처 전원 + RA/SA 개인 담당자 + 작성자) + 실제로 진행된 팀별로 각각 별도 메일. `_NO_LINK_EVENTS` 대상이라 딥링크 버튼을 싣지 않는다 |
 | `post_approver_removed` | `remove-post-approver` 로 (아직 합의하지 않은) 후결자가 제거되는 시점 | 제거된 후결자 **본인에게만** 개인화 메일 1통(제목에 `[이름님]`). step 삭제 **전에** `assignee`/`assignee_name` 을 미리 읽어 넘겨야 한다 — 삭제 후에는 조회할 수 없다 |
 
 ⚠️ **Validation System(`validation-system/`) / Partial Shot(`partial-shot/`) 값 변경은 메일을 보내지 않는다(2026-09 정책)**.
+단 **(2026-11-30)** Partial Shot 변경으로 이번 회차 **합의한 O 가 대기중으로 돌아가거나, O 생략 회차(Case U)에 O 단계가 새로 생기면** O팀에 일반 단계 도착 메일(`stage_arrival`, agent=O)을 보낸다 — 값 변경 알림이 아니라 다시 할 일이 생겼다는 알림이다. 재개 때 생긴 O 단계는 따로 보내지 않고 재개 알림(`pause_resumed`, 구역 전체)에 포함된다.
 Validation System 은 한때 `validation_system_changed` 이벤트로 작성자 + 지정 EV 전원 + 현재 E 단계에 메일을
 보냈으나, 이 이벤트(함수·이벤트 타입 등록·본문 분기)를 전부 제거했다 — 두 값 다 결재 화면(결재 현황/상세보기)
 에서만 확인한다.
@@ -451,7 +465,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 - **`stage_arrival` 제목은 모든 단계 공통으로 `{name_prefix}[결재 요청] {제목}` 형식**(2026-08부터 단계 접미사 `- {단계라벨}` 삭제). 단계 구분은 본문 KPI 카드의 "결재 단계" 타일로만 표시한다.
 - **개인 지정 메일의 제목**은 맨 앞에 `[{이름}님] `이 붙는다(`recipient_name` 인자) — **지정 PL 전원**(`submit`/`resubmit` 시점) + **R 담당자**(`assign-step/`으로 지정된 순간) + **검토자 전원(RV/PV/EV)** + **추가 후결자(RA, 2026-08 추가)**가 대상이다.
   ⚠️ **P/O/E는 도착 시점에 항상 미배정 상태**(검토중 방식이라 `_advance_to_parallel`이 담당자 없이 단계를 만든 뒤 그 자리에서 곧바로 팀 전체에 발송하고, 나중에 누가 검토중을 눌러도 그 시점엔 메일이 다시 나가지 않는다)라 **P/O/E 본인 도착 메일은 개인화 대상이 아무도 없고 항상 팀 전원 브로드캐스트**다. R도 지정 전(도착 시점) 팀 전원 브로드캐스트인 것은 동일.
-- **후결자(RA) 메일 제목**: 고정 후결자(`settings.POST_APPROVER_LOGINID`)는 `[후결 요청] {제목}` 고정 형식, 그 외(추가 후결자)는 위 공통 규칙대로 `[이름님] [결재 요청] {제목}` (2026-08 변경 — `mailer._is_fixed_post_approver()`가 `step.assignee.loginid`를 설정값과 비교해 판별).
+- **후결자 메일 제목**: R 후결자(`RA`)는 `[후결 요청] {제목}` 고정 형식, 제품 후결자(`PA`)는 위 공통 규칙대로 `[이름님] [결재 요청] {제목}` (2026-08 변경, 2026-12-01 부터 loginid 비교 대신 agent 로 판별).
 - **본문 링크는 해당 문서 상세로 딥링크**된다(`_detail_link`): 진행 중 이벤트(`stage_arrival`/`rejected`/`notify_submitted`)는 `{FRONTEND_URL}/approval?id={문서ID}`, 완료 관련 이벤트(`approved`/`notify_approved`)는 `{FRONTEND_URL}/history?id={문서ID}`(완료 문서는 결재현황 목록에서 빠지므로). 프론트(`ApprovalPage.tsx`/`HistoryPage.tsx`)가 `?id=` 쿼리를 감지해 목록과 무관하게 그 문서를 직접 조회 후 상세 모달을 자동으로 연다.
 
 ### 본문 디자인 — 히어로 헤더 + KPI 카드 (2026-07 개편)
@@ -509,6 +523,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
   단 검토자(`RV/PV/EV`)는 지정됐을 때만 생성되는 선택 단계라 **`해당없음`·`대기중` 행 모두 만들지 않는다**
   (지정하지 않은 것과 거치지 않는 것을 구분할 수 없고, 지정되지 않은 검토자를 예정 단계로 오해하게 된다).
 
+- ✅ **(2026-12-01) 후결자 분리**: 행 라벨은 agent 별 `R 후결자`(RA)·`제품 후결자`(PA)다(아래 2026-08·09 기록의 `RFG 후결`/`추가후결자` 상수는 삭제).
 - ✅ **(2026-08) 후결자 행 라벨 분리, (2026-09) 고정 후결자 라벨 변경**: 고정 후결자
   (`settings.POST_APPROVER_LOGINID`)는 RFG 팀 1명이라 단계명 **`RFG 후결`**(`POST_APPROVER_FIXED_LABEL`,
   2026-09 이전엔 `R`), PL 이 지정한 추가 후결자는 **`추가후결자`**(`POST_APPROVER_EXTRA_LABEL`)로
@@ -565,7 +580,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 | `request-pause` (중단 요청) | ✅ | `pause_requested`: 확인 대상 단계(개인 1통 + 미배정 팀별 각 1통), withdraw_requested 와 동일한 수신자 규칙(`resolve_withdraw_target_recipients`) 재사용(2026-09) |
 | `confirm-pause` (중단 확인) | 🟡 | 대상 단계 **전원 확인이 끝나 pause 로 확정될 때만** `pause_confirmed`(작성자 개인 1통 + 지금까지 진행된 팀별 각 1통). 부분 확인은 무메일(2026-09) |
 | `reject-pause` (중단 거부, 2026-08) | ✅ | `pause_rejected`: 중단 요청자 + 작성자(1통, withdraw_rejected 와 동일 패턴, 2026-09) |
-| `resume` (재개) | ✅ | `pause_resumed`: 재개 시점 pending 단계 담당자/팀(개인 1통 + 미배정 팀별 각 1통, 2026-09) |
+| `resume` (재개) | ✅ | `pause_resumed`: 재개 시점 pending 단계가 속한 구역 전체의 담당자/팀(개인 1통 + 미배정 팀별 각 1통, 2026-09). 2026-11-30 부터 합의 팀 포함·문구 변경 |
 | `cancel-pause` (중단 요청 취소) | ❌ | resume 과 수신자에게 전달할 메시지 성격이 겹친다고 판단해 2026-09 범위에서 제외 |
 | `peer-approve` (PL 합의) | 🟡 | 지정 PL **전원**이 합의해야 R 생성 + R에게 발송. 아직 미합의 PL이 있으면 이 합의는 무메일 |
 | `peer-reject` (PL 반려) | ✅ | rejected: 작성자 + 현재 회차 기합의자 전원 **+ 같은 회차의 미합의(pending) 나머지 지정 PL**(2026-07 추가) |
@@ -574,7 +589,7 @@ R·J 둘 다면 R 팀 1통 + J 팀 1통, 총 2통이 나가고 한 통에 섞이
 | `add-post-approver` (후결자 추가, 2026-07) | ✅ | 추가된 후결자에게 즉시 stage_arrival 발송(생성 시점과 동일). 고정 후결자와 중복 지정이 API에서 차단되므로 **이 경로는 항상 추가 후결자 형식**(`[이름님] [결재 요청] {제목}`, 2026-08 변경) |
 | `remove-post-approver` (후결자 제거) | ✅ | `post_approver_removed`: 제거된 후결자 본인에게만 개인화 메일 1통(제목에 `[이름님]`). step 삭제 **전에** assignee 정보를 먼저 읽어 넘긴다(2026-09) |
 | `validation-system` (Validation System 변경) | ❌ | 메일 없음 — `validation_system_changed` 이벤트를 완전히 제거했다(2026-09 정책 변경) |
-| `partial-shot` (Partial Shot 변경, 2026-09) | ❌ | 메일 없음 — validation-system 과 같은 정책 |
+| `partial-shot` (Partial Shot 변경, 2026-09) | 🟡 | 값 변경 메일 없음 — validation-system 과 같은 정책. 단 합의한 O 가 대기중으로 돌아가거나 O 생략 회차에 O 단계가 생기면 O팀 `stage_arrival`(2026-11-30) |
 | VOC 등록 / 댓글 | ✅ | §2 참고 |
 | `direct-approve` (MASTER 이력 바로 등록) | ❌ | 실제 결재를 진행하지 않고 과거 완료 기록만 남기는 기능이라 2026-09 에도 범위에서 제외(코드 주석에 의도적 설계로 명시) |
 

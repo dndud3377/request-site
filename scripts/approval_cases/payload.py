@@ -116,9 +116,9 @@ def _oayer_rows(combo, row_limit=3):
     return rows
 
 
-# claude 수정 (2026-11-16): 화면 '다음'·'상신'과 같이 키워드 행을 ST X + 미진행으로 바꾼다(제품 이름·STEP·ID 비움)
+# claude 수정 (2026-11-28): 화면 '다음'·'상신'과 같이 키워드 행을 ST X + 미진행으로 바꾼다(제품 이름·STEP·ID 비움) — 프론트 함수 참조를 applyNpRules 로 갱신
 def _apply_np_keywords(rows, words, has_item_id):
-    """SD·PP 가 키워드를 포함한 행을 ST 'X' + 요청 기준 '미진행'으로 바꾼다 — 프론트 index.tsx applyNpKeyword 와 같다."""
+    """SD·PP 가 키워드를 포함한 행을 ST 'X' + 요청 기준 '미진행'으로 바꾼다 — 프론트 index.tsx applyNpRules 와 같다."""
     for row in rows:
         if matches_np_keyword(words, row.get('sd'), row.get('pp')):
             row.update({'st': ST_X, 'new_or_copy': NOC_NOT_PROCEEDING, 'product_name': '', 'step': ''})
@@ -185,6 +185,7 @@ def build_document(combo, requester, *,
         _apply_np_keywords(jayer, combo.np_keywords['J'], has_item_id=True)
         _apply_np_keywords(oayer, combo.np_keywords['O'], has_item_id=False)
 
+    # claude 수정 (2026-11-30): 화면 저장 형식처럼 flow_chart 를 빈 목록으로 넣는다 — 없으면 러너가 만든 문서를 편집 화면에서 열 때 flow_chart.map 에서 멈춘다
     detail = {
         'request_purpose': request_purpose,
         'other_purpose': list(other_purpose),
@@ -200,6 +201,7 @@ def build_document(combo, requester, *,
         'sales_agreers': [{'loginid': u['loginid'], 'name': u.get('name', '')} for u in sales_agreers],
         'post_approvers': [{'loginid': u['loginid'], 'name': u.get('name', '')} for u in post_approvers],
         'notifiers': [{'loginid': u['loginid'], 'name': u.get('name', '')} for u in notifiers],
+        'flow_chart': [],
         'customer_name': '결재 경우의 수 검증',
         'customer_requirement': '개발환경 케이스 러너가 생성한 의뢰서',
     }
