@@ -41,7 +41,7 @@ DB 백업은 이 작업의 범위가 아니다(2026-11-28 사용자 결정 — �
 
 `nginx/access-*.log` (log_format `archive` = 기존 `main` + `rt=<초>`):
 ```
-10.1.2.3 - - [28/Nov/2026:06:24:36 +0000] "POST /api/documents/ HTTP/1.1" 201 512 "-" "Mozilla/5.0 ..." rt=0.087
+10.1.2.3 - - [28/Nov/2026:15:24:36 +0900] "POST /api/documents/ HTTP/1.1" 201 512 "-" "Mozilla/5.0 ..." rt=0.087
 ```
 
 ### 1.2 시각 기준 (주의)
@@ -49,7 +49,10 @@ DB 백업은 이 작업의 범위가 아니다(2026-11-28 사용자 결정 — �
 | 로그 | 시각·파일 날짜 기준 |
 |---|---|
 | `app`·`request` | **KST** — backend 이미지가 `TZ=Asia/Seoul`(`backend/Dockerfile`) |
-| `nginx/access` | **UTC**(`+0000`) — nginx 컨테이너에 TZ 설정이 없다. 파일 날짜도 UTC 라 KST 09:00 에 다음 날 파일로 넘어간다 |
+| `nginx/access` | **KST**(`+0900`) — `docker-compose.yml` nginx 서비스의 `TZ=Asia/Seoul`(2026-12-02 사용자 결정) |
+
+- 2026-12-02 이전에 만들어진 nginx 파일은 UTC(`+0000`) 기준이다. 그 파일은 날짜가 KST 09:00 에 넘어갔다.
+- nginx `error_log`(`docker logs request_nginx`)의 시각도 함께 KST 로 바뀐다.
 
 ## 2. 찾는 방법 (운영 서버에서)
 
@@ -69,10 +72,24 @@ grep -hE " DELETE | POST /api/documents/[0-9]+/(delete|withdraw|confirm-withdraw
 grep -h -A 30 " ERROR " logs/app-*.log
 grep -h "\[DELETE_STALE_DRAFT\]\|\[WITHDRAW_DOCUMENT\]" logs/app-*.log
 
+# 공유 J/O 필터 저장으로 내용이 바뀐 의뢰서 (문서 URL 이 아니라 필터 저장으로 바뀐다)
+grep -h "\[LAYER_FILTER_APPLY\].* doc=1234 " logs/app-*.log
+
 # 5xx 응답 / 느린 요청(2초 이상) — nginx
 awk '$9 >= 500' logs/nginx/access-*.log
 grep -hE "rt=([2-9]|[0-9]{2,})\." logs/nginx/access-*.log
 ```
+
+### 2.1 문서 URL 을 거치지 않고 의뢰서가 바뀌는 경로
+
+`grep "/api/documents/1234/"` 로 찾을 수 없는 변경이다. 이 경로들은 별도로 서버 로그를 남긴다.
+
+| 경로 | 앱 로그 태그 | 내용 |
+|---|---|---|
+| 공유 J/O 필터 추가·수정 저장(`POST/PATCH /api/layer-filter-sets/`) — 진행 중 의뢰서에 일괄 적용(`docs/APPROVAL.md` §12-3) | `[LAYER_FILTER_APPLY]` (2026-12-02) | 바뀐 문서마다 1줄: `user=<loginid> table=<J|O> doc=<id> rows=<바뀐 행 수> nos=[<표의 1부터 행 번호>]` |
+| 마스터 DB 변경 감지 자동 반려(scheduler) | `[layer_drift]` | `문서 <id> 자동 반려 완료 — <n>건` |
+| System R 판정(scheduler) | `[system_r]` | `문서 <id> System R <결과> — <사유>` |
+| 오래된 임시저장 자동 삭제(scheduler) | `[DELETE_STALE_DRAFT]` | 삭제한 문서 id·제목·작성자·마지막 저장일 |
 
 ## 3. 구현
 
@@ -159,13 +176,23 @@ docker logs --since 24h request_scheduler 2>&1 | wc -c
 ## 5. 남지 않는 것 (알려진 한계)
 
 - **gunicorn 자체 로그**(워커 타임아웃 `WORKER TIMEOUT`, 워커 재시작 등)는 Django 로깅을 거치지 않는다.
-  그래서 파일에 남지 않고 `docker logs request_backend` 에만 있다.
+  그래서 파일에 남지 않고 `docker logs request_backend` 에만 있다. 시간 초과로 실패한 요청은 nginx 로그의
+  `502`/`504` 와 `rt=` 값(120초 근처)으로 간접 확인한다. (2026-12-02 사용자 결정 — 지금은 기록만 하고, 필요해지면 추가)
 - MySQL 로그, 프론트엔드(브라우저) 오류.
 - 쓰기 요청의 본문(무엇을 어떤 값으로 바꿨는지).
 - 개발환경(10011) — 적용하지 않음(사용자 결정).
+
+### 5.1 미결정: 인증 로그 3줄
+
+API 요청마다 `api.authentication` 이 INFO 로 3줄(`Cookie token exists` / `Token payload username` / `User found`)을 남긴다.
+앱 로그의 대부분이고 전체 용량의 약 40% 다(§4.5). DEBUG 로 낮출지는 **배포 후 하루치 파일 크기를 보고 정한다**(2026-12-02 사용자 결정).
+낮추더라도 쓰기 요청의 요청자는 `request` 로그에 남는다. 다만 조회(GET) 요청의 요청자는 nginx 로그의 IP 로만 남게 된다.
 
 ## 6. 테스트
 
 - `api/tests.py::OperationLogFilesTest`: 날짜별 파일 전환, 핸들러 2개 동시 기록, 30일 삭제(하위 폴더·비대상 파일),
   `LOG_DIR` 없을 때 무동작, `LOG_DIR` 설정 시 app·request 파일 분리(하위 프로세스로 Django 기동), 정리 잡 등록(운영만 03:10)
 - `api/tests.py::RequestLogMiddlewareTest`: 로그인 사용자 loginid·경로·응답코드 기록, 비로그인 `-`, GET 미기록
+- `api/tests.py::LayerFilterSetTest::test_apply_logs_each_changed_document`: 공유 필터 저장 시 바뀐 문서마다
+  `[LAYER_FILTER_APPLY]` 1줄(loginid·표·문서·행 수·행 번호), 바뀌지 않은 문서는 미기록
+- nginx 한국 시간: 이미지 빌드 후 `TZ=Asia/Seoul` 로 실행해 `access-2026-12-02.log` 에 `+0900` 기록 확인(2026-12-02 수동 검증)
