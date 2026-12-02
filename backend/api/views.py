@@ -4924,10 +4924,17 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
         남는다 — 공유 필터는 항상 전부 적용되는 규칙이므로 저장할 때마다 전체를 다시 확인한다(사용자 결정 2026-11-28).
         """
         words_list = list(LayerFilterSet.objects.filter(table=table).values_list('words', flat=True))
-        changes = self._collect_changes(table, words_list, lock=True)
-        for doc, data, _count, _rows in changes:
+        # claude 수정 (2026-12-02): 바뀐 문서마다 서버 로그를 남긴다 — 문서 URL 이 아닌 필터 저장으로 내용이 바뀌어
+        # 문서 id 로 로그를 찾을 수 없었다(docs/LOGGING.md). 바뀐 행 번호를 남기려고 details=True 로 계산한다.
+        changes = self._collect_changes(table, words_list, lock=True, details=True)
+        loginid = getattr(self.request.user, 'loginid', '') or '-'
+        for doc, data, count, changed_rows in changes:
             doc.additional_notes = json.dumps(data, ensure_ascii=False)
             doc.save(update_fields=['additional_notes'])
+            logging.getLogger(__name__).info(
+                "[LAYER_FILTER_APPLY] user=%s table=%s doc=%s rows=%s nos=%s",
+                loginid, table, doc.pk, count, [r['no'] for r in changed_rows],
+            )
         return {'document_count': len(changes), 'row_count': sum(c for _d, _data, c, _r in changes)}
 
     @transaction.atomic
