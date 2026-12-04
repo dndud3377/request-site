@@ -109,7 +109,7 @@ DEV_ALLOWED_IPS=10.1.2.3,10.1.2.4      # 단일 IPv4, 쉼표 구분
 ```bash
 # 1) .env.dev 의 DEV_ALLOWED_IPS 수정
 # 2) nginx 만 재생성 (restart 로는 .env.dev 를 다시 읽지 않는다)
-docker compose -f docker-compose.dev.yml up -d nginx
+docker compose -p request-dev -f docker-compose.dev.yml up -d nginx
 # 3) 반영 확인 — 허용 IP 목록이 출력된다
 docker logs --tail 20 request_nginx_dev
 # 거부된 접속 확인
@@ -122,13 +122,23 @@ IP 는 사람이 아니라 PC 단위이므로, 인원이 빠지거나 PC 를 교
 
 ### DB 동기화 (운영 → 개발)
 
-`scripts/deploy/deploy.sh dev` 는 DB 를 복사하지 않는다(배포와 분리, 2026-12-04). 운영 데이터를 다시 받아야 할 때만 따로 실행한다:
+`scripts/deploy/deploy.sh dev` 를 실행할 때마다 그 시점의 운영 DB 를 개발 DB 로 복사한다(종전 `up --build` 와 같음).
 
-```bash
-docker compose -f docker-compose.dev.yml up db-sync
+```
+scripts/deploy/deploy.sh dev
+  ↓
+[db-sync] requestdb → requestdb_dev 복사   (.env.dev 의 SKIP_DB_SYNC=true 면 건너뜀)
+  ↓ 완료 후
+migrate + create_users + seed_lines → 새 색 기동 → 전환
 ```
 
-`.env.dev` 의 `SKIP_DB_SYNC=true` 이면 DB 생성만 하고 데이터 복사는 건너뛴다.
+복사하는 동안 개발 화면이 잠깐 불안정할 수 있다(종전과 같음). 배포 없이 복사만 하려면:
+
+```bash
+docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync
+```
+
+상세: [docs/DEPLOY.md](docs/DEPLOY.md) §7
 
 ---
 
@@ -252,11 +262,14 @@ request-site/
 ## Admin
 
 ```bash
-# 운영
-docker compose exec backend python manage.py createsuperuser
+# 지금 서비스 중인 색(blue|green) 확인 — '활성 색: …' 줄
+cat nginx/upstream/prod/active.conf   # 개발: nginx/upstream/dev/active.conf
+
+# 운영 (활성 색이 green 이면 backend-green)
+docker compose -p request exec backend-blue python manage.py createsuperuser
 
 # 개발
-docker compose -f docker-compose.dev.yml exec backend python manage.py createsuperuser
+docker compose -p request-dev -f docker-compose.dev.yml exec backend-blue python manage.py createsuperuser
 ```
 
 Admin 접속: `http(s)://<주소>/admin/`

@@ -18,7 +18,7 @@
 
    ```bash
    # scripts/deploy/deploy.sh dev 가 배포마다 실행한다(2026-12-04 무중단 배포 — 종전 request_backend_dev 컨테이너 없음).
-   docker compose -f docker-compose.dev.yml run --rm --no-deps backend-blue python manage.py create_users
+   docker compose -p request-dev -f docker-compose.dev.yml run --rm --no-deps backend-blue python manage.py create_users
    ```
 
    `create_users` 가 만드는 시드 계정(전부 `@company.com`):

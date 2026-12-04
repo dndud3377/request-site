@@ -78,8 +78,8 @@ services:
       timeout: 5s
       retries: 5
 
-  # claude 수정 (2026-12-04): 무중단 배포 — deploy.sh dev 는 이 서비스를 돌리지 않는다(운영 → 개발 데이터 복사는 배포와 분리).
-  # 다시 복사하려면: docker compose -f docker-compose.dev.yml up db-sync  (docs/DEPLOY.md)
+  # claude 수정 (2026-12-04): deploy.sh dev 가 배포마다 마이그레이션 직전에 이 서비스를 실행한다(종전 up --build 와 같이 운영 데이터를 가져온다).
+  # 배포 없이 복사만: docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync  (docs/DEPLOY.md §7)
   db-sync:
     image: ${CONTAINER_IMAGE}
     env_file:
@@ -149,8 +149,8 @@ services:
     restart: unless-stopped
     ports:
       - "10011:80"
-    # claude 수정 (2026-11-22): 개발 서버 접근 제한 — .env.dev 의 DEV_ALLOWED_IPS 로 허용 목록을 만든 뒤 nginx 를 띄운다.
-    # 값이 비었거나 형식이 틀리면 nginx 가 뜨지 않는다. 목록 변경 반영: docker compose -f docker-compose.dev.yml up -d nginx
+    # claude 수정 (2026-12-04): 반영 명령에 -p request-dev 추가. 최초(2026-11-22): 개발 서버 접근 제한 — .env.dev 의 DEV_ALLOWED_IPS 로 허용 목록을 만든 뒤 nginx 를 띄운다.
+    # 값이 비었거나 형식이 틀리면 nginx 가 뜨지 않는다. 목록 변경 반영: docker compose -p request-dev -f docker-compose.dev.yml up -d nginx
     env_file:
       - .env.dev
     entrypoint: ["/bin/sh", "/etc/nginx/site/dev-allowlist.sh"]

@@ -1,11 +1,11 @@
 #!/bin/sh
-# claude 수정 (2026-11-22): 개발 서버 접근 제한 — .env.dev 의 DEV_ALLOWED_IPS 로 nginx 허용 목록을 만든 뒤 nginx 를 띄운다.
+# claude 수정 (2026-12-04): 반영 명령에 -p request-dev 추가(개발 compose 프로젝트 이름). 최초(2026-11-22): 개발 서버 접근 제한 — .env.dev 의 DEV_ALLOWED_IPS 로 nginx 허용 목록을 만든 뒤 nginx 를 띄운다.
 #
 # - 허용 목록에 없는 출발 주소($remote_addr)는 모든 경로(/, /api/, /admin/, /media/)에서 403.
 # - 단일 IPv4 만 받는다. 값이 비었거나 형식이 틀리면(대역 표기·0.0.0.0·중복·빈 항목 포함)
 #   nginx 를 띄우지 않는다(fail-closed) — 오타 하나로 전원에게 열리는 것보다 아무도 못 들어오는 쪽이 낫다.
 # - 목록을 바꾼 뒤 반영(restart 로는 .env.dev 를 다시 읽지 않는다):
-#     docker compose -f docker-compose.dev.yml up -d nginx
+#     docker compose -p request-dev -f docker-compose.dev.yml up -d nginx
 #
 # 사용: docker-compose.dev.yml 의 nginx entrypoint. 인자로 받은 명령(nginx -g 'daemon off;')을 마지막에 exec 한다.
 set -eu
@@ -20,7 +20,7 @@ FORBIDDEN_IP='0.0.0.0'
 
 fail() {
     echo "$LOG_PREFIX 기동 거부: $1" >&2
-    echo "$LOG_PREFIX .env.dev 의 DEV_ALLOWED_IPS 를 고친 뒤 'docker compose -f docker-compose.dev.yml up -d nginx' 로 다시 띄우세요." >&2
+    echo "$LOG_PREFIX .env.dev 의 DEV_ALLOWED_IPS 를 고친 뒤 'docker compose -p request-dev -f docker-compose.dev.yml up -d nginx' 로 다시 띄우세요." >&2
     exit 1
 }
 

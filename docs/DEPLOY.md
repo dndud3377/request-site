@@ -26,7 +26,7 @@
 | 단계 | 내용 | 실패하면 |
 |---|---|---|
 | 1 | 활성 색의 **반대 색**으로 `backend-<색>`·`frontend-<색>` 이미지 빌드. `BUILD_ID`(커밋 해시-시각)를 프론트 빌드에 넣는다 | 중단 — 서비스 영향 없음 |
-| 2 | DB healthy 확인 → 새 이미지로 `migrate` · `create_users` · `seed_lines`(운영은 `collectstatic` 도) 1회 실행 | 중단 — 서비스 영향 없음(단 이미 적용된 마이그레이션은 남는다 → §5) |
+| 2 | DB healthy 확인 → **(개발만) 운영 → 개발 DB 복사(`db-sync`, §7)** → 새 이미지로 `migrate` · `create_users` · `seed_lines`(운영은 `collectstatic` 도) 1회 실행 | 중단 — 서비스 영향 없음(단 이미 적용된 마이그레이션은 남는다 → §5) |
 | 3 | 새 색 컨테이너 기동 → Docker healthcheck 가 `healthy` 가 될 때까지 대기(기본 180초, `DEPLOY_HEALTH_TIMEOUT_SEC` 로 조정) | 중단 — **nginx 는 그대로 이전 색**. 새 색 로그 50줄 출력 |
 | 4 | `active.conf` 를 새 색으로 바꾸고 `nginx -t` → `nginx -s reload` | `nginx -t` 실패 시 이전 파일로 되돌리고 중단 |
 | 5 | 스케줄러를 새 색 이미지(`:active` 태그)로 재시작 | — |
@@ -54,7 +54,7 @@
 - **개발은 소스 마운트(`./backend:/app`)를 없앴다**(사용자 결정 2026-12-04). 서버에서 코드를 고쳐도 `deploy.sh dev` 를 돌려야 반영된다.
   업로드 파일은 종전 위치(`./backend/media`)를 두 색이 함께 쓴다.
 - nginx conf(`nginx/*.conf`)를 고치면 다음 배포·롤백의 reload 때 반영된다. 바로 반영하려면:
-  `docker compose exec nginx nginx -c /etc/nginx/site/nginx.conf -s reload` (개발: `-f docker-compose.dev.yml … nginx.dev.conf`)
+  `docker compose -p request exec nginx nginx -c /etc/nginx/site/nginx.conf -s reload` (개발: `-p request-dev -f docker-compose.dev.yml … nginx.dev.conf`)
 
 ## 4. 최초 전환 절차 (서버마다 1회)
 
@@ -105,18 +105,31 @@ docker rm -f request_backend_dev request_frontend_dev
 - `frontend/nginx-frontend.conf`: `index.html` 은 `no-cache`, `version.json` 은 `no-store`. 해시가 붙은 js/css 는 1년 캐시 유지.
 - 백엔드 변경은 전환 직후 다음 API 호출부터 바로 적용된다(새로고침 불필요).
 
-## 7. 개발 DB 재동기화
+## 7. 개발 DB 동기화 (운영 → 개발)
 
-`deploy.sh dev` 는 `db-sync`(운영 → 개발 데이터 복사)를 돌리지 않는다. 복사가 필요할 때만 따로 실행한다(복사 중에는 개발 화면 데이터가 비거나 섞여 보일 수 있다):
+`deploy.sh dev` 는 **배포마다** 마이그레이션 직전에 `db-sync` 를 실행해 그 시점의 운영 데이터를 개발 DB 로 복사한다
+(종전 `docker compose … up --build` 와 같은 동작 — 사용자 요청으로 2026-12-04 복원).
+
+- `.env.dev` 의 `SKIP_DB_SYNC=true` 이면 DB 생성만 하고 복사는 건너뛴다(개발 중 만든 데이터를 유지하고 싶을 때).
+- 복사 대상에서 `django_apscheduler_djangojob`·`django_apscheduler_djangojobexecution` 은 제외한다(종전과 같음).
+- **복사하는 동안 개발 사이트는 무중단이 아니다.** 덤프는 테이블마다 지우고 다시 넣는데, 그동안 활성 색이 같은 DB 로 서비스하므로
+  개발 화면에서 오류·빈 목록이 잠깐 보일 수 있다. 개발에만 있는 마이그레이션이 있으면 복사 직후 마이그레이션 전까지도 오류가 날 수 있다.
+  종전에도 같았다(그때는 backend 자체가 내려가 있었다). 소요 시간은 운영 DB 크기에 달려 있다.
+- 복사가 실패하면(운영 DB 접속 불가 등) 배포를 중단하고 **전환하지 않는다.** 실패 지점에 따라 개발 DB 가 일부만 복사됐을 수 있다.
+- 배포 없이 복사만 하려면:
 
 ```bash
-docker compose -f docker-compose.dev.yml up db-sync
+docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync
 ```
 
 ## 8. 주의사항
 
-- **Compose 프로젝트 이름**: 스크립트는 저장소 루트를 `--project-directory` 로 쓰므로, 종전처럼 루트에서 `docker compose` 를 친 것과 같은 프로젝트(디렉터리 이름)다.
-  `COMPOSE_PROJECT_NAME` 을 써 왔다면 스크립트 실행 때도 같은 값을 환경변수로 준다(다르면 볼륨 이름이 달라져 DB 가 빈 것처럼 보인다).
+- **Compose 프로젝트 이름 (2026-12-04 고정)**: 스크립트는 그동안 써 온 이름을 기본으로 쓴다 — 운영 `request`, 개발 `request-dev`
+  (`scripts/deploy/lib.sh` 의 `PROD_PROJECT_NAME`·`DEV_PROJECT_NAME`). 볼륨 이름(`request_mysql_data`, `request-dev_mysql_dev_data`)이 여기에 달려 있다.
+  다른 이름을 써야 하면 `COMPOSE_PROJECT_NAME=<이름> scripts/deploy/deploy.sh …` 로 주면 그 값이 우선한다. 실행 첫 줄에 `compose 프로젝트=…` 가 찍힌다.
+  - 스크립트 밖에서 직접 `docker compose` 를 칠 때는 종전처럼 `-p request` / `-p request-dev` 를 붙인다.
+    `.env.dev` 에 `COMPOSE_PROJECT_NAME` 을 넣어도 소용없다 — compose 는 프로젝트 이름·`${…}` 치환을 실행 폴더의 `.env` 에서만 읽는다(`.env.dev` 는 개발 컨테이너 안 환경변수용).
+  - 리허설(한 폴더에서 종전 방식 `--project-name request`/`request-dev` 로 띄운 뒤 환경변수 없이 새 스크립트 실행): 두 환경 모두 기존 DB 볼륨·데이터를 그대로 이어받고 새 볼륨은 생기지 않았다.
 - **헬스체크는 "기동·DB 연결"만 본다.** 설정 오류(예: `ALLOWED_HOSTS` 에 실제 접속 호스트 누락)는 healthy 로 통과할 수 있다 → 배포 직후 화면 확인, 이상하면 즉시 `rollback.sh`.
 - **keep-alive 경합**: reload 순간 쉬고 있던 keep-alive 연결을 nginx 가 닫는다. Chromium 은 이 경우 자동 재전송해 실패 0건이었지만,
   재시도하지 않는 단순 HTTP 클라이언트(스크립트 등)는 1~4건 `RemoteDisconnected` 를 볼 수 있다(리허설 실측).
@@ -137,4 +150,5 @@ docker compose -f docker-compose.dev.yml up db-sync
 | 운영 배포 green→blue | Python 12,831건 중 실패 1 / **Chromium 10,755건(GET·POST) 실패 0** |
 | 새 색 기동 실패 | 배포 중단(exit 1), **전환 안 함, 실패 0건** |
 | 개발 배포 blue→green | 17,557건 중 **실패 0**, IP 허용 목록(403)·업로드 폴더 공유 유지 |
+| 개발 배포 + 운영 데이터 복사 | 가짜 운영 DB 의 표식 값이 배포마다 개발 DB 로 복사됨. `SKIP_DB_SYNC=true` 면 건너뜀. 운영 DB 접속 불가 시 배포 중단·전환 안 함(exit 1). ※ 대역 backend 는 DB 를 읽지 않아 복사 중 실제 화면 영향은 확인하지 못함 |
 | reload 후 `history.state` | Chromium 에서 `{usr:{editDocId:7}}` 유지 확인 |

@@ -8,6 +8,9 @@ readonly HEALTH_TIMEOUT_SEC="${DEPLOY_HEALTH_TIMEOUT_SEC:-180}"
 readonly HEALTH_POLL_SEC=2
 readonly NGINX_START_WAIT_SEC=3
 readonly DEFAULT_COLOR=blue
+# 그동안 써 온 docker compose --project-name 값. 볼륨 이름(<프로젝트>_mysql_data 등)이 여기에 달려 있다.
+readonly PROD_PROJECT_NAME=request
+readonly DEV_PROJECT_NAME=request-dev
 ROOT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 readonly ROOT_DIR
 
@@ -15,6 +18,7 @@ log() { echo "[deploy $(date '+%H:%M:%S')] $*"; }
 die() { echo "[deploy] 중단: $*" >&2; exit 1; }
 
 # 환경별 값을 정한다. $1 = prod | dev
+# claude 수정 (2026-12-04): compose 프로젝트 이름 기본값 추가 — 운영 request / 개발 request-dev. COMPOSE_PROJECT_NAME 을 주면 그 값이 우선한다.
 # shellcheck disable=SC2034  # 여기서 정한 값은 deploy.sh / rollback.sh 가 쓴다
 init_env() {
     ENV_NAME="${1:-}"
@@ -23,6 +27,7 @@ init_env() {
             COMPOSE_FILE_NAME=docker-compose.yml
             NGINX_CONF=/etc/nginx/site/nginx.conf
             BACKEND_IMAGE=request-site-backend
+            DEFAULT_PROJECT_NAME=$PROD_PROJECT_NAME
             # 종전 backend 기동 명령에서 옮겨 온 단계(마이그레이션·시드·정적파일)
             INIT_CMD='python manage.py wait_for_db && python manage.py migrate --noinput && python manage.py create_users && python manage.py seed_lines && python manage.py collectstatic --noinput'
             ;;
@@ -30,6 +35,7 @@ init_env() {
             COMPOSE_FILE_NAME=docker-compose.dev.yml
             NGINX_CONF=/etc/nginx/site/nginx.dev.conf
             BACKEND_IMAGE=request-site-backend-dev
+            DEFAULT_PROJECT_NAME=$DEV_PROJECT_NAME
             INIT_CMD='python manage.py wait_for_db && python manage.py migrate --noinput && python manage.py create_users && python manage.py seed_lines'
             ;;
         *)
@@ -38,11 +44,13 @@ init_env() {
     esac
     UPSTREAM_DIR="$ROOT_DIR/nginx/upstream/$ENV_NAME"
     ACTIVE_FILE="$UPSTREAM_DIR/active.conf"
+    PROJECT_NAME="${COMPOSE_PROJECT_NAME:-$DEFAULT_PROJECT_NAME}"
     mkdir -p "$UPSTREAM_DIR"
+    log "compose 프로젝트=$PROJECT_NAME"
 }
 
 compose() {
-    docker compose --project-directory "$ROOT_DIR" -f "$ROOT_DIR/$COMPOSE_FILE_NAME" "$@"
+    docker compose --project-name "$PROJECT_NAME" --project-directory "$ROOT_DIR" -f "$ROOT_DIR/$COMPOSE_FILE_NAME" "$@"
 }
 
 # 같은 환경에서 배포·롤백이 동시에 돌지 않게 막는다.
