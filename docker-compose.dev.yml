@@ -1,3 +1,67 @@
+# claude 수정 (2026-12-04): 무중단 배포 — 운영과 같은 blue/green 구조. 공통 부분을 x- 확장 필드로 묶었다. 상세: docs/DEPLOY.md
+# 소스 마운트(./backend:/app)는 없앴다 — 마운트하면 git pull 순간 두 색이 모두 새 코드로 재시작돼 무중단이 깨진다.
+# 코드 반영은 scripts/deploy/deploy.sh dev 로만 한다. 업로드 파일은 종전 위치(./backend/media)를 그대로 두 색이 함께 쓴다.
+x-backend-service: &backend-service
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+    args:
+      IMAGE_PATH: ${IMAGE_PATH}
+      PIP_INDEX_URL: ${PIP_INDEX_URL}
+      PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST}
+      BIGDATA_INDEX_URL: ${BIGDATA_INDEX_URL}
+      BIGDATA_TRUSTED_HOST: ${BIGDATA_TRUSTED_HOST}
+      ODBC_DRIVER_URL: ${ODBC_DRIVER_URL}
+      ODBC_DRIVER_FILENAME: ${ODBC_DRIVER_FILENAME}
+  restart: unless-stopped
+  # claude 수정 (2026-11-22): 8001 호스트 포트 공개 제거 — nginx(10011, IP 허용 목록)를 거치지 않는 직접 접속 경로를 막는다
+  env_file:
+    - .env.dev
+  environment:
+    - DJANGO_SETTINGS_MODULE=config.settings.development
+    - AUTH_MODE=dev
+    - DEBUG=True
+    - SKIP_SCHEDULER=true
+  volumes:
+    - ./backend/media:/app/media
+  depends_on:
+    db-sync:
+      condition: service_completed_successfully
+  # /api/health/ 는 컨테이너 안 루프백 접속만 받는다. Host 는 ALLOWED_HOSTS 의 첫 값(비었거나 '*'·'.도메인' 형태면 localhost).
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - >-
+        H=$${ALLOWED_HOSTS:-localhost}; H=$${H%%,*};
+        case "$$H" in ''|'*'|.*) H=localhost;; esac;
+        curl -fsS -m 5 -o /dev/null -H "Host: $$H" http://127.0.0.1:8000/api/health/
+    interval: 5s
+    timeout: 6s
+    retries: 3
+    start_period: 60s
+  # 마이그레이션·create_users·seed_lines 는 배포 스크립트가 담당한다.
+  command: >
+    sh -c "python manage.py wait_for_db &&
+           python manage.py runserver 0.0.0.0:8000"
+
+x-frontend-service: &frontend-service
+  build:
+    context: ./frontend
+    dockerfile: Dockerfile
+    args:
+      IMAGE_PATH: ${IMAGE_PATH}
+      NPM_REGISTRY_URL: ${NPM_REGISTRY_URL}
+      REACT_APP_AUTH_MODE: "dev"
+      # 배포 스크립트가 넘기는 빌드 식별자. 화면이 새 버전을 감지하는 데 쓴다(비면 감지하지 않는다).
+      BUILD_ID: ${BUILD_ID:-}
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/version.json"]
+    interval: 5s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+
 services:
   db:
     image: ${CONTAINER_IMAGE}
@@ -14,6 +78,8 @@ services:
       timeout: 5s
       retries: 5
 
+  # claude 수정 (2026-12-04): 무중단 배포 — deploy.sh dev 는 이 서비스를 돌리지 않는다(운영 → 개발 데이터 복사는 배포와 분리).
+  # 다시 복사하려면: docker compose -f docker-compose.dev.yml up db-sync  (docs/DEPLOY.md)
   db-sync:
     image: ${CONTAINER_IMAGE}
     env_file:
@@ -37,45 +103,20 @@ services:
       "
     restart: "no"
 
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        IMAGE_PATH: ${IMAGE_PATH}
-        PIP_INDEX_URL: ${PIP_INDEX_URL}
-        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST}
-        BIGDATA_INDEX_URL: ${BIGDATA_INDEX_URL}
-        BIGDATA_TRUSTED_HOST: ${BIGDATA_TRUSTED_HOST}
-        ODBC_DRIVER_URL: ${ODBC_DRIVER_URL}
-        ODBC_DRIVER_FILENAME: ${ODBC_DRIVER_FILENAME}
-    image: request-site-backend-dev:latest
-    container_name: request_backend_dev
-    restart: unless-stopped
-    # claude 수정 (2026-11-22): 8001 호스트 포트 공개 제거 — nginx(10011, IP 허용 목록)를 거치지 않는 직접 접속 경로를 막는다
-    env_file:
-      - .env.dev
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.development
-      - AUTH_MODE=dev
-      - DEBUG=True
-      - SKIP_SCHEDULER=true
-    volumes:
-      - ./backend:/app
-    depends_on:
-      db-sync:
-        condition: service_completed_successfully
-    command: >
-      sh -c "python manage.py wait_for_db &&
-             python manage.py migrate --noinput &&
-             python manage.py create_users &&
-             python manage.py seed_lines &&
-             python manage.py runserver 0.0.0.0:8000"
+  backend-blue:
+    <<: *backend-service
+    image: request-site-backend-dev:blue
+
+  backend-green:
+    <<: *backend-service
+    image: request-site-backend-dev:green
 
   # dev 스케줄러 전용 단일 프로세스. dev 는 SKIP_SCHEDULER=true 이므로
   # 무거운 DCQ/RTDB 동기화는 건너뛰고 결재 알림 메일 큐 발송만 실행한다.
+  # claude 수정 (2026-12-04): 무중단 배포 — 이미지는 배포 스크립트가 현재 활성 색에 붙이는 :active 태그를 쓰고, 소스 마운트는 없앴다.
   scheduler:
-    image: request-site-backend-dev:latest
+    image: request-site-backend-dev:active
+    pull_policy: never
     container_name: request_scheduler_dev
     restart: unless-stopped
     env_file:
@@ -83,29 +124,20 @@ services:
     environment:
       - DJANGO_SETTINGS_MODULE=config.settings.development
       - SKIP_SCHEDULER=true
-    volumes:
-      - ./backend:/app
     depends_on:
-      db-sync:
-        condition: service_completed_successfully
-      backend:
-        condition: service_started
+      db:
+        condition: service_healthy
     command: >
       sh -c "python manage.py wait_for_db &&
              python manage.py run_scheduler"
 
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        IMAGE_PATH: ${IMAGE_PATH}
-        NPM_REGISTRY_URL: ${NPM_REGISTRY_URL}
-        REACT_APP_AUTH_MODE: "dev"
-    container_name: request_frontend_dev
-    restart: unless-stopped
-    depends_on:
-      - backend
+  frontend-blue:
+    <<: *frontend-service
+    image: request-site-frontend-dev:blue
+
+  frontend-green:
+    <<: *frontend-service
+    image: request-site-frontend-dev:green
 
   nginx:
     build:
@@ -121,14 +153,12 @@ services:
     # 값이 비었거나 형식이 틀리면 nginx 가 뜨지 않는다. 목록 변경 반영: docker compose -f docker-compose.dev.yml up -d nginx
     env_file:
       - .env.dev
-    entrypoint: ["/bin/sh", "/usr/local/bin/dev-allowlist.sh"]
-    command: ["nginx", "-g", "daemon off;"]
+    entrypoint: ["/bin/sh", "/etc/nginx/site/dev-allowlist.sh"]
+    # claude 수정 (2026-12-04): 무중단 배포 — conf 를 nginx/ 디렉터리째 마운트해 nginx/upstream/dev/active.conf 교체 후 reload 로 전환한다.
+    # 색 서비스에 depends_on 을 걸지 않는다(걸면 nginx 를 띄울 때 두 색이 모두 끌려 올라온다).
+    command: ["nginx", "-c", "/etc/nginx/site/nginx.dev.conf", "-g", "daemon off;"]
     volumes:
-      - ./nginx/nginx.dev.conf:/etc/nginx/nginx.conf
-      - ./nginx/dev-allowlist.sh:/usr/local/bin/dev-allowlist.sh:ro
-    depends_on:
-      - backend
-      - frontend
+      - ./nginx:/etc/nginx/site:ro
 
 volumes:
   mysql_dev_data:

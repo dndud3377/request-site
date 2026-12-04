@@ -338,7 +338,7 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 | i18n | react-i18next / i18next | 14.1.0 / 23.10.0 |
 | 라우팅 | React Router | 6.22.3 |
 | API | REST API (JSON) | 실시간 반영은 폴링(권한관리 30초). SSE 는 2026-10-26 제거 |
-| 인프라 | Docker + Nginx | 운영: HTTPS 10010, 개발: HTTP 10011 |
+| 인프라 | Docker + Nginx | 운영: HTTPS 10010, 개발: HTTP 10011. blue/green 무중단 배포 `scripts/deploy/deploy.sh <prod\|dev>` (`docs/DEPLOY.md`) |
 | 백그라운드 | APScheduler | django-apscheduler 0.6.2 |
 | 데이터 처리 | pandas, SQLAlchemy | Cloudera Impala ODBC 연동 |
 
@@ -376,10 +376,12 @@ request-site/
 │   └── types/
 ├── docs/                       # 기능별 참조 문서
 │   ├── LOGIN.md / REQUEST.md / APPROVAL.md
+│   ├── DEPLOY.md               # 무중단(blue/green) 배포·롤백·마이그레이션 호환 원칙
 │   ├── APPROVAL_CASES_VALIDATION.md  # 결재 경우의 수 전수 목록 + 검증 지시
 │   ├── HISTORY.md / VOC.md / PERMISSION.md
 │   └── NOTICE.md
 ├── scripts/approval_cases/     # 결재 경우의 수 개발환경 러너(HTTP, 실제 DB 값)
+├── scripts/deploy/             # 무중단 배포·롤백 스크립트 (deploy.sh / rollback.sh / lib.sh)
 ├── nginx/ / mysql/
 ├── docker-compose.yml / docker-compose.dev.yml
 └── CLAUDE.md

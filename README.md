@@ -25,7 +25,8 @@
 
 | 항목 | 운영 | 개발 |
 |------|------|------|
-| 실행 명령 | `docker compose up --build` | `docker compose -f docker-compose.dev.yml up --build` |
+| 배포 명령 (무중단) | `scripts/deploy/deploy.sh prod` | `scripts/deploy/deploy.sh dev` |
+| 롤백 명령 | `scripts/deploy/rollback.sh prod` | `scripts/deploy/rollback.sh dev` |
 | 포트 | 10010 | 10011 |
 | DB | `requestdb` | `requestdb_dev` |
 | 인증 | ADFS OIDC SSO | 없음 — Navbar 드롭다운으로 유저 전환 |
@@ -45,11 +46,13 @@ cp .env.example .env
 # .env 파일을 열어 값 입력
 ```
 
-### 2. 실행
+### 2. 실행 (무중단 blue/green 배포)
 
 ```bash
-docker compose up --build
+scripts/deploy/deploy.sh prod
 ```
+
+`docker compose up --build` 는 더 이상 쓰지 않는다. 처음 한 번은 종전 구조에서 옮기는 절차가 필요하다 → [docs/DEPLOY.md](docs/DEPLOY.md) §4
 
 접속: `https://<서버주소>:10010`
 
@@ -73,11 +76,13 @@ DEV_MYSQL_DB=requestdb_dev  # 개발 DB (복사 대상)
 SKIP_DB_SYNC=false          # true로 설정하면 기존 dev DB 유지
 ```
 
-### 2. 실행
+### 2. 실행 (무중단 blue/green 배포)
 
 ```bash
-docker compose -f docker-compose.dev.yml up --build
+scripts/deploy/deploy.sh dev
 ```
+
+소스는 이미지에 들어간다(종전 `./backend` 마운트 없음) — 코드 변경은 매번 위 명령으로 반영한다. 상세: [docs/DEPLOY.md](docs/DEPLOY.md)
 
 접속: `http://localhost:10011`
 
@@ -115,24 +120,15 @@ docker logs request_nginx_dev 2>&1 | grep '" 403 '
 IP 는 사람이 아니라 PC 단위이므로, 인원이 빠지거나 PC 를 교체하면 바로 목록을 고친다.
 앱 쪽 본인 확인(dev SSO)은 추후 과제다.
 
-### DB 자동 동기화
+### DB 동기화 (운영 → 개발)
 
-`--build` 시마다 `db-sync` 서비스가 운영 DB를 개발 DB로 자동 복사합니다.
-
-```
-docker compose -f docker-compose.dev.yml up --build
-  ↓
-[db-sync] requestdb → requestdb_dev 복사
-  ↓ 완료 후
-[backend] migrate + create_users + runserver
-```
-
-개발 중 생성한 데이터를 유지하면서 재시작하려면:
+`scripts/deploy/deploy.sh dev` 는 DB 를 복사하지 않는다(배포와 분리, 2026-12-04). 운영 데이터를 다시 받아야 할 때만 따로 실행한다:
 
 ```bash
-SKIP_DB_SYNC=true docker compose -f docker-compose.dev.yml up --build
-# 또는 .env.dev에 SKIP_DB_SYNC=true 설정 후 실행
+docker compose -f docker-compose.dev.yml up db-sync
 ```
+
+`.env.dev` 의 `SKIP_DB_SYNC=true` 이면 DB 생성만 하고 데이터 복사는 건너뛴다.
 
 ---
 
@@ -140,13 +136,15 @@ SKIP_DB_SYNC=true docker compose -f docker-compose.dev.yml up --build
 
 ```
 1. 개발 환경에서 기능 구현 및 테스트
-   docker compose -f docker-compose.dev.yml up --build
+   scripts/deploy/deploy.sh dev
 
 2. 기능 완성 후 main에 merge
 
-3. 운영 서버에서 재배포
-   docker compose up --build
+3. 운영 서버에서 무중단 재배포 (문제 시 scripts/deploy/rollback.sh prod)
+   scripts/deploy/deploy.sh prod
 ```
+
+상세(동작 원리·최초 전환·마이그레이션 호환 원칙): [docs/DEPLOY.md](docs/DEPLOY.md)
 
 개발 전용 코드(`auth_views_dev.py`, `settings/development.py`, `db-sync` 서비스)는
 환경변수로 격리되어 있어 main에 merge해도 운영에 영향이 없습니다.

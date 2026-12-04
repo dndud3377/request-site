@@ -67,3 +67,6 @@ pip.conf
 sources.list
 .npmrc
 nginx.conf
+
+# 무중단 배포 — 배포 스크립트가 만드는 활성 upstream (서버마다 다름)
+nginx/upstream/

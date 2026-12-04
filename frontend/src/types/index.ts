@@ -1383,3 +1383,9 @@ export interface DocumentDesignRuleOverride {
   created_at: string;
   updated_at: string;
 }
+
+// claude 수정 (2026-12-04): 무중단 배포 — 배포 때 빌드에 함께 생성되는 /version.json 응답(useVersionWatcher 가 읽는다).
+/** 현재 서버에 배포된 화면 빌드 식별자. 비어 있으면 버전 감지를 하지 않는다. */
+export interface FrontendVersionInfo {
+  buildId: string;
+}
