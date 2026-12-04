@@ -432,7 +432,8 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 1. 개발환경이 떠 있을 것(`docker-compose.dev.yml`, 화면 `http://localhost:10011`).
 2. **`AUTH_MODE=dev`** — 러너는 `POST /api/auth/dev-login/` 으로 역할별 계정에 로그인한다.
 3. **`@company.com` 개발용 계정으로만 상신·결재한다.**
-   - 시드 생성: `docker exec -it request_backend_dev python manage.py create_users`
+   - 시드 생성: `docker compose -f docker-compose.dev.yml run --rm --no-deps backend-blue python manage.py create_users`
+     (`scripts/deploy/deploy.sh dev` 가 배포마다 실행한다. 2026-12-04 무중단 배포로 컨테이너 이름이 바뀌어 위 명령으로 갱신)
      → `pl_user`~`pl_user6`(PL), `agent_r1~3`, `agent_p1~3`, `agent_j1~3`, `agent_o1~3`,
      `agent_e1~3`, `master` — **전부 `@company.com`**.
    - 러너는 `GET /api/users/?role=<역할>` 결과에서 **메일이 `@company.com` 으로 끝나는 계정만**
