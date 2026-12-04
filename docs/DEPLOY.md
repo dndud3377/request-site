@@ -26,7 +26,7 @@
 | 단계 | 내용 | 실패하면 |
 |---|---|---|
 | 1 | 활성 색의 **반대 색**으로 `backend-<색>`·`frontend-<색>` 이미지 빌드. `BUILD_ID`(커밋 해시-시각)를 프론트 빌드에 넣는다 | 중단 — 서비스 영향 없음 |
-| 2 | DB healthy 확인 → **(개발만) 운영 → 개발 DB 복사(`db-sync`, §7)** → 새 이미지로 `migrate` · `create_users` · `seed_lines`(운영은 `collectstatic` 도) 1회 실행 | 중단 — 서비스 영향 없음(단 이미 적용된 마이그레이션은 남는다 → §5) |
+| 2 | DB healthy 확인 → **(개발만) 운영 → 개발 DB 복사(`db-sync`, §7)** → 새 이미지로 `wait_for_db` · `migrate` · `seed_lines` + 운영은 `collectstatic`, 개발은 `create_users` 1회 실행(운영은 `create_users` 를 돌리지 않는다 — 운영 원본과 같음) | 중단 — 서비스 영향 없음(단 이미 적용된 마이그레이션은 남는다 → §5) |
 | 3 | 새 색 컨테이너 기동 → Docker healthcheck 가 `healthy` 가 될 때까지 대기(기본 180초, `DEPLOY_HEALTH_TIMEOUT_SEC` 로 조정) | 중단 — **nginx 는 그대로 이전 색**. 새 색 로그 50줄 출력 |
 | 4 | `active.conf` 를 새 색으로 바꾸고 `nginx -t` → `nginx -s reload` | `nginx -t` 실패 시 이전 파일로 되돌리고 중단 |
 | 5 | 스케줄러를 새 색 이미지(`:active` 태그)로 재시작 | — |
@@ -46,11 +46,13 @@
 | 이미지 태그 | `request-site-backend:{blue,green,active}`, `request-site-frontend:{blue,green}` | `request-site-backend-dev:…`, `request-site-frontend-dev:…` |
 | nginx conf | `nginx/` 디렉터리를 `/etc/nginx/site` 로 마운트, `nginx -c /etc/nginx/site/nginx.conf` | `…/nginx.dev.conf` (IP 허용 목록 `dev-allowlist.sh` 그대로) |
 | 활성 색 파일 | `nginx/upstream/prod/active.conf` (자동 생성, git 제외) | `nginx/upstream/dev/active.conf` |
-| backend 헬스체크 | 컨테이너 안에서 `curl http://127.0.0.1:8000/api/health/` (`X-Forwarded-Proto: https` — `SECURE_SSL_REDIRECT` 때문) | 같음(헤더 없이) |
+| backend 헬스체크 | 운영 원본 그대로: `curl -f http://localhost:8000/api/health/` (10초 간격, 5회, 시작 유예 120초) | 같음(통일, 2026-12-04 사용자 결정) |
 | frontend 헬스체크 | `wget http://127.0.0.1/version.json` | 같음 |
 
 - **backend 호스트 포트 8000 공개는 제거했다**(사용자 결정 2026-12-04). 접속은 nginx(10010)로만 받는다.
-- 헬스체크의 Host 헤더는 `ALLOWED_HOSTS` 의 **첫 값**이다(비었거나 `*`·`.도메인` 형태면 `localhost`). 첫 값이 실제로 허용되는 호스트여야 한다.
+- **운영 SSL 인증서**: 운영 원본 그대로 `./nginx/ssl.crt`·`./nginx/ssl.key` 를 `/etc/nginx/ssl.crt`·`ssl.key` 로 마운트한다(git 제외).
+- **SSO 콜백**: `nginx.conf` 의 `/oidc-callback`(ADFS form_post → backend `/api/auth/oidc/callback/`)은 `backend` upstream 을 쓰므로 색 전환을 그대로 따라간다.
+- 이 구성의 기준은 **운영 서버 실제 파일**(`claude/dreamy-wright-5u12ix` 브랜치로 저장소에 반영, 2026-12-03)이다.
 - **개발은 소스 마운트(`./backend:/app`)를 없앴다**(사용자 결정 2026-12-04). 서버에서 코드를 고쳐도 `deploy.sh dev` 를 돌려야 반영된다.
   업로드 파일은 종전 위치(`./backend/media`)를 두 색이 함께 쓴다.
 - nginx conf(`nginx/*.conf`)를 고치면 다음 배포·롤백의 reload 때 반영된다. 바로 반영하려면:
@@ -130,7 +132,7 @@ docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync
   - 스크립트 밖에서 직접 `docker compose` 를 칠 때는 종전처럼 `-p request` / `-p request-dev` 를 붙인다.
     `.env.dev` 에 `COMPOSE_PROJECT_NAME` 을 넣어도 소용없다 — compose 는 프로젝트 이름·`${…}` 치환을 실행 폴더의 `.env` 에서만 읽는다(`.env.dev` 는 개발 컨테이너 안 환경변수용).
   - 리허설(한 폴더에서 종전 방식 `--project-name request`/`request-dev` 로 띄운 뒤 환경변수 없이 새 스크립트 실행): 두 환경 모두 기존 DB 볼륨·데이터를 그대로 이어받고 새 볼륨은 생기지 않았다.
-- **헬스체크는 "기동·DB 연결"만 본다.** 설정 오류(예: `ALLOWED_HOSTS` 에 실제 접속 호스트 누락)는 healthy 로 통과할 수 있다 → 배포 직후 화면 확인, 이상하면 즉시 `rollback.sh`.
+- **헬스체크는 "기동·응답"만 본다.** 설정 오류(예: `ALLOWED_HOSTS` 에 실제 접속 호스트 누락)는 healthy 로 통과할 수 있다 → 배포 직후 화면 확인, 이상하면 즉시 `rollback.sh`.
 - **keep-alive 경합**: reload 순간 쉬고 있던 keep-alive 연결을 nginx 가 닫는다. Chromium 은 이 경우 자동 재전송해 실패 0건이었지만,
   재시도하지 않는 단순 HTTP 클라이언트(스크립트 등)는 1~4건 `RemoteDisconnected` 를 볼 수 있다(리허설 실측).
 - **스케줄러**는 배포마다 약 10초 재시작한다(종전과 같음 — 사용자 요청과 무관한 백그라운드 작업).

@@ -18,7 +18,7 @@ log() { echo "[deploy $(date '+%H:%M:%S')] $*"; }
 die() { echo "[deploy] 중단: $*" >&2; exit 1; }
 
 # 환경별 값을 정한다. $1 = prod | dev
-# claude 수정 (2026-12-04): compose 프로젝트 이름 기본값 추가 — 운영 request / 개발 request-dev. COMPOSE_PROJECT_NAME 을 주면 그 값이 우선한다.
+# claude 수정 (2026-12-04): compose 프로젝트 이름 기본값(운영 request / 개발 request-dev, COMPOSE_PROJECT_NAME 우선), 운영 INIT_CMD 에서 create_users 제외(운영 원본과 같게).
 # shellcheck disable=SC2034  # 여기서 정한 값은 deploy.sh / rollback.sh 가 쓴다
 init_env() {
     ENV_NAME="${1:-}"
@@ -28,8 +28,8 @@ init_env() {
             NGINX_CONF=/etc/nginx/site/nginx.conf
             BACKEND_IMAGE=request-site-backend
             DEFAULT_PROJECT_NAME=$PROD_PROJECT_NAME
-            # 종전 backend 기동 명령에서 옮겨 온 단계(마이그레이션·시드·정적파일)
-            INIT_CMD='python manage.py wait_for_db && python manage.py migrate --noinput && python manage.py create_users && python manage.py seed_lines && python manage.py collectstatic --noinput'
+            # 운영 서버 원본 backend 기동 명령에서 옮겨 온 단계. 운영은 create_users(개발용 @company.com 계정)를 돌리지 않는다.
+            INIT_CMD='python manage.py wait_for_db && python manage.py migrate --noinput && python manage.py seed_lines && python manage.py collectstatic --noinput'
             ;;
         dev)
             COMPOSE_FILE_NAME=docker-compose.dev.yml
