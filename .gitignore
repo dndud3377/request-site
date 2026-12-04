@@ -58,6 +58,9 @@ AGENTS.md
 nginx/certs/*.crt
 nginx/certs/*.key
 nginx/certs/*.pem
+# claude 수정 (2026-12-03): 운영 compose 가 실제로 마운트하는 인증서 경로 — 개인키 커밋 방지
+nginx/ssl.crt
+nginx/ssl.key
 
 # frontend
 *nginx-frontend.conf

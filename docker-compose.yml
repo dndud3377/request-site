@@ -40,20 +40,13 @@ x-backend-service: &backend-service
   depends_on:
     db:
       condition: service_healthy
-  # /api/health/ 는 컨테이너 안 루프백 접속만 받는다(nginx 경유·외부는 403).
-  # 운영은 SECURE_SSL_REDIRECT 라 X-Forwarded-Proto: https 를 붙여야 301 이 아닌 본 응답을 받고,
-  # Host 는 ALLOWED_HOSTS 의 첫 값(비었거나 '*'·'.도메인' 형태면 localhost)으로 보낸다.
+  # claude 수정 (2026-12-04): 헬스체크는 운영 서버 원본과 같게 통일(사용자 결정). /api/health/ 는 컨테이너 안 루프백 접속만 받는다.
   healthcheck:
-    test:
-      - CMD-SHELL
-      - >-
-        H=$${ALLOWED_HOSTS:-localhost}; H=$${H%%,*};
-        case "$$H" in ''|'*'|.*) H=localhost;; esac;
-        curl -fsS -m 5 -o /dev/null -H "Host: $$H" -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/api/health/
-    interval: 5s
-    timeout: 6s
-    retries: 3
-    start_period: 60s
+    test: ["CMD", "curl", "-f", "http://localhost:8000/api/health/"]
+    interval: 10s
+    timeout: 5s
+    retries: 5
+    start_period: 120s
   # 처리 중인 요청(gunicorn --timeout 120)이 끝날 시간을 준다.
   stop_grace_period: 130s
   command: >
@@ -79,6 +72,8 @@ x-frontend-service: &frontend-service
 services:
   db:
     image: ${CONTAINER_IMAGE}
+    ports:
+      - "3306:3306"
     container_name: ${CONTAINER_DB}
     restart: unless-stopped
     environment:
@@ -86,8 +81,6 @@ services:
       MYSQL_USER: ${MYSQL_USER}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
-    ports:
-      - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./mysql/my.cnf:/etc/mysql/conf.d/my.cnf:ro
@@ -99,7 +92,7 @@ services:
 
   # claude 수정 (2026-12-04): 무중단 배포 — backend/frontend 를 blue/green 두 벌로 나눴다.
   # 배포는 scripts/deploy/deploy.sh prod 로만 한다(반대 색 빌드·기동 → healthy 확인 → nginx 전환, 이전 색은 롤백용으로 유지).
-  # 마이그레이션·create_users·seed_lines·collectstatic 은 기동 명령에서 빼서 배포 스크립트의 한 단계로 옮겼다.
+  # 마이그레이션(wait_for_db 후)·seed_lines·collectstatic 은 기동 명령에서 빼서 배포 스크립트의 한 단계로 옮겼다(운영은 create_users 를 돌리지 않는다 — 운영 원본과 같음).
   # 호스트 포트 8000 공개는 제거했다(두 벌이 같은 포트를 쓸 수 없고, 접속은 nginx 10010 으로만 받는다).
   backend-blue:
     <<: *backend-service
@@ -136,7 +129,7 @@ services:
     <<: *frontend-service
     image: request-site-frontend:green
 
-  # claude 수정 (2026-12-04): 무중단 배포 — conf 를 이미지에 굽지 않고 nginx/ 디렉터리를 마운트한다.
+  # claude 수정 (2026-12-04): 무중단 배포 — conf 를 이미지에 굽지 않고 nginx/ 디렉터리를 마운트한다(인증서 ssl.crt·ssl.key 마운트는 운영 원본 그대로).
   # 배포 스크립트가 nginx/upstream/prod/active.conf 를 바꾼 뒤 `nginx -s reload` 하면 처리 중인 요청을 끊지 않고 전환된다.
   # 색 서비스에 depends_on 을 걸지 않는다(걸면 nginx 를 띄울 때 두 색이 모두 끌려 올라온다).
   nginx:
@@ -145,6 +138,7 @@ services:
       dockerfile: Dockerfile
       args:
         IMAGE_PATH: ${IMAGE_PATH}
+    image: 0photojobrequest_project-nginx:latest
     container_name: request_nginx
     restart: unless-stopped
     ports:
@@ -152,9 +146,10 @@ services:
     command: ["nginx", "-c", "/etc/nginx/site/nginx.conf", "-g", "daemon off;"]
     volumes:
       - ./nginx:/etc/nginx/site:ro
-      - ./nginx/certs:/etc/nginx/certs:ro
       - static_data:/var/www/static
       - media_data:/var/www/media
+      - ./nginx/ssl.crt:/etc/nginx/ssl.crt:ro
+      - ./nginx/ssl.key:/etc/nginx/ssl.key:ro
 
 volumes:
   mysql_data:
