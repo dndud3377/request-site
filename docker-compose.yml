@@ -1,3 +1,81 @@
+# claude 수정 (2026-12-04): 무중단 배포 — blue/green 두 벌이 같은 설정을 쓰도록 공통 부분을 x- 확장 필드로 묶었다. 상세: docs/DEPLOY.md
+x-backend-environment: &backend-environment
+  - DJANGO_SETTINGS_MODULE=config.settings.production
+  - MYSQL_HOST=db
+  - SKIP_SCHEDULER=false
+  # ODBC 설정 (DCQ/Impala 조회에 필요 - 웹·스케줄러 동일)
+  - ODBC_HOST=${ODBC_HOST}
+  - ODBC_PORT=${ODBC_PORT}
+  - ODBC_DATABASE=${ODBC_DATABASE}
+  - ODBC_AUTH_MECH=${ODBC_AUTH_MECH}
+  - ODBC_USE_SASL=${ODBC_USE_SASL}
+  - ODBC_UID=${ODBC_UID}
+  - ODBC_PWD=${ODBC_PWD}
+  - ODBC_KRB_FQDN=${ODBC_KRB_FQDN}
+  - ODBC_KRB_REALM=${ODBC_KRB_REALM}
+  - ODBC_KRB_SERVICE_NAME=${ODBC_KRB_SERVICE_NAME}
+  - ODBC_SSL=${ODBC_SSL}
+  - ODBC_TSASL_BUFFER_SIZE=${ODBC_TSASL_BUFFER_SIZE}
+  - ODBC_ROWS_PER_BLOCK=${ODBC_ROWS_PER_BLOCK}
+
+x-backend-service: &backend-service
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+    args:
+      IMAGE_PATH: ${IMAGE_PATH}
+      PIP_INDEX_URL: ${PIP_INDEX_URL}
+      PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST}
+      BIGDATA_INDEX_URL: ${BIGDATA_INDEX_URL}
+      BIGDATA_TRUSTED_HOST: ${BIGDATA_TRUSTED_HOST}
+      ODBC_DRIVER_URL: ${ODBC_DRIVER_URL}
+      ODBC_DRIVER_FILENAME: ${ODBC_DRIVER_FILENAME}
+  restart: unless-stopped
+  env_file:
+    - .env
+  environment: *backend-environment
+  volumes:
+    - media_data:/app/media
+    - static_data:/app/staticfiles
+  depends_on:
+    db:
+      condition: service_healthy
+  # /api/health/ 는 컨테이너 안 루프백 접속만 받는다(nginx 경유·외부는 403).
+  # 운영은 SECURE_SSL_REDIRECT 라 X-Forwarded-Proto: https 를 붙여야 301 이 아닌 본 응답을 받고,
+  # Host 는 ALLOWED_HOSTS 의 첫 값(비었거나 '*'·'.도메인' 형태면 localhost)으로 보낸다.
+  healthcheck:
+    test:
+      - CMD-SHELL
+      - >-
+        H=$${ALLOWED_HOSTS:-localhost}; H=$${H%%,*};
+        case "$$H" in ''|'*'|.*) H=localhost;; esac;
+        curl -fsS -m 5 -o /dev/null -H "Host: $$H" -H 'X-Forwarded-Proto: https' http://127.0.0.1:8000/api/health/
+    interval: 5s
+    timeout: 6s
+    retries: 3
+    start_period: 60s
+  # 처리 중인 요청(gunicorn --timeout 120)이 끝날 시간을 준다.
+  stop_grace_period: 130s
+  command: >
+    gunicorn config.wsgi:application --bind 0.0.0.0:8000 --worker-class gthread --workers 2 --threads 10 --timeout 120
+
+x-frontend-service: &frontend-service
+  build:
+    context: ./frontend
+    dockerfile: Dockerfile
+    args:
+      IMAGE_PATH: ${IMAGE_PATH}
+      NPM_REGISTRY_URL: ${NPM_REGISTRY_URL}
+      # 배포 스크립트가 넘기는 빌드 식별자. 화면이 새 버전을 감지하는 데 쓴다(비면 감지하지 않는다).
+      BUILD_ID: ${BUILD_ID:-}
+  restart: unless-stopped
+  healthcheck:
+    test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/version.json"]
+    interval: 5s
+    timeout: 5s
+    retries: 3
+    start_period: 10s
+
 services:
   db:
     image: ${CONTAINER_IMAGE}
@@ -19,104 +97,48 @@ services:
       timeout: 5s
       retries: 5
 
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-      args:
-        IMAGE_PATH: ${IMAGE_PATH}
-        PIP_INDEX_URL: ${PIP_INDEX_URL}
-        PIP_TRUSTED_HOST: ${PIP_TRUSTED_HOST}
-        BIGDATA_INDEX_URL: ${BIGDATA_INDEX_URL}
-        BIGDATA_TRUSTED_HOST: ${BIGDATA_TRUSTED_HOST}
-        ODBC_DRIVER_URL: ${ODBC_DRIVER_URL}
-        ODBC_DRIVER_FILENAME: ${ODBC_DRIVER_FILENAME}
-    image: request-site-backend:latest
-    container_name: request_backend
-    restart: unless-stopped
-    ports:
-      - "8000:8000"
-    env_file:
-      - .env
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.production
-      - MYSQL_HOST=db
-      - SKIP_SCHEDULER=false
-      # ODBC 설정
-      - ODBC_HOST=${ODBC_HOST}
-      - ODBC_PORT=${ODBC_PORT}
-      - ODBC_DATABASE=${ODBC_DATABASE}
-      - ODBC_AUTH_MECH=${ODBC_AUTH_MECH}
-      - ODBC_USE_SASL=${ODBC_USE_SASL}
-      - ODBC_UID=${ODBC_UID}
-      - ODBC_PWD=${ODBC_PWD}
-      - ODBC_KRB_FQDN=${ODBC_KRB_FQDN}
-      - ODBC_KRB_REALM=${ODBC_KRB_REALM}
-      - ODBC_KRB_SERVICE_NAME=${ODBC_KRB_SERVICE_NAME}
-      - ODBC_SSL=${ODBC_SSL}
-      - ODBC_TSASL_BUFFER_SIZE=${ODBC_TSASL_BUFFER_SIZE}
-      - ODBC_ROWS_PER_BLOCK=${ODBC_ROWS_PER_BLOCK}
-    volumes:
-      - media_data:/app/media
-      - static_data:/app/staticfiles
-    depends_on:
-      db:
-        condition: service_healthy
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py create_users &&
-             python manage.py seed_lines &&
-             python manage.py collectstatic --noinput &&
-             gunicorn config.wsgi:application --bind 0.0.0.0:8000 --worker-class gthread --workers 2 --threads 10 --timeout 120"
+  # claude 수정 (2026-12-04): 무중단 배포 — backend/frontend 를 blue/green 두 벌로 나눴다.
+  # 배포는 scripts/deploy/deploy.sh prod 로만 한다(반대 색 빌드·기동 → healthy 확인 → nginx 전환, 이전 색은 롤백용으로 유지).
+  # 마이그레이션·create_users·seed_lines·collectstatic 은 기동 명령에서 빼서 배포 스크립트의 한 단계로 옮겼다.
+  # 호스트 포트 8000 공개는 제거했다(두 벌이 같은 포트를 쓸 수 없고, 접속은 nginx 10010 으로만 받는다).
+  backend-blue:
+    <<: *backend-service
+    image: request-site-backend:blue
+
+  backend-green:
+    <<: *backend-service
+    image: request-site-backend:green
 
   # 스케줄러 전용 단일 프로세스. 웹(gunicorn) 워커는 스케줄러를 기동하지 않으며,
   # APScheduler 동기화/메일 큐 잡은 이 컨테이너 하나에서만 실행된다.
+  # claude 수정 (2026-12-04): 무중단 배포 — 이미지는 배포 스크립트가 현재 활성 색에 붙이는 :active 태그를 쓴다(직접 빌드하지 않는다).
   scheduler:
-    image: request-site-backend:latest
+    image: request-site-backend:active
+    pull_policy: never
     container_name: request_scheduler
     restart: unless-stopped
     env_file:
       - .env
-    environment:
-      - DJANGO_SETTINGS_MODULE=config.settings.production
-      - MYSQL_HOST=db
-      - SKIP_SCHEDULER=false
-      # ODBC 설정 (DCQ/Impala 조회에 필요 - 웹과 동일)
-      - ODBC_HOST=${ODBC_HOST}
-      - ODBC_PORT=${ODBC_PORT}
-      - ODBC_DATABASE=${ODBC_DATABASE}
-      - ODBC_AUTH_MECH=${ODBC_AUTH_MECH}
-      - ODBC_USE_SASL=${ODBC_USE_SASL}
-      - ODBC_UID=${ODBC_UID}
-      - ODBC_PWD=${ODBC_PWD}
-      - ODBC_KRB_FQDN=${ODBC_KRB_FQDN}
-      - ODBC_KRB_REALM=${ODBC_KRB_REALM}
-      - ODBC_KRB_SERVICE_NAME=${ODBC_KRB_SERVICE_NAME}
-      - ODBC_SSL=${ODBC_SSL}
-      - ODBC_TSASL_BUFFER_SIZE=${ODBC_TSASL_BUFFER_SIZE}
-      - ODBC_ROWS_PER_BLOCK=${ODBC_ROWS_PER_BLOCK}
+    environment: *backend-environment
     depends_on:
       db:
         condition: service_healthy
-      backend:
-        condition: service_started
-    # 마이그레이션/시드/정적파일은 backend 가 담당한다. 여기서는 DB 대기 후 스케줄러만 실행.
+    # 마이그레이션/시드/정적파일은 배포 스크립트가 담당한다. 여기서는 DB 대기 후 스케줄러만 실행.
     command: >
       sh -c "python manage.py wait_for_db &&
              python manage.py run_scheduler"
 
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        IMAGE_PATH: ${IMAGE_PATH}
-        NPM_REGISTRY_URL: ${NPM_REGISTRY_URL}
-    container_name: request_frontend
-    restart: unless-stopped
-    depends_on:
-      - backend
+  frontend-blue:
+    <<: *frontend-service
+    image: request-site-frontend:blue
 
+  frontend-green:
+    <<: *frontend-service
+    image: request-site-frontend:green
+
+  # claude 수정 (2026-12-04): 무중단 배포 — conf 를 이미지에 굽지 않고 nginx/ 디렉터리를 마운트한다.
+  # 배포 스크립트가 nginx/upstream/prod/active.conf 를 바꾼 뒤 `nginx -s reload` 하면 처리 중인 요청을 끊지 않고 전환된다.
+  # 색 서비스에 depends_on 을 걸지 않는다(걸면 nginx 를 띄울 때 두 색이 모두 끌려 올라온다).
   nginx:
     build:
       context: ./nginx
@@ -127,13 +149,12 @@ services:
     restart: unless-stopped
     ports:
       - "10010:443"
+    command: ["nginx", "-c", "/etc/nginx/site/nginx.conf", "-g", "daemon off;"]
     volumes:
+      - ./nginx:/etc/nginx/site:ro
       - ./nginx/certs:/etc/nginx/certs:ro
       - static_data:/var/www/static
       - media_data:/var/www/media
-    depends_on:
-      - backend
-      - frontend
 
 volumes:
   mysql_data:
