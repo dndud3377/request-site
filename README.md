@@ -109,7 +109,7 @@ DEV_ALLOWED_IPS=10.1.2.3,10.1.2.4      # 단일 IPv4, 쉼표 구분
 ```bash
 # 1) .env.dev 의 DEV_ALLOWED_IPS 수정
 # 2) nginx 만 재생성 (restart 로는 .env.dev 를 다시 읽지 않는다)
-docker compose -f docker-compose.dev.yml up -d nginx
+docker compose -p request-dev -f docker-compose.dev.yml up -d nginx
 # 3) 반영 확인 — 허용 IP 목록이 출력된다
 docker logs --tail 20 request_nginx_dev
 # 거부된 접속 확인
@@ -252,11 +252,14 @@ request-site/
 ## Admin
 
 ```bash
-# 운영
-docker compose exec backend python manage.py createsuperuser
+# 지금 서비스 중인 색(blue|green) 확인 — '활성 색: …' 줄
+cat nginx/upstream/prod/active.conf   # 개발: nginx/upstream/dev/active.conf
+
+# 운영 (활성 색이 green 이면 backend-green)
+docker compose -p request exec backend-blue python manage.py createsuperuser
 
 # 개발
-docker compose -f docker-compose.dev.yml exec backend python manage.py createsuperuser
+docker compose -p request-dev -f docker-compose.dev.yml exec backend-blue python manage.py createsuperuser
 ```
 
 Admin 접속: `http(s)://<주소>/admin/`
