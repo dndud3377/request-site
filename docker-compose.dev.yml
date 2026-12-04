@@ -78,8 +78,8 @@ services:
       timeout: 5s
       retries: 5
 
-  # claude 수정 (2026-12-04): 무중단 배포 — deploy.sh dev 는 이 서비스를 돌리지 않는다(운영 → 개발 데이터 복사는 배포와 분리).
-  # 다시 복사하려면: docker compose -f docker-compose.dev.yml up db-sync  (docs/DEPLOY.md)
+  # claude 수정 (2026-12-04): deploy.sh dev 가 배포마다 마이그레이션 직전에 이 서비스를 실행한다(종전 up --build 와 같이 운영 데이터를 가져온다).
+  # 배포 없이 복사만: docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync  (docs/DEPLOY.md §7)
   db-sync:
     image: ${CONTAINER_IMAGE}
     env_file:
