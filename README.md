@@ -122,13 +122,23 @@ IP 는 사람이 아니라 PC 단위이므로, 인원이 빠지거나 PC 를 교
 
 ### DB 동기화 (운영 → 개발)
 
-`scripts/deploy/deploy.sh dev` 는 DB 를 복사하지 않는다(배포와 분리, 2026-12-04). 운영 데이터를 다시 받아야 할 때만 따로 실행한다:
+`scripts/deploy/deploy.sh dev` 를 실행할 때마다 그 시점의 운영 DB 를 개발 DB 로 복사한다(종전 `up --build` 와 같음).
 
-```bash
-docker compose -p request-dev -f docker-compose.dev.yml up db-sync
+```
+scripts/deploy/deploy.sh dev
+  ↓
+[db-sync] requestdb → requestdb_dev 복사   (.env.dev 의 SKIP_DB_SYNC=true 면 건너뜀)
+  ↓ 완료 후
+migrate + create_users + seed_lines → 새 색 기동 → 전환
 ```
 
-`.env.dev` 의 `SKIP_DB_SYNC=true` 이면 DB 생성만 하고 데이터 복사는 건너뛴다.
+복사하는 동안 개발 화면이 잠깐 불안정할 수 있다(종전과 같음). 배포 없이 복사만 하려면:
+
+```bash
+docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync
+```
+
+상세: [docs/DEPLOY.md](docs/DEPLOY.md) §7
 
 ---
 
