@@ -16,6 +16,7 @@ import VOCPage from './pages/VOCPage';
 import PermissionPage from './pages/PermissionPage';
 import GuidePage from './pages/GuidePage';
 import AddressBookPage from './pages/AddressBookPage';
+import { useVersionWatcher } from './hooks/useVersionWatcher';
 
 function Footer(): React.ReactElement {
   return (
@@ -46,6 +47,8 @@ const WARN_BEFORE_MS = 10 * 60 * 1000;
 function AppContent(): React.ReactElement {
   const { isLoggedIn, isLoading, showWarning, extendSession, autoLogout } = useAuth();
   const location = useLocation();
+  // claude 수정 (2026-12-04): 무중단 배포 — 새 화면 버전이 배포되면 다음 메뉴 이동 때 자동으로 새 버전을 불러온다(조기 return 보다 먼저 호출).
+  useVersionWatcher();
 
   if (location.pathname === '/logout') return <LoginPage />;
   if (isLoading) return <LoadingSpinner />;
