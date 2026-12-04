@@ -125,7 +125,7 @@ IP 는 사람이 아니라 PC 단위이므로, 인원이 빠지거나 PC 를 교
 `scripts/deploy/deploy.sh dev` 는 DB 를 복사하지 않는다(배포와 분리, 2026-12-04). 운영 데이터를 다시 받아야 할 때만 따로 실행한다:
 
 ```bash
-docker compose -f docker-compose.dev.yml up db-sync
+docker compose -p request-dev -f docker-compose.dev.yml up db-sync
 ```
 
 `.env.dev` 의 `SKIP_DB_SYNC=true` 이면 DB 생성만 하고 데이터 복사는 건너뛴다.
