@@ -54,7 +54,7 @@
 - **개발은 소스 마운트(`./backend:/app`)를 없앴다**(사용자 결정 2026-12-04). 서버에서 코드를 고쳐도 `deploy.sh dev` 를 돌려야 반영된다.
   업로드 파일은 종전 위치(`./backend/media`)를 두 색이 함께 쓴다.
 - nginx conf(`nginx/*.conf`)를 고치면 다음 배포·롤백의 reload 때 반영된다. 바로 반영하려면:
-  `docker compose exec nginx nginx -c /etc/nginx/site/nginx.conf -s reload` (개발: `-f docker-compose.dev.yml … nginx.dev.conf`)
+  `docker compose -p request exec nginx nginx -c /etc/nginx/site/nginx.conf -s reload` (개발: `-p request-dev -f docker-compose.dev.yml … nginx.dev.conf`)
 
 ## 4. 최초 전환 절차 (서버마다 1회)
 
@@ -110,13 +110,17 @@ docker rm -f request_backend_dev request_frontend_dev
 `deploy.sh dev` 는 `db-sync`(운영 → 개발 데이터 복사)를 돌리지 않는다. 복사가 필요할 때만 따로 실행한다(복사 중에는 개발 화면 데이터가 비거나 섞여 보일 수 있다):
 
 ```bash
-docker compose -f docker-compose.dev.yml up db-sync
+docker compose -p request-dev -f docker-compose.dev.yml up db-sync
 ```
 
 ## 8. 주의사항
 
-- **Compose 프로젝트 이름**: 스크립트는 저장소 루트를 `--project-directory` 로 쓰므로, 종전처럼 루트에서 `docker compose` 를 친 것과 같은 프로젝트(디렉터리 이름)다.
-  `COMPOSE_PROJECT_NAME` 을 써 왔다면 스크립트 실행 때도 같은 값을 환경변수로 준다(다르면 볼륨 이름이 달라져 DB 가 빈 것처럼 보인다).
+- **Compose 프로젝트 이름 (2026-12-04 고정)**: 스크립트는 그동안 써 온 이름을 기본으로 쓴다 — 운영 `request`, 개발 `request-dev`
+  (`scripts/deploy/lib.sh` 의 `PROD_PROJECT_NAME`·`DEV_PROJECT_NAME`). 볼륨 이름(`request_mysql_data`, `request-dev_mysql_dev_data`)이 여기에 달려 있다.
+  다른 이름을 써야 하면 `COMPOSE_PROJECT_NAME=<이름> scripts/deploy/deploy.sh …` 로 주면 그 값이 우선한다. 실행 첫 줄에 `compose 프로젝트=…` 가 찍힌다.
+  - 스크립트 밖에서 직접 `docker compose` 를 칠 때는 종전처럼 `-p request` / `-p request-dev` 를 붙인다.
+    `.env.dev` 에 `COMPOSE_PROJECT_NAME` 을 넣어도 소용없다 — compose 는 프로젝트 이름·`${…}` 치환을 실행 폴더의 `.env` 에서만 읽는다(`.env.dev` 는 개발 컨테이너 안 환경변수용).
+  - 리허설(한 폴더에서 종전 방식 `--project-name request`/`request-dev` 로 띄운 뒤 환경변수 없이 새 스크립트 실행): 두 환경 모두 기존 DB 볼륨·데이터를 그대로 이어받고 새 볼륨은 생기지 않았다.
 - **헬스체크는 "기동·DB 연결"만 본다.** 설정 오류(예: `ALLOWED_HOSTS` 에 실제 접속 호스트 누락)는 healthy 로 통과할 수 있다 → 배포 직후 화면 확인, 이상하면 즉시 `rollback.sh`.
 - **keep-alive 경합**: reload 순간 쉬고 있던 keep-alive 연결을 nginx 가 닫는다. Chromium 은 이 경우 자동 재전송해 실패 0건이었지만,
   재시도하지 않는 단순 HTTP 클라이언트(스크립트 등)는 1~4건 `RemoteDisconnected` 를 볼 수 있다(리허설 실측).
