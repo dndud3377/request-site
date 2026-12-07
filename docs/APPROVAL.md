@@ -1236,6 +1236,11 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
 - **차단**: R 등 다음 단계가 이미 생성된 뒤에는 403(`can_requester_resubmit` 이 False) — 그
   이후엔 기존처럼 `request_pause`(Case M)를 이용해야 한다. `_blocked_progress_response`도
   동일하게 적용되어, 활성 중단·철회 요청이 확인 대기 중이면 이 액션도 400으로 막힌다.
+  ✅ **(2026-12-07) 플래그도 같이 막는다** — 예전엔 `can_requester_resubmit` 이 중단·철회 요청을 보지 않아,
+  확인 대기 중에도 홈·결재 현황에 "수정 후 재상신" 버튼이 떠서 편집 화면까지 간 뒤 재상신에서 400 으로
+  실패했다. 지금은 철회 요청(`WithdrawRequest.state='requested'`) 또는 중단 요청(`PauseRequest.state='requested'`)이
+  확인 대기 중이면 **MASTER 를 포함해** False 다(`_blocked_progress_response` 와 같은 기준). 요청이 취소·거부되면
+  다시 True. 프론트는 이 플래그만 보므로 화면 코드 변경은 없다(`RequesterResubmitTest.test_flag_*`).
 - **`can_edit` 확장**: 위 구간에서는 의뢰자 본인도 `doc_permissions.can_edit`이 참이 되어
   `/request` 편집(PATCH) 자체가 열린다(기존엔 pending PL 담당자·대표 지정 PL만 가능했다).
 - **화면**: `ApprovalPage`에 `can_requester_resubmit` 플래그로 "수정 후 재상신" 버튼 노출
