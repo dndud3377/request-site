@@ -148,6 +148,7 @@
     "section_detail": "Request Details",
     "section_map": "Map Information",
     "section_map_r": "R",
+    "section_process": "Process",
     "section_etc": "Etc",
     "etc_section_map": "MAP",
     "tab_adi_cd_not_applicable": "ADI CD change requests do not include MAP information.",
