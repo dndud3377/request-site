@@ -362,7 +362,7 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
             'shared_group', 'shared_group_name', 'review_items', 'layer_drift_detected',
             'layer_drift_auto_rejected', 'is_overseas', 'sales_agreer_none_reasons',
             'requires_sales_agreer', 'can_act_as_requester', 'is_shared_with_me', 'round_submitters',
-            'extra_layer_snapshot', 'num_check_baseline', 'map_type_snapshots',
+            'extra_layer_snapshot', 'num_check_baseline', 'applied_map_option_snapshots',
         ]
         # shared_group 은 전체 저장(PUT/PATCH)에 값이 빠져 초기화되는 일이 없도록 read-only 로 두고,
         # 변경은 전용 액션 POST documents/{id}/set-shared-group/ 으로만 한다.
@@ -371,11 +371,11 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
         # is_overseas(국내/해외 지역)는 작성 시 작성자 역할로 잠정 기록하고 최초 상신에서
         # 서버가 확정하는 값이라, 프론트가 보낸 값으로 덮이지 않게 read-only 로 둔다.
         # sales_agreer_none_reasons(합의자 미지정 사유의 회차별 기록)도 상신 계열 액션이 서버에서만 쓴다.
-        # claude 수정 (2026-12-07): map_type_snapshots(공정 탭 Map Type 회차별 기록)는 3구역 진입 시 서버만 쓴다(map_type.py).
+        # claude 수정 (2026-12-07): applied_map_option_snapshots(공정 탭 '적용된 Map Option' 회차별 기록)는 3구역 진입 시 서버만 쓴다(applied_map_option.py).
         read_only_fields = ['status', 'created_at', 'updated_at', 'submitted_at',
                             'designated_pl_loginid', 'designated_pl_name', 'shared_group',
                             'mail_completion_matched', 'layer_drift_detected', 'is_overseas',
-                            'sales_agreer_none_reasons', 'map_type_snapshots']
+                            'sales_agreer_none_reasons', 'applied_map_option_snapshots']
 
     def get_designated_pl_loginid(self, obj):
         return obj.designated_pl.loginid if obj.designated_pl else None
