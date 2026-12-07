@@ -7344,6 +7344,48 @@ class RequesterResubmitTest(TestCase):
         res = self.client.patch(f'/api/documents/{doc.id}/', {'title': '수정된 제목'}, format='json')
         self.assertEqual(res.status_code, 403, res.content)
 
+    # claude 수정 (2026-12-07): 철회·중단 요청 확인 대기 중에는 can_requester_resubmit 이 False — 재상신 API(400)와 일치
+    def _flag(self, doc, user):
+        """상세·목록 응답의 can_requester_resubmit 값(두 직렬화가 같은 값을 내려야 한다)."""
+        self.client.force_authenticate(user=user)
+        detail = self.client.get(f'/api/documents/{doc.id}/').json()['can_requester_resubmit']
+        listed = next(d for d in self.client.get('/api/documents/').json() if d['id'] == doc.id)
+        self.assertEqual(detail, listed['can_requester_resubmit'])
+        return detail
+
+    def _submitted_doc_with_request(self, model, state):
+        doc = self._make_doc()
+        self.assertEqual(self._submit(doc).status_code, 200)
+        step = ApprovalStep.objects.get(document=doc, agent='PL', round=1)
+        req = model.objects.create(document=doc, requester=self.requester, requester_name='요청자', reason='사유',
+                                   round=1, state=state, target_step_ids=[step.id])
+        return doc, req
+
+    def test_flag_false_while_withdraw_requested(self):
+        """철회 요청 확인 대기 중이면 의뢰자·MASTER 모두 False 이고, 실제 재상신도 400 으로 막힌다."""
+        doc, _ = self._submitted_doc_with_request(WithdrawRequest, 'requested')
+        self.assertFalse(self._flag(doc, self.requester))
+        self.assertFalse(self._flag(doc, self.master))
+        self.assertEqual(self._requester_resubmit(doc).status_code, 400)
+
+    def test_flag_false_while_pause_requested(self):
+        """중단 요청 확인 대기 중이면 의뢰자·MASTER 모두 False 이고, 실제 재상신도 400 으로 막힌다."""
+        doc, _ = self._submitted_doc_with_request(PauseRequest, 'requested')
+        self.assertFalse(self._flag(doc, self.requester))
+        self.assertFalse(self._flag(doc, self.master))
+        self.assertEqual(self._requester_resubmit(doc).status_code, 400)
+
+    def test_flag_true_again_after_withdraw_cancelled_or_pause_rejected(self):
+        """철회 요청이 취소되거나 중단 요청이 거부되면 다시 True 이고, 재상신도 된다."""
+        doc, wr = self._submitted_doc_with_request(WithdrawRequest, 'requested')
+        WithdrawRequest.objects.filter(pk=wr.pk).update(state='cancelled')
+        self.assertTrue(self._flag(doc, self.requester))
+
+        doc2, pr = self._submitted_doc_with_request(PauseRequest, 'requested')
+        PauseRequest.objects.filter(pk=pr.pk).update(state='rejected')
+        self.assertTrue(self._flag(doc2, self.requester))
+        self.assertEqual(self._requester_resubmit(doc2).status_code, 200)
+
 
 class DirectHistoryRegisterTest(TestCase):
     """MASTER 의 '이력 바로 등록'(POST /documents/{id}/direct-approve/) 검증.
