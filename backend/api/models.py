@@ -193,6 +193,10 @@ class RequestDocument(models.Model):
     # 서버가 `requires_sales_agreer()` 이고 합의자가 0명인 경우에만 기록한다(그 외 회차는 키가 없다).
     # additional_notes 에는 최신 회차 값 하나만 남아 지난 회차 사유를 읽을 수 없어 따로 둔다.
     sales_agreer_none_reasons = models.JSONField(default=dict, blank=True, verbose_name='합의자 미지정 사유(회차별)')
+    # claude 수정 (2026-12-07): 상세 '공정' 탭 Map Type 회차별 기록 — 3구역이 열릴 때 map_type.capture_snapshot 이 한 번 쓴다.
+    # `{"1": {"status": "matched"|"no_entry", "aaa5": "...", "options": [3, 5], "partid": "...", "captured_at": "ISO"}}`
+    # null=True: blue/green 배포 중 이 컬럼을 모르는 이전 코드의 INSERT 가 깨지지 않게 한다(docs/DEPLOY.md §5). 읽을 때 None 은 {} 로 본다.
+    map_type_snapshots = models.JSONField(default=dict, null=True, blank=True, verbose_name='Map Type 기록(회차별)')
 
     # J-layer/O-layer 자동 채움 값이 마스터 DB(PhotoStepS*)와 달라졌는지 여부 — `layer_drift.py`가
     # 스케줄러 동기화(sync_rtdb_options, 10분 주기) 직후 결재 진행중 문서 전체를 다시 계산해 갱신한다.
