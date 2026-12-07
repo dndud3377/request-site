@@ -137,6 +137,9 @@ class RequestDocument(models.Model):
     OTHER_PURPOSE_OVERLAY = 'Overlay만 변경'
     OTHER_PURPOSE_OVERLAY_LEGACY = 'Overlay 변경'
     OTHER_PURPOSE_OVERLAY_VALUES = (OTHER_PURPOSE_OVERLAY, OTHER_PURPOSE_OVERLAY_LEGACY)
+    # claude 수정 (2026-12-07): 'Overlay만 변경' 단독이라도 R 을 빼는 것은 기존 MAP 을 그대로 쓰는 EXISTING 일 때만이다
+    # MAP 목적(detail.map_type) 'EXISTING' — 프론트엔드 `RequestPage/constants.ts` 의 MAP_TYPE_EXISTING 과 같은 값이어야 한다.
+    MAP_TYPE_EXISTING = 'EXISTING'
 
     # J-layer 행의 pp 에 이 키워드가 있으면 E(MASK) 단계가 결재 경로에 포함된다(대소문자 무관).
     # 프론트엔드 `RequestPage/constants.ts` 의 VALIDATION_KEYWORD 와 같은 값이어야 한다.
@@ -369,16 +372,22 @@ class RequestDocument(models.Model):
             other = [other]
         return len(other) == 1 and other[0] in self.OTHER_PURPOSE_OVERLAY_VALUES
 
-    # claude 수정 (2026-10-19): 'Overlay만 변경' 단독 문서는 RFG(R) 팀과 무관하므로 2구역(R)도 뺀다
+    # claude 수정 (2026-12-07): MAP 목적이 EXISTING 일 때만 R 을 뺀다 — NEW·CLONE 은 새 MAP 을 만들어야 해 R 합의가 필요하다
     def skip_r_stage(self):
-        """결재 경로에서 2구역(R/RV)을 빼는 의뢰서인가 — `skip_j_stage()` 와 같은 조건(기타 목적
-        'Overlay만 변경' 단독, 일반 경로만).
+        """결재 경로에서 2구역(R/RV ∥ RS)을 빼는 의뢰서인가 — 기타 목적 'Overlay만 변경' 단독
+        (`skip_j_stage()`, 일반 경로만)이면서 MAP 목적(`detail.map_type`)이 **EXISTING** 일 때만 참.
 
-        참이면 PL(+SA) 전원 합의 직후 R 없이 곧바로 3구역(P ∥ O ∥ [E] ∥ RA)을 연다
+        NEW·CLONE 은 새 MAP 을 만들어야 하므로 R 합의가 필요하다 — 일반 경로와 똑같이 R/RV ∥ RS 를 거친다
+        (J 는 `skip_j_stage()` 로 계속 빠진다). 빈 값·알 수 없는 값도 R 을 거친다(사용자 결정, 2026-12-07).
+
+        참이면 PL(+SA) 전원 합의 직후 R 없이 곧바로 3구역(P ∥ O ∥ [E] ∥ RA ∥ PA)을 연다
         (`RequestDocumentViewSet._open_stage_after_pl`). 판정은 J 와 마찬가지로 **단계 생성 시점**에
         이뤄진다 — 이미 R step 이 생성된 진행 중 문서는 그대로 R 을 거친다.
         """
-        return self.skip_j_stage()
+        if not self.skip_j_stage():
+            return False
+        inner_detail = self.get_detail().get('detail', {}) or {}
+        return inner_detail.get('map_type') == self.MAP_TYPE_EXISTING
 
     def has_ppid_plel(self):
         """J-layer 행의 pp 중 하나라도 판정 키워드(plel)를 포함하는지 여부.
