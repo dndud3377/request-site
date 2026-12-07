@@ -16210,10 +16210,10 @@ class PostApproverSplitMigrationTest(TestCase):
         self.assertEqual(step.agent, 'RA')
 
 
-# claude 수정 (2026-12-07): 상세 '공정' 탭 Map Type — 키워드 규칙 해석·정확 일치 매칭·3구역 진입 시 회차별 1회 기록
-@override_settings(POST_APPROVER_LOGINID='mt_fixed', MAP_TYPE_OPTION_KEYWORDS='abc:3, 1:2, 2:9')
-class MapTypeSnapshotTest(TestCase):
-    """규칙: docs/APPROVAL.md '공정 탭 Map Type' 절. AAA5 를 '|' 로 나눈 값이 키워드와 정확히 같을 때만(대소문자 무관)
+# claude 수정 (2026-12-07): 상세 '공정' 탭 '적용된 Map Option' — 키워드 규칙 해석·정확 일치 매칭·3구역 진입 시 회차별 1회 기록
+@override_settings(POST_APPROVER_LOGINID='mt_fixed', APPLIED_MAP_OPTION_KEYWORDS='abc:3, 1:2, 2:9')
+class AppliedMapOptionSnapshotTest(TestCase):
+    """규칙: docs/APPROVAL.md '공정 탭 적용된 Map Option' 절. AAA5 를 '|' 로 나눈 값이 키워드와 정확히 같을 때만(대소문자 무관)
     그 번호로 보고, 3구역이 열리는 시점에 회차마다 한 번 기록한다. MAP 삭제·ADI CD 변경은 기록하지 않는다."""
 
     LINE = '라인1'
@@ -16269,22 +16269,22 @@ class MapTypeSnapshotTest(TestCase):
 
     def _snapshots(self, doc):
         doc.refresh_from_db()
-        return doc.map_type_snapshots or {}
+        return doc.applied_map_option_snapshots or {}
 
     # ----- 규칙 해석·매칭 -----
 
     def test_parse_keyword_rules(self):
-        from .map_type import parse_keyword_rules
+        from .applied_map_option import parse_keyword_rules
         self.assertEqual(parse_keyword_rules(' xyz:3 , Abc:11 ,,  '), {'XYZ': 3, 'ABC': 11})
         self.assertEqual(parse_keyword_rules(''), {})
         self.assertEqual(parse_keyword_rules(None), {})
-        with self.assertLogs('api.map_type', level='WARNING') as logs:
+        with self.assertLogs('api.applied_map_option', level='WARNING') as logs:
             rules = parse_keyword_rules('A:0,B:12,C:x,D,:4,E:5,e:6,F:1')
         self.assertEqual(rules, {'E': 5, 'F': 1}, '범위 밖·숫자 아님·형식 오류·중복(뒤 항목)은 무시한다')
         self.assertEqual(len(logs.output), 6)
 
     def test_match_options_exact_token_case_insensitive(self):
-        from .map_type import match_options
+        from .applied_map_option import match_options
         rules = {'ABC': 3, '1': 2, '2': 9}
         self.assertEqual(match_options('abc|12', rules), [3], "'1'·'2' 는 '12' 에 부분 일치하지 않는다")
         self.assertEqual(match_options(' 1 | ABC |1', rules), [2, 3])
@@ -16317,7 +16317,7 @@ class MapTypeSnapshotTest(TestCase):
         self._approve_r(doc)
         self.assertEqual(self._snapshots(doc)['1']['options'], [9])
 
-    @override_settings(MAP_TYPE_OPTION_KEYWORDS='')
+    @override_settings(APPLIED_MAP_OPTION_KEYWORDS='')
     def test_no_rules_records_empty_options(self):
         self._map('abc')
         doc = self._to_zone2()
@@ -16336,7 +16336,7 @@ class MapTypeSnapshotTest(TestCase):
         self.assertEqual(self._snapshots(doc)['1']['status'], 'no_entry', '나중에 행이 생겨도 다시 채우지 않는다')
 
     def test_capture_once_per_round_and_new_round_separate(self):
-        from .map_type import capture_snapshot
+        from .applied_map_option import capture_snapshot
         row = self._map('abc')
         doc = self._to_zone2()
         self._judge()
@@ -16351,7 +16351,7 @@ class MapTypeSnapshotTest(TestCase):
         self.assertEqual((snaps['1']['options'], snaps['2']['options']), ([3], [2]))
 
     def test_not_captured_for_map_delete_and_adi_cd(self):
-        from .map_type import capture_snapshot
+        from .applied_map_option import capture_snapshot
         self._map('abc')
         for purpose in (RequestDocument.MAP_DELETE_EDIT_PURPOSE, RequestDocument.ADI_CD_CHANGE_PURPOSE):
             with self.subTest(purpose):
@@ -16366,10 +16366,10 @@ class MapTypeSnapshotTest(TestCase):
 
     def test_null_column_treated_as_empty(self):
         """배포 중 이전 코드가 만든 행(컬럼 NULL)도 기록할 수 있다."""
-        from .map_type import capture_snapshot
+        from .applied_map_option import capture_snapshot
         self._map('abc')
         doc = self._to_zone2()
-        RequestDocument.objects.filter(pk=doc.pk).update(map_type_snapshots=None)
+        RequestDocument.objects.filter(pk=doc.pk).update(applied_map_option_snapshots=None)
         doc.refresh_from_db()
         capture_snapshot(doc, 1)
         self.assertEqual(self._snapshots(doc)['1']['options'], [3])
@@ -16381,6 +16381,6 @@ class MapTypeSnapshotTest(TestCase):
         self._approve_r(doc)
         self.client.force_authenticate(user=self.master)
         data = self.client.get(f'/api/documents/{doc.id}/').json()
-        self.assertEqual(data['map_type_snapshots']['1']['options'], [3])
-        self.client.patch(f'/api/documents/{doc.id}/', {'map_type_snapshots': {}}, format='json')
+        self.assertEqual(data['applied_map_option_snapshots']['1']['options'], [3])
+        self.client.patch(f'/api/documents/{doc.id}/', {'applied_map_option_snapshots': {}}, format='json')
         self.assertEqual(self._snapshots(doc)['1']['options'], [3], '클라이언트가 보낸 값으로 바뀌지 않는다')
