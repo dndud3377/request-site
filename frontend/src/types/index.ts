@@ -254,15 +254,15 @@ export interface RoundSubmitter {
   submitted_at: string;
 }
 
-// claude 수정 (2026-12-07): 상세 '공정' 탭 Map Type 회차별 기록(백엔드 RequestDocument.map_type_snapshots, api/map_type.py)
+// claude 수정 (2026-12-07): 상세 '공정' 탭 적용된 Map Option 회차별 기록(백엔드 RequestDocument.applied_map_option_snapshots, api/applied_map_option.py)
 // status 값은 백엔드 map_type.STATUS_MATCHED / STATUS_NO_ENTRY 와 같아야 한다.
-export const MAP_TYPE_STATUS_MATCHED = 'matched';
-export const MAP_TYPE_STATUS_NO_ENTRY = 'no_entry';
-export type MapTypeSnapshotStatus = typeof MAP_TYPE_STATUS_MATCHED | typeof MAP_TYPE_STATUS_NO_ENTRY;
+export const APPLIED_MAP_OPTION_STATUS_MATCHED = 'matched';
+export const APPLIED_MAP_OPTION_STATUS_NO_ENTRY = 'no_entry';
+export type AppliedMapOptionSnapshotStatus = typeof APPLIED_MAP_OPTION_STATUS_MATCHED | typeof APPLIED_MAP_OPTION_STATUS_NO_ENTRY;
 
-export interface MapTypeSnapshot {
+export interface AppliedMapOptionSnapshot {
   /** matched = MapName 행을 찾아 AAA5 를 읽음(옵션이 0개일 수도 있다) / no_entry = 3구역 진입 시 행 없음 */
-  status: MapTypeSnapshotStatus;
+  status: AppliedMapOptionSnapshotStatus;
   /** 기록 당시 AAA5 원본 */
   aaa5: string;
   /** 키워드 규칙으로 매칭된 Map Option 번호(1~11, 오름차순) */
@@ -343,8 +343,8 @@ export interface RequestDocument {
   sales_agreer_none_reasons?: Record<string, string>;
   // 합의자(SA) 지정이 필수인 문서인지 (읽기 전용) — 결재 경로 변경 모달이 미지정 사유 입력칸을 보일지 정한다.
   requires_sales_agreer?: boolean;
-  // claude 수정 (2026-12-07): 공정 탭 Map Type 회차별 기록 `{"1": MapTypeSnapshot}` (읽기 전용, 3구역 진입 시 서버가 기록). 배포 전 문서는 null 일 수 있다.
-  map_type_snapshots?: Record<string, MapTypeSnapshot> | null;
+  // claude 수정 (2026-12-07): 공정 탭 적용된 Map Option 회차별 기록 `{"1": AppliedMapOptionSnapshot}` (읽기 전용, 3구역 진입 시 서버가 기록). 배포 전 문서는 null 일 수 있다.
+  applied_map_option_snapshots?: Record<string, AppliedMapOptionSnapshot> | null;
 }
 
 /**
