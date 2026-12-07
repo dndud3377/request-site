@@ -26,6 +26,7 @@ import {
   exportDetailInfoImage as exportDetailInfoImageXlsx,
   exportMapInfoImage as exportMapInfoImageXlsx,
   exportEtcInfoImage as exportEtcInfoImageXlsx,
+  exportProcessInfoImage as exportProcessInfoImageXlsx,
   ScreenshotCapture,
   ExportAllScreenshots,
   eaNoneReasonOf,
@@ -796,6 +797,9 @@ const buildTbvtlvTable = (entries: any, t: TFunction): DiffTable | null => {
 
 /** 탭 목록에서 '기타' 탭을 찾는 식별자(전체 export 캡처용). */
 const ETC_PAGE_KEY = 'etc';
+// claude 수정 (2026-12-07): P팀용 '공정' 탭 신설 — 전체 export 가 공정 탭도 캡처하도록 탭 위치를 key 로 찾는다
+/** 탭 목록에서 '공정' 탭을 찾는 식별자(전체 export 캡처용). */
+const PROCESS_PAGE_KEY = 'process';
 // claude 수정 (2026-11-13): 전체 export 가 결재 경로 탭도 캡처하도록 탭 위치를 key 로 찾는다
 /** 탭 목록에서 '결재 경로' 탭을 찾는 식별자(전체 export 캡처용). */
 const ROUTE_PAGE_KEY = 'route';
@@ -1481,8 +1485,8 @@ function computeTableEverChanged<T extends { id: string }>(
 // (1차→2차, 2차→3차 …, 직전→현재)마다 모아 보여주는 창. 값이 되돌아온 변경(A→B→A)과 지워진 행도 보인다.
 
 /** 탭 export 옆 '모든 이력 확인' 버튼을 다는 탭 식별자 */
-// claude 수정 (2026-10-28): XXXXXX 페이지('extra')에도 '모든 이력 확인'을 단다
-type AllHistoryTabKey = 'detail' | 'r' | 'jayer' | 'oayer' | 'extra' | 'bb' | 'etc';
+// claude 수정 (2026-12-07): '공정' 탭('process')에도 '모든 이력 확인'을 단다
+type AllHistoryTabKey = 'detail' | 'r' | 'jayer' | 'oayer' | 'extra' | 'bb' | 'process' | 'etc';
 
 type RowChangeKind = 'added' | 'changed' | 'removed';
 
@@ -1770,6 +1774,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   const detailTabRef = useRef<HTMLDivElement>(null);
   const mapTabRef = useRef<HTMLDivElement>(null);
   const etcTabRef = useRef<HTMLDivElement>(null);
+  // claude 수정 (2026-12-07): '공정' 탭 export·전체 export 캡처 대상
+  const processTabRef = useRef<HTMLDivElement>(null);
   const routeTabRef = useRef<HTMLDivElement>(null);
 
   /** DOM 노드 하나를 화면 그대로 PNG 로 캡처한다(html2canvas). 실패하면 null. */
@@ -1832,6 +1838,11 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   const exportEtc = async () => {
     const screenshot = await captureNodeFullscreen(etcTabRef.current);
     await exportEtcInfoImageXlsx(doc, t, screenshot);
+  };
+  // claude 수정 (2026-12-07): '공정' 탭 단독 export — 기타 탭과 같은 캡처 시트 + 텍스트 시트
+  const exportProcess = async () => {
+    const screenshot = await captureNodeFullscreen(processTabRef.current);
+    await exportProcessInfoImageXlsx(doc, t, screenshot);
   };
 
   // 판정 키워드(plel) 유무 — E(MASK) 단계가 결재 경로에 포함되는지의 기준(백엔드 has_ppid_plel 과 동일).
@@ -2522,6 +2533,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     },
     extra: { title: t('request.extra_li'), rows: { pick: (r) => r.extraRows, defs: EXTRA_DIFF_FIELDS, matchKeys: LAYER_ROW_MATCH_KEYS } },
     bb: { title: t('request.bb_li'), rows: { pick: (r) => r.bbRows, defs: BB_DIFF_FIELDS } },
+    // claude 수정 (2026-12-07): '공정' 탭 — 아직 항목이 없어 기타 탭처럼 제목만 둔다
+    process: { title: t('request.section_process') },
     etc: { title: t('request.section_etc') },
   };
 
@@ -2735,6 +2748,14 @@ type Page = { label: string; content: React.ReactNode; key?: string };
         mapShot = await captureNode(mapTabRef.current);
       }
 
+      // claude 수정 (2026-12-07): '공정' 탭도 캡처한다(기타 탭 바로 앞 — 탭 순서대로)
+      let processShot: ScreenshotCapture | null = null;
+      const processIdx = pages.findIndex((page) => page.key === PROCESS_PAGE_KEY);
+      if (processIdx >= 0) {
+        flushSync(() => setPageIdx(processIdx));
+        processShot = await captureNode(processTabRef.current);
+      }
+
       let etcShot: ScreenshotCapture | null = null;
       // 기타 탭 위치는 탭 목록에서 key 로 찾는다(탭 순서가 바뀌어도 인덱스를 하드코딩하지 않는다).
       const etcIdx = pages.findIndex((page) => page.key === ETC_PAGE_KEY);
@@ -2754,7 +2775,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       flushSync(() => setPageIdx(originalPageIdx));
       if (!wasFullscreen) flushSync(() => setIsFullscreen(false));
 
-      return { detail: detailShot, map: mapShot, etc: etcShot, route: routeShot };
+      return { detail: detailShot, map: mapShot, process: processShot, etc: etcShot, route: routeShot };
     },
   }));
 
@@ -3952,6 +3973,29 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     fontSize: '0.72rem', fontWeight: 700, color: 'var(--text-muted)',
     textTransform: 'uppercase', letterSpacing: '.04em', padding: '10px 0 2px',
   };
+
+  // claude 수정 (2026-12-07): P팀이 공정에 필요한 정보만 보는 '공정' 탭 — '기타' 탭 바로 앞. 기능은 추후 정해
+  // 지금은 기타 탭처럼 "없음" 카드 하나만 보여준다. 탭 번호가 문서마다 달라지지 않게 기타 탭과 같은 조건(showMap)으로 둔다.
+  if (showMap) {
+    pages.push({
+      key: PROCESS_PAGE_KEY,
+      label: t('request.section_process'),
+      content: (
+        <div ref={processTabRef}>
+          <div style={cardStyle}>
+            <div style={{ ...sectionTitle, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <span>{t('request.section_process')}</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <button onClick={exportProcess} className="btn btn-secondary btn-sm" style={{ fontSize: '0.75rem', padding: '2px 10px' }}>📊 {t('request.export_btn')}</button>
+                {allHistBtn('process')}
+              </div>
+            </div>
+            <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{t('request.value_none')}</div>
+          </div>
+        </div>
+      ),
+    });
+  }
 
   // '기타' 탭 — 섹션(카드) 단위로 항목을 담는다. 섹션을 늘릴 때는 etcSections 에 항목만 추가한다.
   // (2026-10) 유일한 항목이던 CC 적용 여부를 '의뢰 상세' 탭으로 옮겨 지금은 비어 있다 — 탭은 유지하고
