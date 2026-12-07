@@ -179,10 +179,10 @@ LAYER_NP_KEYWORDS = {
     'O': {'sd': _keyword_list('OAYER_AUTO_NP_SD_KEYWORDS'), 'pp': _keyword_list('OAYER_AUTO_NP_PP_KEYWORDS')},
 }
 
-# claude 수정 (2026-12-07): 상세 '공정' 탭 Map Type — MapName.AAA5 값('|' 구분)의 키워드 → Map Option 번호(1~11) 규칙.
+# claude 수정 (2026-12-07): 상세 '공정' 탭 '적용된 Map Option' — MapName.AAA5 값('|' 구분)의 키워드 → Map Option 번호(1~11) 규칙.
 # 형식 '키워드:번호,키워드:번호'(예: XYZ:3,ABC:5). 키워드 하나에 번호 하나, 대소문자 무관·'|' 로 나눈 값과 정확히 같을 때만 매칭.
-# 해석·검증은 api/map_type.py 가 한다(잘못된 항목은 경고 로그 후 무시). 비우면 매칭 없음. 변경 후 backend 재시작 필요.
-MAP_TYPE_OPTION_KEYWORDS = os.environ.get('MAP_TYPE_OPTION_KEYWORDS', '')
+# 해석·검증은 api/applied_map_option.py 가 한다(잘못된 항목은 경고 로그 후 무시). 비우면 매칭 없음. 변경 후 backend 재시작 필요.
+APPLIED_MAP_OPTION_KEYWORDS = os.environ.get('APPLIED_MAP_OPTION_KEYWORDS', '')
 
 # DXHUB 메일 API (결재 알림 발송)
 DXHUB_MAIL_URL = os.environ.get('DXHUB_MAIL_URL', '')
