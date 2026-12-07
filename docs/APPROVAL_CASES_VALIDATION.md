@@ -160,12 +160,12 @@
  + 반려 지점 9 (§2.4)
  + 진행 중 이벤트 9 (§2.5)
  + 권한·인가·동시성 분기 (§3.10, §3.11)
-→ 동작이 갈리는 지점으로 압축한 실행 케이스 148건 (§3 — 2026-11-16 그룹 V 9건 추가)
+→ 동작이 갈리는 지점으로 압축한 실행 케이스 163건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신)
 ```
 
 ---
 
-## 3. 검증 케이스 148건 (러너 케이스 ID 와 1:1)
+## 3. 검증 케이스 163건 (러너 케이스 ID 와 1:1)
 
 각 케이스는 `python3 -m scripts.approval_cases.run_cases --case <ID>` 로 **개별 실행**된다.
 표의 "기대 결과"가 러너의 판정 기준이고, "근거"는 코드 대조 지점이다.
@@ -212,7 +212,7 @@
 | L-11 | 수정 후 상신 | `peer-submit/` | 본인 step approved(`[수정 후 상신]` 태그) | `views.py:1837` |
 | L-12 | 의뢰자/MASTER | `change-designee/` | 현재 회차 **첫** pending PL step assignee 교체 ⚠️ 다중 PL 스왑 미지원 | `views.py:1856` |
 
-### 3.3 그룹 R — R 단계와 병렬 전환 (21건)
+### 3.3 그룹 R — R 단계와 병렬 전환 (23건)
 
 > **(2026-11-13) 2구역 System R(RS)**: 일반·Only MAP 은 PL 합의 시 R 과 함께 RS 가 생기고, R(+RV)과 RS 가 모두 합의해야 병렬
 > 단계가 열린다. 실제 판정은 10분 주기 동기화(2026-11-16 이전 1시간)이고 개발환경에서는 돌지 않아 러너는 `flows.pass_system_r` 로 **R 합의 전에 MASTER 가 RS 를 수동 합의**한다
@@ -275,7 +275,7 @@
 | PE-13 | E comment 이력 존재 | 덮어쓰지 않고 덧붙임 | `views.py:907` |
 | PE-14 | P 완료 | TE_O·TE_J 완료 통보 | `views.py:1570` |
 
-### 3.6 그룹 F — 최종 승인 판정 15건 (§2.3 종단 순열)
+### 3.6 그룹 F — 최종 승인 판정 16건 (§2.3 종단 순열)
 
 | ID | 골격 | 마지막 | 기대 | 근거 |
 |---|---|---|---|---|
@@ -296,7 +296,7 @@
 | F-15 | 승인 시 | approved·notify_approved 메일 | `views.py:1005` |
 | F-16 | `Overlay만 변경` 단독 + MAP 목적 NEW (2026-12-07) | O | R 합의 후 J 없이 approved | `models.py` `skip_r_stage()` |
 
-### 3.7 그룹 X — 반려·재상신 16건
+### 3.7 그룹 X — 반려·재상신 17건
 
 | ID | 케이스 | 기대 결과 | 근거 |
 |---|---|---|---|
@@ -318,7 +318,7 @@
 | X-16 | 3구역 O 합의 → 진행 중 Partial Shot 변경 버튼 (2026-11-30 변경) | **200**, `o_reset=true`, O **대기중(담당자 없음)** | APPROVAL.md Case U |
 | X-17 | O 생략 회차 → 진행 중 Partial Shot 변경 버튼 (2026-11-30) | **200**, `o_reset=true`, 그 회차에 O 단계 **새로 생성(대기중)** | APPROVAL.md Case U |
 
-### 3.8 그룹 M — 중단(PAUSE) 11건 / 3.9 그룹 W — 철회 16건
+### 3.8 그룹 M — 중단(PAUSE) 16건 / 3.9 그룹 W — 철회 22건
 
 | ID | 케이스 | 기대 결과 |
 |---|---|---|
@@ -455,7 +455,7 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 
 ### 4-2. 실행
 ```bash
-python3 -m scripts.approval_cases.run_cases --list                  # 148건 목록
+python3 -m scripts.approval_cases.run_cases --list                  # 163건 목록
 python3 -m scripts.approval_cases.run_cases                         # 전체
 python3 -m scripts.approval_cases.run_cases --group F --group PE    # 그룹만
 python3 -m scripts.approval_cases.run_cases --case F-05 --case X-09 # 개별
@@ -602,7 +602,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 ## 9. 보고 형식
 
-### 9-1. 케이스 결과표(148행)
+### 9-1. 케이스 결과표(163행)
 러너의 `--report` 출력을 그대로 붙이고, SKIP 은 사유까지 남긴다.
 
 | ID | 판정 | 근거(실행 출력) | 비고 |
@@ -632,7 +632,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 1. `CLAUDE.md` → `docs/APPROVAL.md` → 이 문서 순으로 읽는다.
 2. §5 로 백엔드 전체 테스트를 돌려 기준선을 잡는다.
-3. §4 러너로 **134건을 전부** 실행하고 `--report` 로 결과를 남긴다.
+3. §4 러너로 **163건을 전부** 실행하고 `--report` 로 결과를 남긴다.
 4. FAIL·SKIP 은 §9 형식으로 보고한다. **SKIP 을 통과로 바꿔 적지 않는다.**
 5. §6 수동 시나리오로 화면 표시를 확인한다(러너가 만든 문서를 그대로 쓴다).
 6. **버그를 발견해도 고치지 않는다.** §9-2 로 보고하고 사용자의 결정을 기다린다.
