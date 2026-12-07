@@ -47,7 +47,7 @@ from . import review_items as review_items_sync
 from . import rejection_snapshots
 from . import withdraw_snapshots
 from . import layer_drift
-from . import map_type  # claude 수정 (2026-12-07): 공정 탭 Map Type 기록(_advance_to_parallel)
+from . import applied_map_option  # claude 수정 (2026-12-07): 공정 탭 '적용된 Map Option' 기록(_advance_to_parallel)
 from .authentication import ExternalApiKeyAuthentication
 from .serializers import (
     RequestDocumentSerializer, RequestDocumentListSerializer, ExternalRequestDocumentSerializer,
@@ -3139,8 +3139,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         base_date = step.acted_at.date() if step.acted_at else datetime.date.today()
         ra_due = calculate_business_due_date(base_date, 6)
         post_users = self._get_post_approver_users(document)
-        # claude 수정 (2026-12-07): 3구역이 열리는 이 시점의 MapName.AAA5 를 공정 탭 Map Type 으로 회차별 1회 기록한다
-        map_type.capture_snapshot(document, round_no)
+        # claude 수정 (2026-12-07): 3구역이 열리는 이 시점의 MapName.AAA5 를 공정 탭 '적용된 Map Option' 으로 회차별 1회 기록한다
+        applied_map_option.capture_snapshot(document, round_no)
 
         # claude 수정 (2026-10-27): 후결자 0명 Only MAP 을 즉시 승인하던 분기를 예외로 바꿈(B-04, 후결자 필수)
         if document.is_only_map():
