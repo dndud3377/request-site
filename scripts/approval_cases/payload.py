@@ -33,6 +33,9 @@ ST_X = 'X'
 NOC_NOT_PROCEEDING = '미진행'
 
 MAP_TYPE_NEW = 'NEW'
+# claude 수정 (2026-12-07): 'Overlay만 변경' 단독은 EXISTING 일 때만 R 이 빠진다 — 케이스별로 MAP 목적을 바꿔 상신한다
+MAP_TYPE_CLONE = 'CLONE'
+MAP_TYPE_EXISTING = 'EXISTING'
 
 # 프론트 constants.ts 의 TITLE_DEFAULT_LABEL 과 같은 값 — 제목의 `_{라벨}_YYMMDD` 구간 기본값
 TITLE_DEFAULT_LABEL = '요청서'
