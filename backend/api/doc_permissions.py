@@ -164,16 +164,21 @@ def _pl_stage_open(document):
     return not any(s.round == max_round and s.agent not in ('PL', 'SA') for s in steps)
 
 
-# claude 수정 (2026-10-27): 의뢰자 본인에 더해 공유 그룹 멤버도 허용(acts_as_requester)
+# claude 수정 (2026-12-07): 철회·중단 요청 확인 대기 중이면 False — requester_resubmit 이 400(_blocked_progress_response)으로 막는데 버튼이 뜨던 문제
 def can_requester_resubmit(user, document, my_group_ids=None):
     """의뢰자(또는 공유 그룹 멤버)가 중단요청 없이 즉시 수정·재상신할 수 있는가.
 
     조건: 진행 중(under_review) + 아직 PL 검토(+SA 합의) 단계(R 등 다음 단계 미생성) +
+    철회·중단 요청 확인 대기 중이 아님(MASTER 포함 — 서버가 결재를 동결한다) +
     의뢰자 본인·공유 그룹 멤버 또는 MASTER. 다음 단계가 이미 생성된 뒤에는 request_pause 를 이용해야 한다.
     """
     if document.status != 'under_review':
         return False
     if not _pl_stage_open(document):
+        return False
+    if any(wr.state == 'requested' for wr in document.withdraw_requests.all()):
+        return False
+    if any(pr.state == 'requested' for pr in document.pause_requests.all()):
         return False
     if getattr(user, 'role', '') == 'MASTER':
         return True
