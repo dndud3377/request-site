@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next';
 import { RequestDocument, DetailFormState, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, MergeRowInfo, ColorFilterSet, ValidationSystemValue } from '../types';
 import { ST_CELL_COLOR } from './stCellColor';
 import { bbTabColor } from './bbTabColors';
-import { formatMapTypeView, resolveMapTypeView } from './mapType';
+import { formatAppliedMapOptionView, resolveAppliedMapOptionView } from './appliedMapOption';
 import {
   VALIDATION_CELL_COLOR, EA_HAS_CHANGE, isMapDeleteEditType, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
   isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
@@ -600,10 +600,10 @@ function addEtcInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string):
   ]);
 }
 
-// claude 수정 (2026-12-07): '공정' 텍스트 시트 — 공정 탭 Map Type(현재 회차 기록: 켜진 옵션 / 대기 / 해당 없음 / MAP 정보 없음) 한 행
+// claude 수정 (2026-12-07): '공정' 텍스트 시트 — 공정 탭 적용된 Map Option(현재 회차 기록: 켜진 옵션 / 대기 / 해당 없음 / MAP 정보 없음) 한 행
 function addProcessInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string, doc: RequestDocument, detail: Partial<DetailFormState>): void {
   addInfoSheet(wb, t, sheetName, [
-    { kind: 'kv', label: t('request.map_type_title'), value: formatMapTypeView(resolveMapTypeView(doc, detail.request_purpose), t) },
+    { kind: 'kv', label: t('request.applied_map_option_title'), value: formatAppliedMapOptionView(resolveAppliedMapOptionView(doc, detail.request_purpose), t) },
   ]);
 }
 
