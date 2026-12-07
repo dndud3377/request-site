@@ -81,14 +81,14 @@ describe('전체 export — 시트 구성', () => {
     ]);
   });
 
-  // claude 수정 (2026-12-07): '공정' 텍스트 시트 — Map Type 한 행(현재 회차 기록). 기록 전이면 대기 문구, 캡처가 없으면 실패 문구
-  it("공정 시트는 BB 와 기타 사이에 오고, 텍스트 시트는 Map Type 한 행을 담는다(기록 전이면 대기 문구)", async () => {
+  // claude 수정 (2026-12-07): '공정' 텍스트 시트 — 적용된 Map Option 한 행(현재 회차 기록). 기록 전이면 대기 문구, 캡처가 없으면 실패 문구
+  it("공정 시트는 BB 와 기타 사이에 오고, 텍스트 시트는 적용된 Map Option 한 행을 담는다(기록 전이면 대기 문구)", async () => {
     const exported = await runExportAll(makeDoc({}));
     const text = i18n.t('request.export_text_suffix');
     const processName = i18n.t('request.section_process');
     expect(exported.cells(processName)).toEqual([i18n.t('request.export_capture_failed')]);
     expect(exported.cells(`${processName}${text}`)).toEqual(expect.arrayContaining([
-      i18n.t('request.map_type_title'), i18n.t('request.map_type_pending'),
+      i18n.t('request.applied_map_option_title'), i18n.t('request.applied_map_option_pending'),
     ]));
   });
 
@@ -96,21 +96,21 @@ describe('전체 export — 시트 구성', () => {
     ['켜진 옵션 라벨을 번호 순으로 잇는다', { status: 'matched', options: [9, 1, 3] }, '1번, 3번, 9번'],
     ['매칭된 옵션이 없으면 없음', { status: 'matched', options: [] }, '없음'],
     ['3구역 진입 시 행이 없었으면 MAP 정보 없음', { status: 'no_entry', options: [] }, 'MAP 정보 없음 (3구역 진입 시 제품 행이 없었습니다)'],
-  ])('공정 (텍스트) Map Type — %s', async (_name, snap, expected) => {
+  ])('공정 (텍스트) 적용된 Map Option — %s', async (_name, snap, expected) => {
     const doc = {
       ...makeDoc({}),
       approval_steps: [{ agent: 'P', round: 1 }],
-      map_type_snapshots: { 1: { aaa5: 'X', partid: 'P_01', captured_at: '2026-12-07T00:00:00Z', ...snap } },
+      applied_map_option_snapshots: { 1: { aaa5: 'X', partid: 'P_01', captured_at: '2026-12-07T00:00:00Z', ...snap } },
     } as unknown as RequestDocument;
     const exported = await runExportAll(doc);
     const sheet = `${i18n.t('request.section_process')}${i18n.t('request.export_text_suffix')}`;
-    expect(exported.cells(sheet)).toEqual(expect.arrayContaining([i18n.t('request.map_type_title'), expected]));
+    expect(exported.cells(sheet)).toEqual(expect.arrayContaining([i18n.t('request.applied_map_option_title'), expected]));
   });
 
-  it('공정 (텍스트) Map Type — MAP 삭제 문서는 해당 없음', async () => {
+  it('공정 (텍스트) 적용된 Map Option — MAP 삭제 문서는 해당 없음', async () => {
     const exported = await runExportAll(makeDoc({ request_purpose: 'MAP 삭제' }));
     const sheet = `${i18n.t('request.section_process')}${i18n.t('request.export_text_suffix')}`;
-    expect(exported.cells(sheet)).toEqual(expect.arrayContaining([i18n.t('request.map_type_not_applicable')]));
+    expect(exported.cells(sheet)).toEqual(expect.arrayContaining([i18n.t('request.applied_map_option_not_applicable')]));
   });
 
   it('결재 경로 캡처가 없으면 캡처 실패 문구를 넣는다', async () => {
