@@ -46,7 +46,7 @@
 | 이미지 태그 | `request-site-backend:{blue,green,active}`, `request-site-frontend:{blue,green}` | `request-site-backend-dev:…`, `request-site-frontend-dev:…` |
 | nginx conf | `nginx/` 디렉터리를 `/etc/nginx/site` 로 마운트, `nginx -c /etc/nginx/site/nginx.conf` | `…/nginx.dev.conf` (IP 허용 목록 `dev-allowlist.sh` 그대로) |
 | 활성 색 파일 | `nginx/upstream/prod/active.conf` (자동 생성, git 제외) | `nginx/upstream/dev/active.conf` |
-| backend 헬스체크 | 운영 원본 그대로: `curl -f http://localhost:8000/api/health/` (10초 간격, 5회, 시작 유예 120초) | 같음(통일, 2026-12-04 사용자 결정) |
+| backend 헬스체크 | 운영 원본 그대로: `curl -f http://localhost:8000/api/health/` (10초 간격, 5회, 시작 유예 120초). DB 연결을 확인해 장애면 503 → unhealthy. 운영 설정은 HTTPS 리다이렉트를 쓰므로 `/api/health/` 만 리다이렉트 예외(`SECURE_REDIRECT_EXEMPT`, 2026-12-07 B-79 — 그 전에는 301 을 받아 DB 와 무관하게 healthy 였다) | 같음(통일, 2026-12-04 사용자 결정). 개발 설정은 리다이렉트가 없다 |
 | frontend 헬스체크 | `wget http://127.0.0.1/version.json` | 같음 |
 
 - **backend 호스트 포트 8000 공개는 제거했다**(사용자 결정 2026-12-04). 접속은 nginx(10010)로만 받는다.
@@ -132,7 +132,7 @@ docker compose -p request-dev -f docker-compose.dev.yml run --rm db-sync
   - 스크립트 밖에서 직접 `docker compose` 를 칠 때는 종전처럼 `-p request` / `-p request-dev` 를 붙인다.
     `.env.dev` 에 `COMPOSE_PROJECT_NAME` 을 넣어도 소용없다 — compose 는 프로젝트 이름·`${…}` 치환을 실행 폴더의 `.env` 에서만 읽는다(`.env.dev` 는 개발 컨테이너 안 환경변수용).
   - 리허설(한 폴더에서 종전 방식 `--project-name request`/`request-dev` 로 띄운 뒤 환경변수 없이 새 스크립트 실행): 두 환경 모두 기존 DB 볼륨·데이터를 그대로 이어받고 새 볼륨은 생기지 않았다.
-- **헬스체크는 "기동·응답"만 본다.** 설정 오류(예: `ALLOWED_HOSTS` 에 실제 접속 호스트 누락)는 healthy 로 통과할 수 있다 → 배포 직후 화면 확인, 이상하면 즉시 `rollback.sh`.
+- **헬스체크는 "기동·응답·DB 연결"만 본다**(DB 연결은 2026-12-07 B-79 수정 이후부터 실제로 반영된다). 설정 오류(예: `ALLOWED_HOSTS` 에 실제 접속 호스트 누락)는 healthy 로 통과할 수 있다 → 배포 직후 화면 확인, 이상하면 즉시 `rollback.sh`.
 - **keep-alive 경합**: reload 순간 쉬고 있던 keep-alive 연결을 nginx 가 닫는다. Chromium 은 이 경우 자동 재전송해 실패 0건이었지만,
   재시도하지 않는 단순 HTTP 클라이언트(스크립트 등)는 1~4건 `RemoteDisconnected` 를 볼 수 있다(리허설 실측).
 - **스케줄러**는 배포마다 약 10초 재시작한다(종전과 같음 — 사용자 요청과 무관한 백그라운드 작업).

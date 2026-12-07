@@ -13184,6 +13184,54 @@ class HealthCheckAccessTest(TestCase):
         self.assertEqual(r.json(), {'status': 'unhealthy', 'db': 'disconnected'})
 
 
+def _production_secure_redirect_exempt():
+    """운영 설정(config.settings.production)에 실제로 들어 있는 SECURE_REDIRECT_EXEMPT 값."""
+    import importlib
+    import sys
+    from config.settings import base as base_settings
+    sys.modules.pop('config.settings.production', None)
+    # 운영 설정은 고정 후결자가 비어 있으면 import 단계에서 막으므로 값만 채워 읽는다.
+    with patch.object(base_settings, 'POST_APPROVER_LOGINID', 'ra_fixed'):
+        production = importlib.import_module('config.settings.production')
+    sys.modules.pop('config.settings.production', None)
+    return getattr(production, 'SECURE_REDIRECT_EXEMPT', [])
+
+
+# claude 수정 (2026-12-07): B-79 — 운영 SECURE_SSL_REDIRECT 가 Docker healthcheck 를 301 로 돌려보내 DB 상태를 못 보던 문제의 회귀 테스트
+class HealthCheckBehindSslRedirectTest(TestCase):
+    """운영처럼 HTTPS 리다이렉트가 켜져 있어도 컨테이너 안 healthcheck(http://localhost:8000/api/health/)는 뷰에 닿아야 한다."""
+
+    URL = '/api/health/'
+
+    def setUp(self):
+        production_redirect = self.settings(
+            SECURE_SSL_REDIRECT=True,
+            SECURE_REDIRECT_EXEMPT=_production_secure_redirect_exempt(),
+        )
+        production_redirect.enable()
+        self.addCleanup(production_redirect.disable)
+
+    def test_loopback_healthcheck_reaches_view(self):
+        r = Client().get(self.URL)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'status': 'healthy', 'db': 'connected'})
+
+    def test_db_failure_is_503_not_redirect(self):
+        with patch('api.views.connections') as conns:
+            conns.__getitem__.return_value.cursor.side_effect = Exception('db down')
+            r = Client().get(self.URL)
+        self.assertEqual(r.status_code, 503)
+
+    def test_other_paths_still_redirect_to_https(self):
+        r = Client().get('/api/documents/')
+        self.assertEqual(r.status_code, 301)
+        self.assertTrue(r['Location'].startswith('https://'), r['Location'])
+
+    def test_external_or_proxied_request_is_still_403(self):
+        self.assertEqual(Client(REMOTE_ADDR=EXTERNAL_CLIENT_ADDR).get(self.URL).status_code, 403)
+        self.assertEqual(Client().get(self.URL, HTTP_X_FORWARDED_FOR=EXTERNAL_CLIENT_ADDR).status_code, 403)
+
+
 @override_settings(AUTH_MODE='sso', EXTERNAL_API_KEY=ACCESS_POLICY_EXTERNAL_KEY)
 class AccessChannelPolicyTest(TestCase):
     """세 번째 인증 수단(Bearer)·admin·라우터 루트 API 목록이 운영에서 닫혀 있는지."""
