@@ -2625,6 +2625,49 @@ healthcheck: curl -f http://localhost:8000/api/health/ → {"status": "healthy",
 
 ---
 
+## 5-10. 허용되지 않은 Host 요청이 400 대신 500 (B-80) — ⏸기록만(2026-12-07, 사용자 결정)
+
+> 계기: B-79 재현 중 발견. 사용자 결정 — **코드는 고치지 않고 기록만** 남긴다(실사용 경로인 nginx 경유 요청에서는 생기지 않아,
+> 오류 처리·CSRF 를 건드리는 위험이 얻는 것보다 크다).
+
+| ID | 문제(실측) | 위치 | 영향 | 상태 |
+|---|---|---|---|---|
+| B-80 | 운영 설정에서 `ALLOWED_HOSTS` 에 없는 Host 로 **`X-Forwarded-Proto: https` 없이** 들어온 요청이 400 이 아니라 **500**(gunicorn 기본 `Internal Server Error`) | `config/settings/base.py` `CSRF_USE_SESSIONS = True` + `production.py` `SECURE_SSL_REDIRECT = True` | 응답 코드가 400 대신 500, 요청 1건에 ERROR traceback 여러 줄. 데이터·결재 흐름 영향 없음 | 미수정 |
+
+### 원인 (gunicorn 로그 traceback)
+1. 미들웨어 순서상 `SecurityMiddleware` 가 `SessionMiddleware` 보다 먼저 돈다.
+2. 운영은 HTTPS 리다이렉트 주소를 만들려고 `request.get_host()` 를 부르고, 여기서 `DisallowedHost` 가 난다(세션 미들웨어 실행 전).
+3. Django 기본 400 오류 뷰는 CSRF 토큰을 준비하는 장식자(`requires_csrf_token`)가 붙어 있고, `CSRF_USE_SESSIONS = True` 라 `request.session` 을 찾는다
+   → `AttributeError: 'WSGIRequest' object has no attribute 'session'`
+   → `ImproperlyConfigured: CSRF_USE_SESSIONS is enabled, but request.session is not set. …`
+4. 500 오류 뷰도 같은 이유로 실패해 gunicorn 이 기본 500 페이지를 보낸다.
+
+### 실측 (gunicorn, `ALLOWED_HOSTS=localhost,127.0.0.1`, 요청 `Host: notallowed`, B-79 수정 후 코드)
+```
+=== prod_sqlite (운영 설정) ===
+Host: notallowed  /api/documents/ → 500  본문: <html>   <head>     <title>Internal Server Error</title> …
+Host: notallowed  /api/health/ → 400  본문:  <!doctype html> … <title>Bad Request (400)</title> …
+Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
+=== dev_sqlite (개발 설정) ===
+Host: notallowed  /api/documents/ → 400
+Host: notallowed  /api/health/ → 400
+Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
+```
+
+### 생기는 조건 (셋 다 맞아야 함)
+- 운영 설정(개발은 HTTPS 리다이렉트가 없어 400).
+- `X-Forwarded-Proto: https` 가 없는 평문 HTTP 요청 — `nginx/nginx.conf` 의 backend location 4곳(`/api/`·`/oidc-callback`·`/admin/`·`/media/`)은 모두 이 헤더를 붙이므로 **nginx 경유 요청은 해당 없음**.
+- 리다이렉트 예외가 아닌 경로(`/api/health/` 는 B-79 로 예외 → 400).
+- backend 8000 포트는 호스트에 공개돼 있지 않다(2026-12-04 제거) → 실제로 닿을 수 있는 건 Docker 내부망 요청 정도.
+- 헬스체크: 운영 `.env` 의 `ALLOWED_HOSTS` 에서 `localhost` 가 빠지면 health 는 **400** → `curl -f` 실패 → unhealthy(정상 판정).
+- 실제 운영 nginx·Docker 환경에서는 재현하지 않았다(원격 세션에서 운영 설정 gunicorn 으로만 확인).
+
+### 고친다면 (검토했던 선택지)
+- 400/500 오류 핸들러를 CSRF 와 무관하게 바꾼다 — 오류 처리 경로·CSRF 설정을 건드린다.
+- 잘못된 Host 를 nginx 에서 먼저 거절한다 — nginx 설정 변경.
+
+---
+
 ## 6. 잠재 위험 (아직 버그로 터지지 않았지만 구조적으로 위험한 것)
 
 ### R-01 🔴 `additional_notes` 가 `TextField` — 도메인 데이터 전체가 스키마 없는 문자열
