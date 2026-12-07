@@ -1236,6 +1236,11 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
 - **차단**: R 등 다음 단계가 이미 생성된 뒤에는 403(`can_requester_resubmit` 이 False) — 그
   이후엔 기존처럼 `request_pause`(Case M)를 이용해야 한다. `_blocked_progress_response`도
   동일하게 적용되어, 활성 중단·철회 요청이 확인 대기 중이면 이 액션도 400으로 막힌다.
+  ✅ **(2026-12-07) 플래그도 같이 막는다** — 예전엔 `can_requester_resubmit` 이 중단·철회 요청을 보지 않아,
+  확인 대기 중에도 홈·결재 현황에 "수정 후 재상신" 버튼이 떠서 편집 화면까지 간 뒤 재상신에서 400 으로
+  실패했다. 지금은 철회 요청(`WithdrawRequest.state='requested'`) 또는 중단 요청(`PauseRequest.state='requested'`)이
+  확인 대기 중이면 **MASTER 를 포함해** False 다(`_blocked_progress_response` 와 같은 기준). 요청이 취소·거부되면
+  다시 True. 프론트는 이 플래그만 보므로 화면 코드 변경은 없다(`RequesterResubmitTest.test_flag_*`).
 - **`can_edit` 확장**: 위 구간에서는 의뢰자 본인도 `doc_permissions.can_edit`이 참이 되어
   `/request` 편집(PATCH) 자체가 열린다(기존엔 pending PL 담당자·대표 지정 PL만 가능했다).
 - **화면**: `ApprovalPage`에 `can_requester_resubmit` 플래그로 "수정 후 재상신" 버튼 노출
@@ -2492,9 +2497,32 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 
 ---
 
-## 11. 홈 '나의 의뢰 현황' (2026-08, 2026-09 갱신)
+## 11. 홈 '나의 의뢰 현황' (2026-08, 2026-09, 2026-12-07 갱신)
 
 홈 화면의 **'최근 의뢰 현황'을 '나의 의뢰 현황'으로 개편**했다. 화면: `frontend/src/pages/HomePage.tsx`.
+
+> ✅ **(2026-12-07) 홈 = 결재 현황과 같은 코드** — "결재 현황까지 가지 않고 홈에서 처리하고 싶다, 두 화면에
+> 보이는 것·할 수 있는 것이 달라선 안 된다(양방향)"는 사용자 결정으로, 홈은 자체 표·상세 모달을 버리고
+> **`ApprovalPage` 를 홈 모드(`<ApprovalPage variant="home" />`)로 그대로 렌더**한다. 표 행·버튼·표시 요소·
+> 상세 창·결재 액션·확인 창이 결재 현황과 **같은 코드**라, 결재 현황을 고치면 홈에도 자동 반영된다.
+> - 홈에서도 되는 것(결재 현황과 동일 조건): 수정·재상신 / 수정 후 재상신 / ▶ 수정, **그룹 지정(👥), 철회,
+>   철회 요청 취소**, 중단 요청·확인·거부·취소, 철회 확인·거부, 결재 경로 변경, 후결자·MASK 검토자 관리,
+>   **합의/반려/수정 후 상신(PL), 담당자 지정, 검토중/검토중 취소**, Validation System·Partial Shot 수정,
+>   J/O-layer 필터·색상 적용, 전체 export, 중단·철회 배너. 표에는 철회 요청중 칩(확인 필요 팀), 개인 분류 색 점
+>   (MarkDot), Layer 변경 감지 뱃지가 결재 현황과 같이 뜬다. 요청일은 결재 현황처럼 날짜·시간 두 줄. 상세 창 `xl`.
+> - 처리 후 목록 새로고침도 결재 현황과 같은 `fetchDocs`/`refreshAndSelect` 를 쓴다(홈 필터 기준으로 다시 거른다).
+> - 반대 방향: 홈 표에만 있던 중단 문서 **[▶ 수정]** 을 결재 현황 표 행에도 넣었다(`can_resume`, `handleResumeNav`).
+> - **홈 모드에서만 다른 것(결재 기능이 아닌 목록 보기 방식)**: 결재 현황의 검색창·상태 탭·필터 바(나만의 필터 포함)·
+>   열 정렬·페이지 넘김·'그룹 지정' 가이드 영상 배지·전체 가이드 투어를 숨기고, 대신 아래 전체/상신함/결재함/공유
+>   탭과 최대 5건·'전체 보기 →' 를 보여준다. 결재 현황 주소 값(`?filter=`·`?id=` 메일 딥링크·`?embed=tour`)은 홈
+>   모드에서 읽지 않고, 나만의 필터 목록도 불러오지 않는다. 상신함/결재함 탭은 홈 전용으로 유지한다(사용자 결정).
+> - 코드: `ApprovalPage.tsx` 의 `variant`(`ApprovalPageVariant`)·`isHome`·`filterHomeRequests`·`MY_REQUESTS_LIMIT`.
+>   `HomePage.getHomeEditActions` 와 홈 자체 상세 모달은 삭제됐다.
+> - 테스트: `HomePage.approvalParity.test.tsx`(같은 문서의 표 행·상세 창 버튼이 두 화면에서 완전히 같은지, 홈의
+>   그룹 지정·철회·철회 요청 취소·합의/반려, 결재 현황 행 [▶ 수정]), `HomePage.editResubmit.test.tsx`(화면 테스트로 전환).
+>
+> 아래 2026-08~11 항목 중 '홈은 읽기 전용·결재 액션 없음'·'`HistoryPage` 재사용 모달'·'`getHomeEditActions`'·
+> '결재현황 표 행에는 [▶ 수정] 이 없다' 서술은 이 변경으로 **더 이상 맞지 않는다**(이력으로만 남긴다).
 
 - **위치**: 연간 제품별(디자인룰) 의뢰 현황 차트 **위**로 올렸다(예전엔 차트 아래).
 - **대상 판정**: 결재현황 **MY 탭과 같은 판정**을 쓴다 — `utils/approvalTable.isMyDocument`
@@ -2551,7 +2579,8 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
   위젯이라 필요하지 않다고 판단했다.
 - **'전체 보기 →'**: `/approval?filter=my` 로 이동해 **MY 탭이 열린 상태**로 결재현황을 연다(홈에서
   선택한 상신함/결재함 하위 필터는 넘기지 않는다 — 결재현황 MY 탭엔 그런 하위 구분이 없다).
-- **빈 상태**: 0건이면 섹션을 숨기지 않고 `home.my_requests_empty` 안내를 보여준다.
+- **빈 상태**: 0건이면 섹션을 숨기지 않고 `home.my_requests_empty` 안내를 보여준다. (2026-12-07) 불러오는 중
+  (`common.loading`)·실패(`common.load_error` + 다시 시도) 표시도 결재 현황과 같이 생겼다(예전 홈은 실패 시 조용히 빈 목록).
 - **역할 없는 사용자(`NONE`)**: 섹션 전체를 노출하지 않는다(연간 차트와 동일).
 - i18n: `home.my_requests_title` / `home.my_requests_empty` / `home.filter_all` / `home.filter_submitted` /
   `home.filter_approval` (`home.recent_title` 은 제거).
