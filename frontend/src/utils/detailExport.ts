@@ -599,6 +599,13 @@ function addEtcInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string):
   ]);
 }
 
+// claude 수정 (2026-12-07): '공정' 텍스트 시트 — 공정 탭 기능이 아직 정해지지 않아 기타 시트처럼 '없음'만 담는다
+function addProcessInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string): void {
+  addInfoSheet(wb, t, sheetName, [
+    { kind: 'kv', label: t('request.section_process'), value: t('request.value_none') },
+  ]);
+}
+
 // claude 수정 (2026-11-13): 전체 export 'agent E' 시트 — 상세 보기 JOB 탭의 Validation System 표시(판정·변경 이력)를 그대로 담는다
 function validationSystemLabel(v: ValidationSystemValue, t: TFunction): string {
   if (v === VS_TARGET) return t('request.validation_system_target');
@@ -748,17 +755,28 @@ export async function exportEtcInfoImage(doc: RequestDocument, t: TFunction, scr
   await downloadWorkbook(wb, `${doc.title}_${sheetName}_${getNowString()}.xlsx`);
 }
 
+// claude 수정 (2026-12-07): '공정' 탭 단독 export — 캡처 이미지 시트 + 텍스트 시트(기타 탭과 같은 구성)
+export async function exportProcessInfoImage(doc: RequestDocument, t: TFunction, screenshot: ScreenshotCapture | null): Promise<void> {
+  const wb = new ExcelJS.Workbook();
+  const sheetName = t('request.section_process');
+  addScreenshotSheet(wb, sheetName, screenshot, t('request.export_capture_failed'));
+  addProcessInfoSheet(wb, t, textSheetName(sheetName, t));
+  await downloadWorkbook(wb, `${doc.title}_${sheetName}_${getNowString()}.xlsx`);
+}
+
 export interface ExportAllScreenshots {
   detail: ScreenshotCapture | null;
   map: ScreenshotCapture | null;
+  // claude 수정 (2026-12-07): 전체 export 에 '공정' 탭 캡처 시트를 기타 시트 앞에 담는다
+  process: ScreenshotCapture | null;
   etc: ScreenshotCapture | null;
   // claude 수정 (2026-11-13): 결재 이력 증빙용으로 결재 경로 탭 캡처를 전체 export 마지막 시트에 담는다
   route: ScreenshotCapture | null;
 }
 
 /**
- * 상세 모달의 모든 sector(상세 정보/MAP 정보/JOB/agent E/OVL/OVL 정보/XXXXXX/BB/기타/결재 경로)를 시트별로 나눠 한 파일에 담는다.
- * 상세 정보/MAP 정보/기타는 호출부(PagedDetailView)가 미리 캡처해 넘긴 화면 이미지 시트 + 텍스트 시트
+ * 상세 모달의 모든 sector(상세 정보/MAP 정보/JOB/agent E/OVL/OVL 정보/XXXXXX/BB/공정/기타/결재 경로)를 시트별로 나눠 한 파일에 담는다.
+ * 상세 정보/MAP 정보/공정/기타는 호출부(PagedDetailView)가 미리 캡처해 넘긴 화면 이미지 시트 + 텍스트 시트
  * 두 장씩을, 결재 경로는 캡처 이미지 시트 한 장만 담는다.
  */
 export interface ExportAllColorFilters {
@@ -789,6 +807,10 @@ export async function exportAll(
   // claude 수정 (2026-10-28): 전체 export 에 XXXXXX 시트를 OVL 뒤에 추가(상세 모달 탭 순서와 같다)
   addExtraSheet(wb, t, toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_EXPORT_ID_PREFIX));
   addBbSheet(wb, t, detail, bb);
+  // claude 수정 (2026-12-07): 기타 시트 앞에 '공정' 캡처·텍스트 시트 추가(상세 모달 탭 순서와 같다)
+  const processSheetName = t('request.section_process');
+  addScreenshotSheet(wb, processSheetName, screenshots.process, t('request.export_capture_failed'));
+  addProcessInfoSheet(wb, t, textSheetName(processSheetName, t));
   const etcSheetName = t('request.section_etc');
   addScreenshotSheet(wb, etcSheetName, screenshots.etc, t('request.export_capture_failed'));
   addEtcInfoSheet(wb, t, textSheetName(etcSheetName, t));

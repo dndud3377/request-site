@@ -7,7 +7,8 @@ import { exportAll, ExportAllColorFilters, ExportAllScreenshots } from '../utils
 import type { RequestDocument } from '../types';
 
 /** 상세 보기 핸들이 없을 때(모달이 막 닫히는 중 등) 쓰는 캡처 결과 — 전부 실패로 본다. */
-const NO_SCREENSHOTS: ExportAllScreenshots = { detail: null, map: null, etc: null, route: null };
+// claude 수정 (2026-12-07): '공정' 탭 캡처(process) 필드 추가
+const NO_SCREENSHOTS: ExportAllScreenshots = { detail: null, map: null, process: null, etc: null, route: null };
 
 interface ExportAllButtonProps {
   doc: RequestDocument;

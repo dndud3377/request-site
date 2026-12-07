@@ -15,7 +15,8 @@ jest.mock('../utils/detailExport', () => ({ exportAll: jest.fn() }));
 
 const mockedExportAll = exportAll as jest.MockedFunction<typeof exportAll>;
 const SHOT: ScreenshotCapture = { buffer: new ArrayBuffer(1), width: 1, height: 1 };
-const ALL_SHOTS: ExportAllScreenshots = { detail: SHOT, map: SHOT, etc: SHOT, route: SHOT };
+// claude 수정 (2026-12-07): '공정' 탭 캡처(process) 필드 추가
+const ALL_SHOTS: ExportAllScreenshots = { detail: SHOT, map: SHOT, process: SHOT, etc: SHOT, route: SHOT };
 const doc = { id: 1, title: 'export-button-doc' } as unknown as RequestDocument;
 
 const renderButton = (shots: ExportAllScreenshots | null) => {
@@ -57,7 +58,7 @@ describe('전체 export 버튼', () => {
     const button = renderButton(null);
     fireEvent.click(button);
     expect(await screen.findByText(i18n.t('request.export_capture_partial_failed'))).toBeTruthy();
-    expect(mockedExportAll.mock.calls[0][2]).toEqual({ detail: null, map: null, etc: null, route: null });
+    expect(mockedExportAll.mock.calls[0][2]).toEqual({ detail: null, map: null, process: null, etc: null, route: null });
   });
 
   it('exportAll 이 실패하면 오류 토스트를 띄우고 버튼이 다시 켜진다', async () => {

@@ -12,7 +12,8 @@ import { exportAll } from './detailExport';
 import { MAP_TYPE_DELETE_REQ, NUM_CHECK_APPLIES, VALIDATION_KEYWORD, VS_NONTARGET, VS_TARGET } from '../pages/RequestPage/constants';
 import type { RequestDocument } from '../types';
 
-const NO_SCREENSHOTS = { detail: null, map: null, etc: null, route: null };
+// claude 수정 (2026-12-07): '공정' 탭 캡처(process) 필드 추가
+const NO_SCREENSHOTS = { detail: null, map: null, process: null, etc: null, route: null };
 const PLEL_PP = `PP01_${VALIDATION_KEYWORD}`;
 
 const jayerRow = (pp: string) => ({
@@ -66,7 +67,7 @@ const agentESheet = () => i18n.t('request.export_sheet_agent_e');
 beforeEach(async () => { await i18n.changeLanguage('ko'); });
 
 describe('전체 export — 시트 구성', () => {
-  it('JOB 바로 뒤에 agent E, 맨 끝에 결재 경로 시트가 온다', async () => {
+  it('JOB 바로 뒤에 agent E, BB 뒤에 공정·기타, 맨 끝에 결재 경로 시트가 온다', async () => {
     const { sheetNames } = await runExportAll(makeDoc({}));
     const text = i18n.t('request.export_text_suffix');
     expect(sheetNames).toEqual([
@@ -74,9 +75,19 @@ describe('전체 export — 시트 구성', () => {
       i18n.t('request.section_map'), `${i18n.t('request.section_map')}${text}`,
       'JOB', agentESheet(), 'OVL', i18n.t('request.ovl_tab_info'),
       i18n.t('request.extra_li'), 'BB',
+      i18n.t('request.section_process'), `${i18n.t('request.section_process')}${text}`,
       i18n.t('request.section_etc'), `${i18n.t('request.section_etc')}${text}`,
       i18n.t('approval.tab_route'),
     ]);
+  });
+
+  // claude 수정 (2026-12-07): '공정' 시트 — 기능이 정해지기 전이라 텍스트 시트는 '없음' 한 줄, 캡처가 없으면 실패 문구
+  it("공정 시트는 BB 와 기타 사이에 오고, 텍스트 시트는 '없음'만 담는다", async () => {
+    const exported = await runExportAll(makeDoc({}));
+    const text = i18n.t('request.export_text_suffix');
+    const processName = i18n.t('request.section_process');
+    expect(exported.cells(processName)).toEqual([i18n.t('request.export_capture_failed')]);
+    expect(exported.cells(`${processName}${text}`)).toEqual(expect.arrayContaining([processName, i18n.t('request.value_none')]));
   });
 
   it('결재 경로 캡처가 없으면 캡처 실패 문구를 넣는다', async () => {
