@@ -1502,9 +1502,12 @@ class PEStageReviewerFlowTest(TestCase):
         self.e_reviewer2 = UserProfile.objects.create(loginid='e3', mail='e3@c.com', role='TE_E')
         self.master_user = UserProfile.objects.create(loginid='m1', mail='m1@c.com', role='MASTER')
 
-    def _advance_to_parallel(self, plel=False, other_purpose=None):
+    # claude 수정 (2026-12-07): MAP 목적(map_type) 인자 추가 — 'Overlay만 변경' 단독은 EXISTING 일 때만 R 을 뺀다
+    def _advance_to_parallel(self, plel=False, other_purpose=None, map_type=None):
         """draft → 제출 → PL 합의 → R 지정·합의 를 실제 API로 거쳐 P/O[/E] pending 상태로 만든다."""
         inner = {} if other_purpose is None else {'other_purpose': other_purpose}
+        if map_type is not None:
+            inner['map_type'] = map_type
         detail = {'detail': inner, 'jayerRows': ([{'pp': 'PLEL'}] if plel else [])}
         doc = RequestDocument.objects.create(
             title='doc', requester=self.requester, requester_name='요청자',
@@ -1520,7 +1523,7 @@ class PEStageReviewerFlowTest(TestCase):
         r = self.client.post(f'/api/documents/{doc.id}/peer-approve/', {}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
-        # claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 R 없이 PL 합의 직후 3구역이 열리므로 R 지정·합의를 건너뛴다
+        # claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + EXISTING 은 R 없이 PL 합의 직후 3구역이 열리므로 R 지정·합의를 건너뛴다
         if not doc.skip_r_stage():
             self.client.force_authenticate(user=self.r_user)
             r = self.client.post(f'/api/documents/{doc.id}/assign-step/', {
@@ -1783,21 +1786,39 @@ class PEStageReviewerFlowTest(TestCase):
             '2회차 R+J+O 완료 시점에 2번째 통보가 나가야 한다',
         )
 
-    # claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 R·J 모두 없어 R/J/O 완료 통보를 보내지 않는다(사용자 결정)
-    def test_notify_rjo_completed_not_sent_when_overlay_only(self):
-        """'기타 목적이 Overlay 변경뿐인 문서'는 J 와 2구역(R) 모두 없다 — O 가 끝나도 R/J/O 완료 통보는 없다."""
-        doc = self._advance_to_parallel(other_purpose=['Overlay 변경'])
-        self.assertFalse(ApprovalStep.objects.filter(document=doc, agent__in=('J', 'R'), round=1).exists())
+    # claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + EXISTING(R·J 없음)도 O 완료 시 R/J/O 완료 통보를 보낸다(사용자 결정 — 2026-10-19 '안 보냄' 변경)
+    def test_notify_rjo_completed_sent_when_overlay_only_existing(self):
+        """'Overlay만 변경' 단독 + EXISTING 은 J 와 2구역(R) 모두 없다 — O 가 끝나면 R/J/O 완료 통보를 1회 보낸다."""
+        doc = self._advance_to_parallel(other_purpose=['Overlay 변경'], map_type=RequestDocument.MAP_TYPE_EXISTING)
+        self.assertFalse(ApprovalStep.objects.filter(document=doc, agent__in=('J', 'R', 'RS'), round=1).exists())
 
         self.client.force_authenticate(user=self.o_user)
         self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'O'}, format='json')
         r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'O', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
-        self.assertFalse(
-            MailNotification.objects.filter(document=doc, event_type='notify_rjo_completed').exists(),
-            'R·J 가 없는 문서는 R/J/O 완료 통보를 보내지 않는다',
+        self.assertEqual(
+            MailNotification.objects.filter(document=doc, event_type='notify_rjo_completed').count(), 1,
+            'R·J 가 없는 EXISTING 문서도 O 완료 시 R/J/O 완료 통보를 보낸다',
         )
+
+    # claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + NEW·CLONE 은 R 을 거치므로 R+O 완료 시 통보한다(일반 경로와 동일)
+    def test_notify_rjo_completed_sent_when_overlay_only_new_or_clone(self):
+        """'Overlay만 변경' 단독 + NEW·CLONE 은 R 합의 후 O 가 끝나면 R/J/O 완료 통보를 1회 보낸다(J 는 없음)."""
+        for map_type in ('NEW', 'CLONE'):
+            with self.subTest(map_type=map_type):
+                doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type=map_type)
+                self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='R', round=1, action='approved').exists())
+                self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='J', round=1).exists())
+
+                self.client.force_authenticate(user=self.o_user)
+                self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'O'}, format='json')
+                r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'O', 'comment': ''}, format='json')
+                self.assertEqual(r.status_code, 200, r.content)
+
+                self.assertEqual(
+                    MailNotification.objects.filter(document=doc, event_type='notify_rjo_completed').count(), 1,
+                )
 
     def test_p_reviewer_loginids_denied_before_claim(self):
         doc = self._advance_to_parallel()
@@ -2210,13 +2231,14 @@ class PEStageReviewerFlowTest(TestCase):
         doc.refresh_from_db()
         self.assertEqual(doc.status, 'approved', 'J 가 없는 경로도 P·O 합의로 승인돼야 한다')
 
-    # ----- claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 2구역(R)도 빼고 PL 합의 직후 3구역을 연다 -----
+    # ----- claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + EXISTING 만 2구역(R)도 빼고 PL 합의 직후 3구역을 연다 -----
 
     def test_r_step_not_created_when_overlay_only(self):
-        """PL 합의 직후 R 없이 3구역(P·O·RA)이 열린다 — R/RV·J step 은 만들지 않는다."""
-        doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY])
+        """EXISTING 이면 PL 합의 직후 R 없이 3구역(P·O·RA)이 열린다 — R/RV·RS·J step 은 만들지 않는다."""
+        doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY],
+                                        map_type=RequestDocument.MAP_TYPE_EXISTING)
         agents = set(ApprovalStep.objects.filter(document=doc, round=1).values_list('agent', flat=True))
-        self.assertFalse(agents & {'R', 'RV', 'J'}, f'R·RV·J 가 없어야 한다: {agents}')
+        self.assertFalse(agents & {'R', 'RV', 'RS', 'J'}, f'R·RV·RS·J 가 없어야 한다: {agents}')
         self.assertTrue({'P', 'O'} <= agents, f'P·O 는 열려야 한다: {agents}')
         p_step = ApprovalStep.objects.get(document=doc, agent='P', round=1)
         self.assertEqual(p_step.action, 'pending')
@@ -2224,8 +2246,9 @@ class PEStageReviewerFlowTest(TestCase):
         self.assertEqual(doc.status, 'under_review')
 
     def test_r_step_not_created_for_legacy_overlay_value(self):
-        """구 저장값 'Overlay 변경' 단독 문서도 R 없이 3구역이 열린다."""
-        doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY_LEGACY])
+        """구 저장값 'Overlay 변경' 단독 + EXISTING 문서도 R 없이 3구역이 열린다."""
+        doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY_LEGACY],
+                                        map_type=RequestDocument.MAP_TYPE_EXISTING)
         self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists())
         self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='P', round=1).exists())
 
@@ -2248,12 +2271,14 @@ class PEStageReviewerFlowTest(TestCase):
 
     def test_in_progress_overlay_doc_with_r_step_keeps_r(self):
         """R step 이 이미 생성된 진행 중 문서(배포 이전 상태)는 그대로 R 을 거친다 — 단계 생성 시점 판정."""
+        # claude 수정 (2026-12-07): R 을 빼는 조건(EXISTING)인 문서여도 이미 생긴 R 은 유지되는지 보려고 EXISTING 을 명시
         doc = RequestDocument.objects.create(
             title='doc', requester=self.requester, requester_name='요청자',
             requester_email='req@c.com', requester_department='dept', product_name='PROD-1',
             status='under_review',
             additional_notes=self._json.dumps({'detail': {
                 'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+                'map_type': RequestDocument.MAP_TYPE_EXISTING,
             }, 'jayerRows': []}),
         )
         ApprovalStep.objects.create(document=doc, agent='PL', action='approved', round=1,
@@ -2274,12 +2299,13 @@ class PEStageReviewerFlowTest(TestCase):
         self.assertNotIn('J', agents)
 
     def test_route_and_reject_mail_exclude_r_when_overlay_only(self):
-        """결재선에서 R·RV 가 빠지고(PL 단계 포함), 3구역 반려 시 TE_R 에 반려 메일이 가지 않는다."""
+        """EXISTING 이면 결재선에서 R·RV 가 빠지고(PL 단계 포함), 3구역 반려 시 TE_R 에 반려 메일이 가지 않는다."""
         doc = RequestDocument.objects.create(
             title='doc', requester=self.requester, requester_name='요청자',
             requester_email='req@c.com', requester_department='dept', product_name='PROD-1', status='draft',
             additional_notes=self._json.dumps({'detail': {
                 'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+                'map_type': RequestDocument.MAP_TYPE_EXISTING,
             }, 'jayerRows': []}),
         )
         self.client.force_authenticate(user=self.requester)
@@ -2299,6 +2325,67 @@ class PEStageReviewerFlowTest(TestCase):
         _individual, teams = mailer.resolve_reject_recipients(doc)
         self.assertNotIn('R', teams, f'TE_R 은 반려 메일 대상이 아니어야 한다: {teams}')
         self.assertIn('P', teams, '아직 합의하지 않은 P 팀은 반려 메일을 받아야 한다')
+
+    # ----- claude 수정 (2026-12-07): 'Overlay만 변경' 단독이라도 NEW·CLONE(·빈 값)은 새 MAP 이 만들어지므로 R 을 거친다 -----
+
+    def test_skip_r_stage_only_for_existing_map_type(self):
+        """skip_r_stage 는 'Overlay만 변경' 단독 + EXISTING 일 때만 참 — NEW·CLONE·빈 값은 거짓, J 는 계속 빠진다."""
+        expected = {'EXISTING': True, 'NEW': False, 'CLONE': False, '': False, None: False}
+        for map_type, skip_r in expected.items():
+            with self.subTest(map_type=map_type):
+                inner = {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY]}
+                if map_type is not None:
+                    inner['map_type'] = map_type
+                doc = RequestDocument(additional_notes=self._json.dumps({'detail': inner}))
+                self.assertIs(doc.skip_r_stage(), skip_r)
+                self.assertTrue(doc.skip_j_stage(), 'J 는 MAP 목적과 무관하게 빠진다')
+        # 다른 목적과 함께 고른 EXISTING 문서는 일반 경로 — R 을 뺄 근거가 없다.
+        doc = RequestDocument(additional_notes=self._json.dumps({'detail': {
+            'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY, 'STEPSEQ 변경'],
+            'map_type': RequestDocument.MAP_TYPE_EXISTING,
+        }}))
+        self.assertFalse(doc.skip_r_stage())
+
+    def test_overlay_only_new_or_clone_goes_through_r_and_rs(self):
+        """NEW·CLONE 이면 PL 합의 후 R ∥ RS 가 생성되고, 결재선(메일)에도 R 이 남는다 — 3구역은 아직 없다."""
+        for map_type in ('NEW', 'CLONE', ''):
+            with self.subTest(map_type=map_type):
+                doc = RequestDocument.objects.create(
+                    title='doc', requester=self.requester, requester_name='요청자',
+                    requester_email='req@c.com', requester_department='dept', product_name='PROD-1', status='draft',
+                    additional_notes=self._json.dumps({'detail': {
+                        'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY], 'map_type': map_type,
+                    }, 'jayerRows': []}),
+                )
+                self.client.force_authenticate(user=self.requester)
+                self.client.post(f'/api/documents/{doc.id}/submit/', {'designated_pl_loginid': self.pl_user.loginid}, format='json')
+                self.assertIn('R', mailer.route_agents_for(doc), 'PL 단계 결재선에도 R 이 있어야 한다')
+                self.assertNotIn('J', mailer.route_agents_for(doc))
+                self.client.force_authenticate(user=self.pl_user)
+                r = self.client.post(f'/api/documents/{doc.id}/peer-approve/', {}, format='json')
+                self.assertEqual(r.status_code, 200, r.content)
+                agents = set(ApprovalStep.objects.filter(document=doc, round=1).values_list('agent', flat=True))
+                self.assertTrue({'R', 'RS'} <= agents, f'R·RS 가 생성돼야 한다: {agents}')
+                self.assertFalse(agents & {'P', 'J', 'O'}, f'R 합의 전에는 3구역이 열리지 않는다: {agents}')
+
+    def test_overlay_only_new_or_clone_approved_after_r_without_j(self):
+        """NEW·CLONE: R(+RS) 합의 → 3구역(P·O, J 없음) → P·O 합의로 최종 승인된다."""
+        for map_type in ('NEW', 'CLONE'):
+            with self.subTest(map_type=map_type):
+                doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type=map_type)
+                agents = set(ApprovalStep.objects.filter(document=doc, round=1).values_list('agent', flat=True))
+                self.assertTrue({'R', 'RS', 'P', 'O'} <= agents, agents)
+                self.assertNotIn('J', agents)
+
+                self.client.force_authenticate(user=self.o_user)
+                self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'O'}, format='json')
+                self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'O', 'comment': ''}, format='json')
+                self.client.force_authenticate(user=self.p_owner)
+                self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'P'}, format='json')
+                r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'P', 'comment': ''}, format='json')
+                self.assertEqual(r.status_code, 200, r.content)
+                doc.refresh_from_db()
+                self.assertEqual(doc.status, 'approved')
 
     def test_general_route_not_approved_while_p_reviewer_pending(self):
         """P 담당자만 합의하고 검토자(PV)가 남아 있으면 J·O 가 끝나도 승인되지 않는다."""
@@ -10579,8 +10666,10 @@ class OSkipStageIntegrationTest(TestCase):
         r = self._post(self.r_user, doc, 'approve-step', {'agent': 'R'})
         self.assertEqual(r.data['status'], 'approved')
 
+    # claude 수정 (2026-12-07): R 이 없는 'Overlay만 변경' 경로를 보려는 테스트라 MAP 목적을 EXISTING 으로 둔다
     def test_overlay_only_route_skips_o(self):
-        doc = self._make_doc({'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY]})
+        doc = self._make_doc({'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+                              'map_type': RequestDocument.MAP_TYPE_EXISTING})
         self._submit(doc)
         self.assertEqual(self._agents(doc, 1), {'PL', 'P', 'O'})
         self._act('O', doc, 'approve')
@@ -13990,12 +14079,21 @@ class SystemRStageTest(TestCase):
         cases = {
             'map_delete': {'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE},
             'adi_cd': {'request_purpose': RequestDocument.ADI_CD_CHANGE_PURPOSE},
-            'overlay_only': {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY]},
+            # claude 수정 (2026-12-07): 'Overlay만 변경' 단독은 EXISTING 일 때만 2구역이 없다
+            'overlay_only': {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+                             'map_type': RequestDocument.MAP_TYPE_EXISTING},
         }
         for name, extra in cases.items():
             with self.subTest(name):
                 doc = self._to_zone2(**extra)
                 self.assertNotIn('RS', self._agents(doc))
+
+    # claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + NEW·CLONE 은 일반 경로와 같이 R ∥ RS 를 연다
+    def test_rs_created_for_overlay_only_new_or_clone(self):
+        for map_type in ('NEW', 'CLONE'):
+            with self.subTest(map_type):
+                doc = self._to_zone2(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type=map_type)
+                self.assertEqual(self._agents(doc), {'PL', 'R', 'RS'})
 
     # ----- 2구역 병렬 완료 -----
 
@@ -14836,8 +14934,10 @@ class LayerNpSkipIntegrationTest(TestCase):
 
     def test_overlay_only_route_skips_o(self):
         self._master_o(('O1', 'A_OVDUM', 'R'))
+        # claude 수정 (2026-12-07): R 이 없는 'Overlay만 변경' 경로를 보려는 테스트라 MAP 목적을 EXISTING 으로 둔다
         doc = self._make_doc([], [_np_row('o1', 'O1', sd='A_OVDUM', pp='R')],
-                             {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY]})
+                             {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+                              'map_type': RequestDocument.MAP_TYPE_EXISTING})
         self._submit(doc)
         self.assertEqual(self._agents(doc), {'PL', 'P'})
         r = self._act('P', doc, 'approve')
