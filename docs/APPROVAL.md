@@ -2257,6 +2257,23 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
     `captureAllScreenshots` 에 예외 시 탭·전체화면 복구(try/finally)는 넣지 않았다(`captureNode` 가 오류를 자체 처리해 예외가 나기 어렵다).
   - **i18n 신규 키(ko/en 동시)**: `request.export_all_generating`, `request.export_all_error`, `request.export_capture_partial_failed`.
   - **테스트**: `components/ExportAllButton.test.tsx` 5건(정상·일부 캡처 실패 경고·핸들 없음·exportAll 실패 오류 토스트·생성 중 비활성/1회 실행).
+- **(2026-12-07) 상세 모달 '공정' 탭 신설 (P팀용, 기능은 추후 결정)**: P팀이 공정에 필요한 정보만 따로 보기 위한 탭이다(사용자 결정).
+  이번에는 **탭의 틀만** 만들었고, 탭 안에 들어갈 항목은 사용자가 따로 정한다(그 전까지는 기타 탭처럼 회색 '없음' 카드 하나).
+  - **위치·노출**: 탭 순서 = 의뢰 상세 · MAP 정보 · J-ayer · O-ayer · XXXXXX · 뼈찜 · **공정** · 기타 · 결재 경로. '기타' **바로 앞**이다.
+    역할과 관계없이 **모든 사용자에게 보인다**(P팀 전용 노출 아님 — 사용자 결정 B안). 기타 탭과 같은 조건(`showMap`)이라 문서 유형과 무관하게
+    항상 있다(탭 번호 고정). 결재 현황·이력 두 화면이 같은 `PagedDetailView` 를 쓰므로 양쪽에 함께 생긴다. 가이드 기능 키는 추가하지 않았다(사용자 결정).
+  - **버튼**: 카드 제목 `공정`(`request.section_process`) 옆에 `📊 export` + `🕘 모든 이력 확인`. '모든 이력 확인'은 `AllHistoryTabKey` 에
+    `'process'` 를 추가했고 비교 항목은 아직 없다(기타 탭과 같은 형태). 항목을 넣을 때는 `allHistSpecs.process.items` 에 추가한다.
+  - **export**: 공정 탭 단독 export = `detailExport.ts` 의 `exportProcessInfoImage` — 캡처 시트 `공정` + 텍스트 시트 `공정 (텍스트)`(`addProcessInfoSheet`,
+    지금은 `공정 / 없음` 한 줄). **전체 export** 는 `BB` 와 `기타` 사이에 `공정`·`공정 (텍스트)` 2장을 넣어 **15장**이 됐다
+    (`의뢰 상세`·`(텍스트)` → `MAP 정보`·`(텍스트)` → `JOB` → `agent E` → `OVL` → `OVL 정보` → `XXXXXX` → `BB` → **`공정`·`공정 (텍스트)`** → `기타`·`(텍스트)` → `결재 경로`).
+    `captureAllScreenshots()`·`ExportAllScreenshots` 에 `process` 가 추가됐다. 공정 탭 위치는 `key: 'process'`(`PROCESS_PAGE_KEY`)로 찾는다.
+    전체 export 버튼의 '일부 캡처 실패' 경고 대상도 5장(의뢰 상세·MAP 정보·공정·기타·결재 경로)이 됐다.
+  - **탭 인덱스 의존 코드**: 결재 경로 탭이 7→8번이 되어 `ApprovalPage.tsx` 의 `TOUR_PAGE_IDX.route` 를 8로 고쳤다(전체 가이드 투어의 결재 경로 단계).
+  - **i18n 신규 키(ko/en 동시)**: `request.section_process` = "공정" / "Process".
+  - **테스트**: `components/PagedDetailView.processTab.test.tsx` 6건(TE_P·MASTER·PL·TE_J 모두 기타 앞 공정 탭 + 결재 경로 8번 / 버튼·'없음' 표시 /
+    전체 export 캡처에 공정 탭 포함 후 원래 탭 복귀). `utils/detailExport.exportAll.test.ts`(시트 순서 + 공정 시트 내용 1건 추가),
+    `components/ExportAllButton.test.tsx`(`process` 필드) 갱신.
 
 ---
 
