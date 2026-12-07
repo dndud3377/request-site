@@ -40,7 +40,7 @@
 | # | 축 | 값 | 판정 위치 | 결재선에 미치는 영향 |
 |---|---|---|---|---|
 | A1 | 요청 목적 | 일반(신규/차용/신규+차용/기타) / `Only MAP` / `MAP 삭제` | `models.py:158` `is_only_map()`, `models.py:167` `is_map_delete_edit()` | 경로 자체가 갈린다 |
-| A2 | 기타 목적 `Overlay만 변경`(구 값 `Overlay 변경` 포함) **단독** | 예 / 아니오 | `models.py` `skip_j_stage()` / `skip_r_stage()`(2026-10-19) | 일반 경로에서 **J·R(+RV) 미생성** — PL 합의 직후 3구역 |
+| A2 | 기타 목적 `Overlay만 변경`(구 값 `Overlay 변경` 포함) **단독** × MAP 목적(`map_type`) | 예 / 아니오 × EXISTING / NEW·CLONE(·빈 값) | `models.py` `skip_j_stage()` / `skip_r_stage()`(2026-10-19, 2026-12-07 EXISTING 만) | 일반 경로에서 **J 미생성**. **EXISTING 이면 R(+RV)·RS 도 미생성** — PL 합의 직후 3구역. NEW·CLONE 은 R/RV ∥ RS 를 거친다 |
 | A3 | J-layer `pp` 에 `plel` | 있음 / 없음 | `has_ppid_plel()` (`VALIDATION_KEYWORD='plel'`) | **E(MASK) 생성 여부** |
 | A4 | 지정 PL 수 | 1명 / 2명 이상 | `views.py:1684` `_resolve_designated_pls` | PL step N개, **전원 합의** |
 | A5 | 영업/기술지원 합의자(SA) | 0명 / N명 (+필수 여부) | `requires_sales_agreer()`, `views.py:350` | PL 과 **병렬**, 전원 합의해야 다음 |
@@ -63,9 +63,12 @@
 |---|---|---|---|
 | **RT-1** | 일반 + J 있음 + E 있음(plel) | `PL(+SA) → R(+RV) → P(+PV) ∥ J ∥ O ∥ E(+EV) ∥ RA` | P·J·O·E·RA 전부 |
 | **RT-2** | 일반 + J 있음 + E 없음 | `PL(+SA) → R(+RV) → P(+PV) ∥ J ∥ O ∥ RA` | P·J·O·RA |
-| **RT-3** | 일반 + `Overlay만 변경` 단독 + E 있음 | `PL(+SA) → P(+PV) ∥ O ∥ E(+EV) ∥ RA` (2026-10-19 R 제외) | P·O·E·RA (`j_approved` 고정 True) |
-| **RT-4** | 일반 + `Overlay만 변경` 단독 + E 없음 | `PL(+SA) → P(+PV) ∥ O ∥ RA` (2026-10-19 R 제외) | P·O·RA |
+| **RT-3** | 일반 + `Overlay만 변경` 단독 + MAP 목적 EXISTING + E 있음 | `PL(+SA) → P(+PV) ∥ O ∥ E(+EV) ∥ RA` (2026-10-19 R 제외, 2026-12-07 EXISTING 만) | P·O·E·RA (`j_approved` 고정 True) |
+| **RT-4** | 일반 + `Overlay만 변경` 단독 + MAP 목적 EXISTING + E 없음 | `PL(+SA) → P(+PV) ∥ O ∥ RA` (2026-10-19 R 제외, 2026-12-07 EXISTING 만) | P·O·RA |
 
+> (2026-12-07) `Overlay만 변경` 단독이라도 MAP 목적이 **NEW·CLONE**(·빈 값)이면 새 MAP 을 만들어야 하므로 R 을 거친다 —
+> 결재선은 RT-1/RT-2 에서 **J 만 뺀 것**(`PL(+SA) → R(+RV) ∥ RS → P(+PV) ∥ O ∥ [E(+EV)] ∥ RA`)이다. 러너 `R-22`·`R-23`·`F-16`.
+>
 > RT-3/RT-4 의 R 제외는 **단계 생성 시점** 판정이다 — R step 이 이미 생성된 진행 중 문서는 그대로
 > `PL → R(+RV) → 3구역` 으로 진행한다(`test_in_progress_overlay_doc_with_r_step_keeps_r`).
 | **RT-5** | `Only MAP` | `PL(+SA) → R(+RV) → RA` | RA 전원(**0명이면 R 합의 400** — 2026-10-27 B-04 수정, 고정 후결자 필수) |
@@ -227,7 +230,7 @@
 | R-07 | RV 합의 | 병렬 생성 | `views.py:957` |
 | R-08 | plel 없음 | **E 미생성** | `views.py:1667` |
 | R-09 | plel 있음 | E 생성 | 〃 |
-| R-10 | `Overlay만 변경` 단독 | **R·J 미생성** — PL 합의 직후 P·O(·E·RA) 생성(검토항목 채우기도 건너뜀, 2026-10-19 R 제외) | `views.py` `_open_stage_after_pl`, `_advance_to_parallel` |
+| R-10 | `Overlay만 변경` 단독 + MAP 목적 EXISTING | **R·RS·J 미생성** — PL 합의 직후 P·O(·E·RA) 생성(검토항목 채우기도 건너뜀, 2026-10-19 R 제외, 2026-12-07 EXISTING 만) | `views.py` `_open_stage_after_pl`, `_advance_to_parallel` |
 | R-11 | `Overlay만 변경` + 다른 목적 (2026-10-15부터 화면에서는 불가 — API 직접·이전 문서만) | R·J 생성 | 〃 |
 | R-12 | 일반 경로 | P=4영업일 < J=O=6영업일 | `views.py:1639~1671` |
 | R-13 | 일반 경로 | J 도착 메일이 R 합의 시점, 미배정이면 TE_J 전원 | `views.py:1661` |
@@ -239,6 +242,8 @@
 | R-19 | TE_R 이 RS 합의·반려 | 403 (MASTER 만 수동 처리) | `views.py` `_can_act_on_step` |
 | R-20 | MASTER RS 반려 → 재상신 | rejected, 2회차에 R·RS 다시 생성(R 생략 대상 아님) | `views.py` `_should_skip_r_stage` |
 | R-21 | 2구역 중단 요청(R 담당자 지정 후, 2026-11-22) | 확인 대상이 R 뿐(RS 제외) | `views.py` `request_pause` |
+| R-22 | `Overlay만 변경` 단독 + MAP 목적 NEW (2026-12-07) | PL 합의 후 **R ∥ RS 생성**(3구역 아직 없음) → R 합의 후 P·O 생성, **J 미생성** | `models.py` `skip_r_stage()`, `views.py` `_open_stage_after_pl` |
+| R-23 | `Overlay만 변경` 단독 + MAP 목적 CLONE (2026-12-07) | R-22 와 같음 | 〃 |
 
 ### 3.4 그룹 C — 검토중(claim) 6건
 
@@ -281,7 +286,7 @@
 | F-05 | RT-1 | **P** | approved (J 분리 이후 회귀 지점) | `views.py:961~968` |
 | F-06 | RT-1 | P 미완료 | **approved 아님** | `views.py:995` |
 | F-07 | RT-2 | J→P 순 | 순서 무관 진행 | 〃 |
-| F-08 | RT-3/4 | O | approved(`j_approved` 고정) | `views.py:987` |
+| F-08 | RT-3/4 (MAP 목적 EXISTING) | O | approved(`j_approved` 고정) | `views.py:987` |
 | F-09 | RT-2 | J | approved(`e_ok = not e_exists`) | `views.py:997` |
 | F-10 | RT-5 | RA | approved(**RA 0개면 판정 자체가 False**) | `views.py:980` |
 | F-11 | RT-6 | P(2구역 마지막) | R 생성 → R 합의 시 approved | `views.py:2518` `_map_delete_edit_zone2_complete`, `2534` `_create_map_delete_edit_r_stage` |
@@ -289,6 +294,7 @@
 | F-13 | RT-6 | PV 미합의 | R 미생성·approved 아님(PV 합의 후 R 생성) | `views.py:2518` |
 | F-14 | R 후결자 + 제품 후결자 (2026-12-01) | R 후결자(RA)만 합의, 제품 후결자(PA) 미합의 | approved 아님 | `approve_step` 최종 판정(RA+PA) |
 | F-15 | 승인 시 | approved·notify_approved 메일 | `views.py:1005` |
+| F-16 | `Overlay만 변경` 단독 + MAP 목적 NEW (2026-12-07) | O | R 합의 후 J 없이 approved | `models.py` `skip_r_stage()` |
 
 ### 3.7 그룹 X — 반려·재상신 16건
 
@@ -300,7 +306,7 @@
 | X-04 | Only MAP 반려 메일 | 경로 밖 단계 제외 | 〃 |
 | X-05 | 재상신 | `max(round)+1`, 이전 회차 보존 | Case I |
 | X-06 | 재상신 | SA step 도 새 회차 재생성 | `views.py:458` |
-| X-07 | 재상신 전 목적 변경(`Overlay만 변경` 단독으로) | **새 회차부터** 새 경로 규칙 적용 — R·J 미생성 | Case G 주석 |
+| X-07 | 재상신 전 목적 변경(`Overlay만 변경` 단독으로, MAP 목적 EXISTING 문서) | **새 회차부터** 새 경로 규칙 적용 — R·J 미생성 | Case G 주석 |
 | X-08 | 이전 회차 잔여 pending | '내 차례'에 안 잡힘 | `utils/approvalTable.ts` |
 | X-09 | E/EV 반려 | 즉시 `rejected`(다른 단계와 동일, 2026-09부터) | `views.py:1210` |
 | X-10 | O 합의 후 P 반려 → 무변경 재상신 (2026-11-04) | 새 회차에 **O 미생성**(해당없음), P·J·RA 합의로 `approved` | Case U |
@@ -397,7 +403,7 @@ ST 'X'·'미진행'으로 만든다 — 키워드를 켜도 기존 139건의 전
 | V-05 | J 표 일부만 키워드 행 | 그 행만 X·미진행 저장, J 생성 | 키워드 행·아닌 행 혼재 | 〃 |
 | V-06 | 키워드 행 미적용 상신(일반 사용자) | 400 '자동 미진행' | 키워드 행 1개 이상 | `_validate_np_keyword_rows` |
 | V-07 | MASTER 가 키워드 행 미적용 상신 | 200, J 생성 | J 에 키워드 행 | 〃 (MASTER 예외) |
-| V-08 | 'Overlay만 변경' + O 표 전부 키워드 행 | R·J·O 미생성, P 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
+| V-08 | 'Overlay만 변경'(MAP 목적 EXISTING) + O 표 전부 키워드 행 | R·J·O 미생성, P 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
 | V-09 | 'MAP 삭제' + J/O 0행 | P·J·O 생성(대상 아님) | 기본 조합 | `_create_map_delete_edit_parallel` |
 
 - **실행 기록(2026-11-16, 로컬 sqlite 개발 서버 — 시드 조합 5개, 키워드 J SD=`DUMMYSD` / O PP=`OVDUM`)**: 전체
