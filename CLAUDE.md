@@ -20,7 +20,8 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 | Only MAP | PL+SA | R/RV + RS | RA + PA만 |
 | MAP 삭제 | PL | P/PV, J, O | R/RV (2구역 전원 합의 후 단독) |
 | ADI CD 변경 | PL | P/PV, J | (없음) |
-| 일반 + 기타 목적 'Overlay만 변경' 단독 | PL+SA | (없음 — R 생성 안 함, 2026-10-19) | P/PV, O, E/EV, RA, PA (J 없음) |
+| 일반 + 기타 목적 'Overlay만 변경' 단독 + MAP 목적 EXISTING | PL+SA | (없음 — R 생성 안 함, 2026-10-19 / 2026-12-07 EXISTING 만) | P/PV, O, E/EV, RA, PA (J 없음) |
+| 일반 + 기타 목적 'Overlay만 변경' 단독 + MAP 목적 NEW·CLONE | PL+SA | R/RV + RS (새 MAP 이라 R 합의 필요, 2026-12-07) | P/PV, O, E/EV, RA, PA (J 없음) |
 
 - 구역 번호는 코드의 `RequestDocument.pause_zones()`(`backend/api/models.py`) 정의를 따른다.
 - `SA` 는 예외 구역이 '변경 있음'이고 값이 기본값(일반 300 / C가문 500)과 다를 때만 생긴다.
@@ -149,7 +150,7 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 
    ```bash
    # 개발환경(AUTH_MODE=dev)이 떠 있어야 한다. 실제 DB 마스터 데이터로 상신한다.
-   python3 -m scripts.approval_cases.run_cases --list              # 케이스 148건 목록
+   python3 -m scripts.approval_cases.run_cases --list              # 케이스 163건 목록
    python3 -m scripts.approval_cases.run_cases                     # 전체 실행
    python3 -m scripts.approval_cases.run_cases --group F --group X # 바꾼 영역만
    python3 -m scripts.approval_cases.run_cases --report /tmp/approval_cases.md

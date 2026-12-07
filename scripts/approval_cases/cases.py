@@ -406,17 +406,47 @@ def r09(ctx):
     return f'doc={doc_id}'
 
 
-# claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 J 와 함께 2구역(R)도 빠진다 — R-10 은 R 미생성, R-11 은 R 유지까지 확인. R-11 조합은 화면에서 막혔고 API 로만 만들 수 있다
-@case('R-10', 'R', "기타목적 'Overlay만 변경' 단독 → R·J 단계 미생성(PL 합의 직후 3구역)")
+# claude 수정 (2026-12-07): 'Overlay만 변경' 단독은 MAP 목적 EXISTING 일 때만 2구역(R)도 빠진다 — R-10 은 EXISTING 으로 R 미생성,
+# R-11 은 다른 목적 조합으로 R 유지(화면에서 막혔고 API 로만 만들 수 있다), R-22·R-23 은 NEW·CLONE 으로 R·RS 생성까지 확인
+@case('R-10', 'R', "기타목적 'Overlay만 변경' 단독 + MAP 목적 EXISTING → R·RS·J 단계 미생성(PL 합의 직후 3구역)")
 def r10(ctx):
     ctx.need(PL=2)
-    doc_id, author, pls = F.to_parallel(ctx, other_purpose=[P.OTHER_PURPOSE_OVERLAY])
+    doc_id, author, pls = F.to_parallel(ctx, other_purpose=[P.OTHER_PURPOSE_OVERLAY],
+                                        map_type=P.MAP_TYPE_EXISTING)
     doc = F.fetch(author, doc_id)
     F.expect_no_step(doc, 'R')
+    F.expect_no_step(doc, F.SYSTEM_R_AGENT)
     F.expect_no_step(doc, 'J')
     F.expect_steps(doc, 'P', count=1)
     F.expect_steps(doc, 'O', count=1)
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
+
+
+def _overlay_only_through_r(ctx, map_type):
+    """'Overlay만 변경' 단독 + map_type(NEW·CLONE): PL 합의 후 R ∥ RS 생성 → R 합의 후 3구역(P·O, J 없음)."""
+    ctx.need(PL=2, TE_R=1)
+    doc_id, author, pls = F.submitted_doc(ctx, other_purpose=[P.OTHER_PURPOSE_OVERLAY], map_type=map_type)
+    F.pass_pl_stage(ctx, doc_id, pls)
+    doc = F.fetch(author, doc_id)
+    F.expect_steps(doc, 'R', count=1, action='pending')
+    F.expect_steps(doc, F.SYSTEM_R_AGENT, count=1, action='pending')
+    F.expect_no_step(doc, 'P')
+    F.pass_r_stage(ctx, doc_id)
+    doc = F.fetch(author, doc_id)
+    F.expect_no_step(doc, 'J')
+    F.expect_steps(doc, 'P', count=1)
+    F.expect_steps(doc, 'O', count=1)
+    return f'doc={doc_id} agents={F.agents_in_round(doc)}'
+
+
+@case('R-22', 'R', "기타목적 'Overlay만 변경' 단독 + MAP 목적 NEW → R ∥ RS 생성, R 합의 후 3구역(J 없음)")
+def r22(ctx):
+    return _overlay_only_through_r(ctx, P.MAP_TYPE_NEW)
+
+
+@case('R-23', 'R', "기타목적 'Overlay만 변경' 단독 + MAP 목적 CLONE → R ∥ RS 생성, R 합의 후 3구역(J 없음)")
+def r23(ctx):
+    return _overlay_only_through_r(ctx, P.MAP_TYPE_CLONE)
 
 
 @case('R-11', 'R', "'Overlay만 변경' + 다른 기타목적(API 직접) → R·J 생성")
@@ -803,7 +833,8 @@ def _finish_in_order(ctx, doc_id, order):
         _STAGE[name](ctx, doc_id)
 
 
-def _full_route_case(ctx, last, plel=True, other_purpose=()):
+# claude 수정 (2026-12-07): MAP 목적(map_type) 인자 추가 — 'Overlay만 변경' 단독은 EXISTING 일 때만 R 이 빠진다
+def _full_route_case(ctx, last, plel=True, other_purpose=(), map_type=P.MAP_TYPE_NEW):
     """병렬 단계를 last 를 마지막으로 두고 전부 합의 → approved 인지 확인."""
     ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     stages = ['P', 'J', 'O', 'RA']
@@ -812,7 +843,7 @@ def _full_route_case(ctx, last, plel=True, other_purpose=()):
         stages.append('E')
     if P.OTHER_PURPOSE_OVERLAY in other_purpose and len(other_purpose) == 1:
         stages.remove('J')
-    doc_id, author, pls = F.to_parallel(ctx, plel=plel, other_purpose=other_purpose)
+    doc_id, author, pls = F.to_parallel(ctx, plel=plel, other_purpose=other_purpose, map_type=map_type)
     order = [s for s in stages if s != last] + [last]
     _finish_in_order(ctx, doc_id, order)
     F.expect_doc_status(author, doc_id, 'approved', f'(마지막={last}, 순서={order})')
@@ -862,9 +893,17 @@ def f07(ctx):
     return f'doc={doc_id}'
 
 
-@case('F-08', 'F', "RT-3/4: J 없는 경로도 approved (j_approved 고정)")
+@case('F-08', 'F', "RT-3/4: J 없는 경로도 approved (j_approved 고정) — 'Overlay만 변경' + EXISTING(R 없음)")
 def f08(ctx):
-    return _full_route_case(ctx, 'O', plel=False, other_purpose=[P.OTHER_PURPOSE_OVERLAY])
+    return _full_route_case(ctx, 'O', plel=False, other_purpose=[P.OTHER_PURPOSE_OVERLAY],
+                            map_type=P.MAP_TYPE_EXISTING)
+
+
+# claude 수정 (2026-12-07): 'Overlay만 변경' + NEW 는 R 을 거친 뒤 J 없이 approved 까지 가는지 확인
+@case('F-16', 'F', "'Overlay만 변경' + NEW: R 합의 후 J 없이 approved")
+def f16(ctx):
+    return _full_route_case(ctx, 'O', plel=False, other_purpose=[P.OTHER_PURPOSE_OVERLAY],
+                            map_type=P.MAP_TYPE_NEW)
 
 
 @case('F-09', 'F', 'RT-2: E 없는 경로 approved')
@@ -1022,7 +1061,8 @@ def x06(ctx):
 @case('X-07', 'X', '경로 판정은 단계 생성 시점 — 재상신하면 새 규칙 적용')
 def x07(ctx):
     ctx.need(PL=2, TE_R=1)
-    doc_id, author, pls = F.submitted_doc(ctx)
+    # claude 수정 (2026-12-07): R 이 빠지는 조건(EXISTING)으로 만들어 두고 목적만 바꾼다 — NEW·CLONE 은 R 을 거친다
+    doc_id, author, pls = F.submitted_doc(ctx, map_type=P.MAP_TYPE_EXISTING)
     F.peer_reject(ctx.actor('PL', 1), doc_id)
     # 재상신 전에 목적을 'Overlay만 변경' 단독으로 바꾼다 → 새 회차부터 R·J 가 빠져야 한다.
     doc = F.fetch(author, doc_id)
@@ -2148,7 +2188,9 @@ def v08(ctx):
     ctx.need(PL=2, TE_P=1)
     _need_np(ctx)
     combo = _v_combo(ctx, lambda c: c.all_np('O'), 'O-layer 행이 전부 키워드에 걸리는')
-    doc_id, author, doc = _v_to_parallel(ctx, combo, other_purpose=[P.OTHER_PURPOSE_OVERLAY], all_rows=True)
+    # claude 수정 (2026-12-07): R 이 없는 경로를 보려는 케이스라 MAP 목적을 EXISTING 으로 둔다(NEW·CLONE 은 R 을 거친다)
+    doc_id, author, doc = _v_to_parallel(ctx, combo, other_purpose=[P.OTHER_PURPOSE_OVERLAY], all_rows=True,
+                                         map_type=P.MAP_TYPE_EXISTING)
     for agent in ('R', 'J', 'O'):
         F.expect_no_step(doc, agent)
     F.expect_steps(doc, 'P', count=1)

@@ -175,9 +175,11 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 > `P·PV·J·O·R·RV`). E(MASK)와 후결자(RA)는 만들지 않는다 — **모든 문서가 받던 고정 후결자
 > 조차 이 경로에는 붙지 않는 유일한 예외**다. 상세는 아래 **Case O** 참조.
 
-> **예외 — 기타 목적 'Overlay만 변경' 단독 (2026-08, 2026-10-15 이름·저장값 변경, 2026-10-19 R 제외)**: `RequestDocument.skip_j_stage()`가 참이면
-> **일반 경로에서 J 단계를 아예 만들지 않는다**. (2026-10-19) 같은 조건(`skip_r_stage()`)으로 **2구역(R/RV)도
-> 만들지 않아** 경로는 `PL(+SA) → P(+PV) ∥ O ∥ [E(+EV)] ∥ RA` 다(아래 "2구역(R) 제외" 항목). 판정은
+> **예외 — 기타 목적 'Overlay만 변경' 단독 (2026-08, 2026-10-15 이름·저장값 변경, 2026-10-19 R 제외, 2026-12-07 R 제외는 EXISTING 만)**: `RequestDocument.skip_j_stage()`가 참이면
+> **일반 경로에서 J 단계를 아예 만들지 않는다**. (2026-10-19) 여기에 **MAP 목적(`detail.map_type`)이 `EXISTING` 이면**
+> (`skip_r_stage()`, 2026-12-07) **2구역(R/RV ∥ RS)도 만들지 않아** 경로는 `PL(+SA) → P(+PV) ∥ O ∥ [E(+EV)] ∥ RA ∥ [PA]` 다.
+> MAP 목적이 `NEW`·`CLONE`(·빈 값)이면 새 MAP 을 만들어야 하므로 **일반 경로와 같이 R/RV ∥ RS 를 거치고 J 만 빠진다** —
+> `PL(+SA) → R/RV ∥ RS → P(+PV) ∥ O ∥ [E(+EV)] ∥ RA ∥ [PA]` (아래 "2구역(R) 제외" 항목). J 판정은
 > `detail.other_purpose` 가 **이 항목 한 개뿐**일 때만 참이다 — 다른 기타 목적을
 > 함께 골랐으면(예: `Overlay 변경 + STEPSEQ 변경`) 그 목적의 검토가 남아 있으므로 J 를 유지한다
 > (상수 `RequestDocument.OTHER_PURPOSE_OVERLAY`, 프론트 `RequestPage/constants.ts` 의
@@ -208,24 +210,37 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 > - ⚠️ 판정은 **단계 생성 시점**에 이뤄진다 — 이미 J step 이 생성된 기존 문서는 영향이 없고,
 >   재상신(round+1)하면 새 회차부터 규칙이 적용된다.
 > - **(2026-10-19) 2구역(R) 제외** — 관련 없는 RFG 팀이 결재하지 않도록 R(+RV)도 뺐다(사용자 요청).
->   - **생성**: `_open_stage_after_pl` 이 `document.skip_r_stage()`(= `skip_j_stage()` 와 같은 조건)이면
+>   - **(2026-12-07) MAP 목적 EXISTING 일 때만 제외** — NEW·CLONE 은 새 MAP 을 만들어야 하므로 R 합의가 필요하다(사용자 결정).
+>     `skip_r_stage()` = `skip_j_stage()` **이고** `detail.map_type == 'EXISTING'`(`RequestDocument.MAP_TYPE_EXISTING`).
+>     빈 값·알 수 없는 값도 R 을 거친다(안전한 쪽, 사용자 결정 — 화면은 MAP 목적이 필수라 API 직접 호출·이전 문서만 해당).
+>     R 을 거치는 경우는 일반 경로와 완전히 같다(R 담당자 지정·RV·System R(RS) 병렬·R 합의 후 3구역). J 는 MAP 목적과 무관하게 빠진다.
+>     판정은 PL 전원 합의 시점이므로, 반려 후 MAP 목적을 바꿔 재상신하면 새 회차부터 바뀐 값으로 판정한다
+>     (R 합의 이후에는 MAP 정보 잠금으로 MAP 목적을 바꿀 수 없다).
+>   - **생성**: `_open_stage_after_pl` 이 `document.skip_r_stage()`(위 조건)이면
 >     R 을 만들지 않고 PL(+SA) 전원 합의 직후 `_advance_to_parallel` 로 3구역을 연다 — 반려 후 재상신 R 생략
 >     (Case T)과 같은 분기다. 3구역 기한 기준일은 PL 전원 합의 시각(P 4영업일, O·E·RA 6영업일).
 >   - **진행 중 문서**: 판정은 J 와 같이 **단계 생성 시점**이다. 배포 시점에 PL 단계였던 문서는 PL 합의가
 >     끝날 때 R 없이 진행되고, **R step 이 이미 생성된 문서는 그대로 R 을 거친다**(사용자 결정).
 >   - **구역 정의(`pause_zones`)는 바꾸지 않았다** — R 이 진행 중인 기존 문서의 중단·재개·철회 판정이 깨지지
 >     않게 하기 위해서다(Case T 와 동일). 2구역이 비어 있을 뿐이다.
->   - **메일**: `mailer.route_agents_for` 가 현재 회차에 R step 이 없으면 R·RV 를 뺀다(PL 단계 포함) —
+>   - **메일**: `mailer.route_agents_for` 가 `skip_r_stage()` 이고 현재 회차에 R step 이 없으면 R·RV 를 뺀다(PL 단계 포함) —
 >     반려 메일에 TE_R 이 빠지고 결재 경로 카드에도 R 이 나오지 않는다. R 이 이미 생성된 회차는 R 을 유지한다.
->   - **화면**: 결재 상세 '결재 경로' 탭의 R 행은 '2구역' 머리글 아래 `해당없음`(PL 단계부터, 그 회차에 R step 이
->     없을 때). 결재현황 목록 그리드는 Case T 와 같이 R 없는 회차를 그대로 처리한다(변경 없음).
->   - **R/J/O 완료 통보(`notify_rjo_completed`)는 보내지 않는다** — R·J 가 모두 없어 조건이 성립하지 않으며,
->     그대로 두기로 했다(사용자 결정, `docs/MAIL.md`).
+>   - **화면**: 결재 상세 '결재 경로' 탭의 R·System R 행은 '2구역' 머리글 아래 `해당없음`(PL 단계부터, 그 회차에 R step 이
+>     없을 때). (2026-12-07) 이 '해당없음' 판정은 `PagedDetailView.tsx` 의 `skipRStage`(= `skipJStage` + MAP 목적 EXISTING)를
+>     쓴다 — NEW·CLONE 문서는 PL 단계에서 R·System R 이 '대기중'이다. J 행은 계속 `skipJStage` 로 `해당없음`.
+>     결재현황 목록 그리드는 Case T 와 같이 R 없는 회차를 그대로 처리한다(변경 없음).
+>   - **R/J/O 완료 통보(`notify_rjo_completed`)를 보낸다(2026-12-07 변경, 사용자 결정 — 2026-10-19 엔 보내지 않았다)**.
+>     NEW·CLONE 은 R(+RV·RS) 합의 후 O 가 끝나는 시점에(J 는 없으므로 완료로 본다) 일반 경로와 같이 보낸다.
+>     EXISTING 은 R·J 가 모두 없어 O 가 끝나는 시점에 보낸다 — `approve_step` 의 통보 조건이 `_is_r_zone_complete` **또는**
+>     (`skip_r_stage()` 이고 그 회차에 R·RV·RS step 이 없음)을 본다(`docs/MAIL.md` §3.5).
 >   - MAP 정보 잠금(`has_map_info_approval`)은 고정 후결자 합의 이력으로 그대로 동작한다.
 >   - 테스트: `test_r_step_not_created_when_overlay_only`, `test_r_step_not_created_for_legacy_overlay_value`,
 >     `test_r_step_created_when_overlay_selected_with_others`, `test_in_progress_overlay_doc_with_r_step_keeps_r`,
->     `test_route_and_reject_mail_exclude_r_when_overlay_only`, `test_notify_rjo_completed_not_sent_when_overlay_only`,
->     프론트 `PagedDetailView.overlayOnlyRoute.test.tsx`, 러너 `R-10`·`R-11`·`X-07`.
+>     `test_route_and_reject_mail_exclude_r_when_overlay_only`, `test_notify_rjo_completed_sent_when_overlay_only_existing`,
+>     `test_notify_rjo_completed_sent_when_overlay_only_new_or_clone`, `test_skip_r_stage_only_for_existing_map_type`,
+>     `test_overlay_only_new_or_clone_goes_through_r_and_rs`, `test_overlay_only_new_or_clone_approved_after_r_without_j`,
+>     `SystemRStageTest.test_rs_created_for_overlay_only_new_or_clone`,
+>     프론트 `PagedDetailView.overlayOnlyRoute.test.tsx`, 러너 `R-10`(EXISTING)·`R-11`·`R-22`(NEW)·`R-23`(CLONE)·`F-08`·`F-16`·`X-07`.
 
 ### Case A — 상신 (`submit`)
 - 조건: `status == 'draft'`, **지정 PL 필수**(role='PL'인 사용자, **본인 지정 불가**), `_validate_bb_mapping` 통과.
@@ -274,8 +289,9 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
   추가로 **E**(due: 6영업일, 병렬)는 `plel` 인 의뢰서에만 생성한다.
 - ✅ **(2026-08) 기타 목적 'Overlay만 변경'(구 값 'Overlay 변경') 단독이면 J 를 생성하지 않는다**(`document.skip_j_stage()`).
   J 도착 메일과 검토 항목 채우기(`fill_from_master`)도 함께 건너뛴다 — 위 예외 항목 참조.
-  **(2026-10-19)** 이 문서는 R 자체가 없어(`skip_r_stage()`) 이 Case 를 거치지 않고, 같은 병렬 생성이
-  PL(+SA) 전원 합의 시점(`_open_stage_after_pl`)에 일어난다. R step 이 이미 생성된 진행 중 문서만 이 Case 를 탄다.
+  **(2026-10-19)** MAP 목적이 EXISTING 인 이 문서는 R 자체가 없어(`skip_r_stage()`) 이 Case 를 거치지 않고, 같은 병렬 생성이
+  PL(+SA) 전원 합의 시점(`_open_stage_after_pl`)에 일어난다. **(2026-12-07) NEW·CLONE 은 R 을 거치므로 이 Case 를 탄다**(J 만 빠짐).
+  R step 이 이미 생성된 진행 중 문서도 이 Case 를 탄다.
 - ✅ **(2026-08) J 도 이 시점에 생성**된다(예전엔 P 완료 후 생성). J 도착 메일(`stage_arrival(J)`)도
   여기서 발송되며, 수신자도 **미배정 시 TE_J 팀 전원**으로 바뀌었다(예전엔 고정 주소 1곳).
   J 가 팀원 누구나 선점하는 병렬 단계가 됐는데 대표 주소로만 보내면 자기 차례를 알 수 없다.
@@ -1308,7 +1324,7 @@ PL 검토(+SA 합의) 단계에서 의뢰자가 내용을 고치려면 종전에
 - 🐛→✅ **(2026-10-19) R 생략 회차의 반려 메일이 TE_R 에도 가던 문제**: 반려 수신자 산출
   (`mailer._remaining_stage_team_groups`)이 결재선에서 "아직 합의하지 않은 단계"를 고르는데, R step 이 없는
   회차에서도 R 이 결재선에 남아 있어 TE_R 팀 전원이 반려 메일을 받았다. 이제 `mailer.route_agents_for` 가
-  `is_r_skipped(현재 회차)` 이면 R·RV 를 뺀다('Overlay만 변경' 단독 문서의 R 제외와 같은 함수).
+  `is_r_skipped(현재 회차)` 이면 R·RV 를 뺀다('Overlay만 변경' 단독 + EXISTING 문서의 R 제외와 같은 함수).
   R 생략이 확정되기 전(그 회차 PL 단계)은 3구역이 아직 없어 그대로 R 을 결재선에 둔다 — PL 단계 반려는
   팀 브로드캐스트 대상이 아니라 영향이 없다. 테스트: `RSkipStageIntegrationTest.test_reject_in_r_skipped_round_excludes_te_r_from_mail`.
 - ⚠️ **알려진 제약(기록만, 2026-10-19 사용자 결정)**: R 이 없는 회차에서 그 회차의 RA 가 0명이면(고정 후결자
@@ -2962,7 +2978,7 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 |---|---|
 | agent | `RS` (`ApprovalStep.AGENT_CHOICES` `('RS', 'System R')`, 마이그레이션 `0062_alter_approvalstep_agent` — choices 만 변경) |
 | 생성 | PL(+SA) 전원 합의로 R 을 만들 때 **함께** 만든다(`views._open_stage_after_pl`). `is_parallel=True`, **담당자 없음, 도착 메일 없음** |
-| 만들지 않는 경우 | MAP 삭제 · ADI CD 변경(R 이 2구역에 없거나 없음) · 'Overlay만 변경' 단독(R 없음) · **반려 후 재상신 R 생략 회차(Case T) — R 과 함께 생략**(사용자 결정) |
+| 만들지 않는 경우 | MAP 삭제 · ADI CD 변경(R 이 2구역에 없거나 없음) · 'Overlay만 변경' 단독 + MAP 목적 EXISTING(R 없음 — NEW·CLONE 은 RS 를 만든다, 2026-12-07) · **반려 후 재상신 R 생략 회차(Case T) — R 과 함께 생략**(사용자 결정) |
 | 구역 | `RequestDocument.PAUSE_ZONE_2_AGENTS = ('R', 'RV', 'RS')` — 일반·Only MAP 의 2구역 |
 | 2구역 완료 | **R(+RV 지정 시) 와 RS 가 모두 합의**해야 3구역(Only MAP 은 후결자)을 연다 — `views._is_r_zone_complete` / `_advance_if_r_zone_complete`. 누가 마지막이든 마지막 합의 시점이 3구역 기한 기준일이다 |
 | 판정 시점 | `scheduler.sync_form_options()`(MAP 이름 동기화, **10분** — 2026-11-16 1시간에서 변경, PL 합의 뒤 판정 대기 단축)가 끝난 직후 `system_r.judge_pending()`. **현재 회차 RS 가 pending 인 문서만** 판정하고, 합의·반려로 결론이 난 RS 는 다시 판정하지 않는다. **보류(2026-11-13)는 결론이 아니라** RS 가 pending 으로 남아 매 주기 다시 판정한다 |

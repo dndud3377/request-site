@@ -40,7 +40,7 @@
 | # | 축 | 값 | 판정 위치 | 결재선에 미치는 영향 |
 |---|---|---|---|---|
 | A1 | 요청 목적 | 일반(신규/차용/신규+차용/기타) / `Only MAP` / `MAP 삭제` | `models.py:158` `is_only_map()`, `models.py:167` `is_map_delete_edit()` | 경로 자체가 갈린다 |
-| A2 | 기타 목적 `Overlay만 변경`(구 값 `Overlay 변경` 포함) **단독** | 예 / 아니오 | `models.py` `skip_j_stage()` / `skip_r_stage()`(2026-10-19) | 일반 경로에서 **J·R(+RV) 미생성** — PL 합의 직후 3구역 |
+| A2 | 기타 목적 `Overlay만 변경`(구 값 `Overlay 변경` 포함) **단독** × MAP 목적(`map_type`) | 예 / 아니오 × EXISTING / NEW·CLONE(·빈 값) | `models.py` `skip_j_stage()` / `skip_r_stage()`(2026-10-19, 2026-12-07 EXISTING 만) | 일반 경로에서 **J 미생성**. **EXISTING 이면 R(+RV)·RS 도 미생성** — PL 합의 직후 3구역. NEW·CLONE 은 R/RV ∥ RS 를 거친다 |
 | A3 | J-layer `pp` 에 `plel` | 있음 / 없음 | `has_ppid_plel()` (`VALIDATION_KEYWORD='plel'`) | **E(MASK) 생성 여부** |
 | A4 | 지정 PL 수 | 1명 / 2명 이상 | `views.py:1684` `_resolve_designated_pls` | PL step N개, **전원 합의** |
 | A5 | 영업/기술지원 합의자(SA) | 0명 / N명 (+필수 여부) | `requires_sales_agreer()`, `views.py:350` | PL 과 **병렬**, 전원 합의해야 다음 |
@@ -63,9 +63,12 @@
 |---|---|---|---|
 | **RT-1** | 일반 + J 있음 + E 있음(plel) | `PL(+SA) → R(+RV) → P(+PV) ∥ J ∥ O ∥ E(+EV) ∥ RA` | P·J·O·E·RA 전부 |
 | **RT-2** | 일반 + J 있음 + E 없음 | `PL(+SA) → R(+RV) → P(+PV) ∥ J ∥ O ∥ RA` | P·J·O·RA |
-| **RT-3** | 일반 + `Overlay만 변경` 단독 + E 있음 | `PL(+SA) → P(+PV) ∥ O ∥ E(+EV) ∥ RA` (2026-10-19 R 제외) | P·O·E·RA (`j_approved` 고정 True) |
-| **RT-4** | 일반 + `Overlay만 변경` 단독 + E 없음 | `PL(+SA) → P(+PV) ∥ O ∥ RA` (2026-10-19 R 제외) | P·O·RA |
+| **RT-3** | 일반 + `Overlay만 변경` 단독 + MAP 목적 EXISTING + E 있음 | `PL(+SA) → P(+PV) ∥ O ∥ E(+EV) ∥ RA` (2026-10-19 R 제외, 2026-12-07 EXISTING 만) | P·O·E·RA (`j_approved` 고정 True) |
+| **RT-4** | 일반 + `Overlay만 변경` 단독 + MAP 목적 EXISTING + E 없음 | `PL(+SA) → P(+PV) ∥ O ∥ RA` (2026-10-19 R 제외, 2026-12-07 EXISTING 만) | P·O·RA |
 
+> (2026-12-07) `Overlay만 변경` 단독이라도 MAP 목적이 **NEW·CLONE**(·빈 값)이면 새 MAP 을 만들어야 하므로 R 을 거친다 —
+> 결재선은 RT-1/RT-2 에서 **J 만 뺀 것**(`PL(+SA) → R(+RV) ∥ RS → P(+PV) ∥ O ∥ [E(+EV)] ∥ RA`)이다. 러너 `R-22`·`R-23`·`F-16`.
+>
 > RT-3/RT-4 의 R 제외는 **단계 생성 시점** 판정이다 — R step 이 이미 생성된 진행 중 문서는 그대로
 > `PL → R(+RV) → 3구역` 으로 진행한다(`test_in_progress_overlay_doc_with_r_step_keeps_r`).
 | **RT-5** | `Only MAP` | `PL(+SA) → R(+RV) → RA` | RA 전원(**0명이면 R 합의 400** — 2026-10-27 B-04 수정, 고정 후결자 필수) |
@@ -157,12 +160,12 @@
  + 반려 지점 9 (§2.4)
  + 진행 중 이벤트 9 (§2.5)
  + 권한·인가·동시성 분기 (§3.10, §3.11)
-→ 동작이 갈리는 지점으로 압축한 실행 케이스 148건 (§3 — 2026-11-16 그룹 V 9건 추가)
+→ 동작이 갈리는 지점으로 압축한 실행 케이스 163건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신)
 ```
 
 ---
 
-## 3. 검증 케이스 148건 (러너 케이스 ID 와 1:1)
+## 3. 검증 케이스 163건 (러너 케이스 ID 와 1:1)
 
 각 케이스는 `python3 -m scripts.approval_cases.run_cases --case <ID>` 로 **개별 실행**된다.
 표의 "기대 결과"가 러너의 판정 기준이고, "근거"는 코드 대조 지점이다.
@@ -209,7 +212,7 @@
 | L-11 | 수정 후 상신 | `peer-submit/` | 본인 step approved(`[수정 후 상신]` 태그) | `views.py:1837` |
 | L-12 | 의뢰자/MASTER | `change-designee/` | 현재 회차 **첫** pending PL step assignee 교체 ⚠️ 다중 PL 스왑 미지원 | `views.py:1856` |
 
-### 3.3 그룹 R — R 단계와 병렬 전환 (21건)
+### 3.3 그룹 R — R 단계와 병렬 전환 (23건)
 
 > **(2026-11-13) 2구역 System R(RS)**: 일반·Only MAP 은 PL 합의 시 R 과 함께 RS 가 생기고, R(+RV)과 RS 가 모두 합의해야 병렬
 > 단계가 열린다. 실제 판정은 10분 주기 동기화(2026-11-16 이전 1시간)이고 개발환경에서는 돌지 않아 러너는 `flows.pass_system_r` 로 **R 합의 전에 MASTER 가 RS 를 수동 합의**한다
@@ -227,7 +230,7 @@
 | R-07 | RV 합의 | 병렬 생성 | `views.py:957` |
 | R-08 | plel 없음 | **E 미생성** | `views.py:1667` |
 | R-09 | plel 있음 | E 생성 | 〃 |
-| R-10 | `Overlay만 변경` 단독 | **R·J 미생성** — PL 합의 직후 P·O(·E·RA) 생성(검토항목 채우기도 건너뜀, 2026-10-19 R 제외) | `views.py` `_open_stage_after_pl`, `_advance_to_parallel` |
+| R-10 | `Overlay만 변경` 단독 + MAP 목적 EXISTING | **R·RS·J 미생성** — PL 합의 직후 P·O(·E·RA) 생성(검토항목 채우기도 건너뜀, 2026-10-19 R 제외, 2026-12-07 EXISTING 만) | `views.py` `_open_stage_after_pl`, `_advance_to_parallel` |
 | R-11 | `Overlay만 변경` + 다른 목적 (2026-10-15부터 화면에서는 불가 — API 직접·이전 문서만) | R·J 생성 | 〃 |
 | R-12 | 일반 경로 | P=4영업일 < J=O=6영업일 | `views.py:1639~1671` |
 | R-13 | 일반 경로 | J 도착 메일이 R 합의 시점, 미배정이면 TE_J 전원 | `views.py:1661` |
@@ -239,6 +242,8 @@
 | R-19 | TE_R 이 RS 합의·반려 | 403 (MASTER 만 수동 처리) | `views.py` `_can_act_on_step` |
 | R-20 | MASTER RS 반려 → 재상신 | rejected, 2회차에 R·RS 다시 생성(R 생략 대상 아님) | `views.py` `_should_skip_r_stage` |
 | R-21 | 2구역 중단 요청(R 담당자 지정 후, 2026-11-22) | 확인 대상이 R 뿐(RS 제외) | `views.py` `request_pause` |
+| R-22 | `Overlay만 변경` 단독 + MAP 목적 NEW (2026-12-07) | PL 합의 후 **R ∥ RS 생성**(3구역 아직 없음) → R 합의 후 P·O 생성, **J 미생성** | `models.py` `skip_r_stage()`, `views.py` `_open_stage_after_pl` |
+| R-23 | `Overlay만 변경` 단독 + MAP 목적 CLONE (2026-12-07) | R-22 와 같음 | 〃 |
 
 ### 3.4 그룹 C — 검토중(claim) 6건
 
@@ -270,7 +275,7 @@
 | PE-13 | E comment 이력 존재 | 덮어쓰지 않고 덧붙임 | `views.py:907` |
 | PE-14 | P 완료 | TE_O·TE_J 완료 통보 | `views.py:1570` |
 
-### 3.6 그룹 F — 최종 승인 판정 15건 (§2.3 종단 순열)
+### 3.6 그룹 F — 최종 승인 판정 16건 (§2.3 종단 순열)
 
 | ID | 골격 | 마지막 | 기대 | 근거 |
 |---|---|---|---|---|
@@ -281,7 +286,7 @@
 | F-05 | RT-1 | **P** | approved (J 분리 이후 회귀 지점) | `views.py:961~968` |
 | F-06 | RT-1 | P 미완료 | **approved 아님** | `views.py:995` |
 | F-07 | RT-2 | J→P 순 | 순서 무관 진행 | 〃 |
-| F-08 | RT-3/4 | O | approved(`j_approved` 고정) | `views.py:987` |
+| F-08 | RT-3/4 (MAP 목적 EXISTING) | O | approved(`j_approved` 고정) | `views.py:987` |
 | F-09 | RT-2 | J | approved(`e_ok = not e_exists`) | `views.py:997` |
 | F-10 | RT-5 | RA | approved(**RA 0개면 판정 자체가 False**) | `views.py:980` |
 | F-11 | RT-6 | P(2구역 마지막) | R 생성 → R 합의 시 approved | `views.py:2518` `_map_delete_edit_zone2_complete`, `2534` `_create_map_delete_edit_r_stage` |
@@ -289,8 +294,9 @@
 | F-13 | RT-6 | PV 미합의 | R 미생성·approved 아님(PV 합의 후 R 생성) | `views.py:2518` |
 | F-14 | R 후결자 + 제품 후결자 (2026-12-01) | R 후결자(RA)만 합의, 제품 후결자(PA) 미합의 | approved 아님 | `approve_step` 최종 판정(RA+PA) |
 | F-15 | 승인 시 | approved·notify_approved 메일 | `views.py:1005` |
+| F-16 | `Overlay만 변경` 단독 + MAP 목적 NEW (2026-12-07) | O | R 합의 후 J 없이 approved | `models.py` `skip_r_stage()` |
 
-### 3.7 그룹 X — 반려·재상신 16건
+### 3.7 그룹 X — 반려·재상신 17건
 
 | ID | 케이스 | 기대 결과 | 근거 |
 |---|---|---|---|
@@ -300,7 +306,7 @@
 | X-04 | Only MAP 반려 메일 | 경로 밖 단계 제외 | 〃 |
 | X-05 | 재상신 | `max(round)+1`, 이전 회차 보존 | Case I |
 | X-06 | 재상신 | SA step 도 새 회차 재생성 | `views.py:458` |
-| X-07 | 재상신 전 목적 변경(`Overlay만 변경` 단독으로) | **새 회차부터** 새 경로 규칙 적용 — R·J 미생성 | Case G 주석 |
+| X-07 | 재상신 전 목적 변경(`Overlay만 변경` 단독으로, MAP 목적 EXISTING 문서) | **새 회차부터** 새 경로 규칙 적용 — R·J 미생성 | Case G 주석 |
 | X-08 | 이전 회차 잔여 pending | '내 차례'에 안 잡힘 | `utils/approvalTable.ts` |
 | X-09 | E/EV 반려 | 즉시 `rejected`(다른 단계와 동일, 2026-09부터) | `views.py:1210` |
 | X-10 | O 합의 후 P 반려 → 무변경 재상신 (2026-11-04) | 새 회차에 **O 미생성**(해당없음), P·J·RA 합의로 `approved` | Case U |
@@ -312,7 +318,7 @@
 | X-16 | 3구역 O 합의 → 진행 중 Partial Shot 변경 버튼 (2026-11-30 변경) | **200**, `o_reset=true`, O **대기중(담당자 없음)** | APPROVAL.md Case U |
 | X-17 | O 생략 회차 → 진행 중 Partial Shot 변경 버튼 (2026-11-30) | **200**, `o_reset=true`, 그 회차에 O 단계 **새로 생성(대기중)** | APPROVAL.md Case U |
 
-### 3.8 그룹 M — 중단(PAUSE) 11건 / 3.9 그룹 W — 철회 16건
+### 3.8 그룹 M — 중단(PAUSE) 16건 / 3.9 그룹 W — 철회 22건
 
 | ID | 케이스 | 기대 결과 |
 |---|---|---|
@@ -397,7 +403,7 @@ ST 'X'·'미진행'으로 만든다 — 키워드를 켜도 기존 139건의 전
 | V-05 | J 표 일부만 키워드 행 | 그 행만 X·미진행 저장, J 생성 | 키워드 행·아닌 행 혼재 | 〃 |
 | V-06 | 키워드 행 미적용 상신(일반 사용자) | 400 '자동 미진행' | 키워드 행 1개 이상 | `_validate_np_keyword_rows` |
 | V-07 | MASTER 가 키워드 행 미적용 상신 | 200, J 생성 | J 에 키워드 행 | 〃 (MASTER 예외) |
-| V-08 | 'Overlay만 변경' + O 표 전부 키워드 행 | R·J·O 미생성, P 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
+| V-08 | 'Overlay만 변경'(MAP 목적 EXISTING) + O 표 전부 키워드 행 | R·J·O 미생성, P 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
 | V-09 | 'MAP 삭제' + J/O 0행 | P·J·O 생성(대상 아님) | 기본 조합 | `_create_map_delete_edit_parallel` |
 
 - **실행 기록(2026-11-16, 로컬 sqlite 개발 서버 — 시드 조합 5개, 키워드 J SD=`DUMMYSD` / O PP=`OVDUM`)**: 전체
@@ -449,7 +455,7 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 
 ### 4-2. 실행
 ```bash
-python3 -m scripts.approval_cases.run_cases --list                  # 148건 목록
+python3 -m scripts.approval_cases.run_cases --list                  # 163건 목록
 python3 -m scripts.approval_cases.run_cases                         # 전체
 python3 -m scripts.approval_cases.run_cases --group F --group PE    # 그룹만
 python3 -m scripts.approval_cases.run_cases --case F-05 --case X-09 # 개별
@@ -596,7 +602,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 ## 9. 보고 형식
 
-### 9-1. 케이스 결과표(148행)
+### 9-1. 케이스 결과표(163행)
 러너의 `--report` 출력을 그대로 붙이고, SKIP 은 사유까지 남긴다.
 
 | ID | 판정 | 근거(실행 출력) | 비고 |
@@ -626,7 +632,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 1. `CLAUDE.md` → `docs/APPROVAL.md` → 이 문서 순으로 읽는다.
 2. §5 로 백엔드 전체 테스트를 돌려 기준선을 잡는다.
-3. §4 러너로 **134건을 전부** 실행하고 `--report` 로 결과를 남긴다.
+3. §4 러너로 **163건을 전부** 실행하고 `--report` 로 결과를 남긴다.
 4. FAIL·SKIP 은 §9 형식으로 보고한다. **SKIP 을 통과로 바꿔 적지 않는다.**
 5. §6 수동 시나리오로 화면 표시를 확인한다(러너가 만든 문서를 그대로 쓴다).
 6. **버그를 발견해도 고치지 않는다.** §9-2 로 보고하고 사용자의 결정을 기다린다.
