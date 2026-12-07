@@ -32,6 +32,7 @@ import {
   hasActiveStageStep, getStagePendingEnteredAt, isMyDocument,
   getDocDetailFields, getMapPurposeKey, getDocSubmittedDate, MAP_PURPOSE_NA,
   LAYER_DRIFT_FILTER_OPTION, isLayerDriftVisible, SYSTEM_R_AGENT, hasInvolvedConfirmTarget,
+  isSubmittedByMe, isApprovalTargetForMe, MyFilterUser,
 } from '../utils/approvalTable';
 import { OPTION_LINE, OPTION_REQUEST_PURPOSE, MAP_TYPE_CLONE, MAP_TYPE_EXISTING, MAP_TYPE_DELETE_REQ } from './RequestPage/constants';
 import { TOUR_APPROVAL_DOCS, TOUR_APPROVAL_MY_IDS, TOUR_APPROVAL_DETAIL_DOC, TOUR_APPROVAL_ASSIGN_DOC, TOUR_ASSIGN_MEMBERS, TOUR_REVIEW_ITEM_CANDIDATES, TOUR_PAUSE_REASON } from './approvalTourSeed';
@@ -230,15 +231,46 @@ const SHARED_FILTER = 'shared';
 // 공유 그룹을 지정·변경할 수 없는 문서 상태 — 서버 set_shared_group 의 _SHARED_GROUP_LOCKED_STATUSES 와 동일.
 const SHARED_GROUP_LOCKED_STATUSES: ReadonlyArray<RequestDocument['status']> = ['approved'];
 
-export default function ApprovalPage(): React.ReactElement {
+// claude 수정 (2026-12-07): 홈 '나의 의뢰 현황'이 결재 현황과 같은 표·상세 창·결재 액션을 쓰도록 표시 방식(variant) 추가
+// 'page' = /approval 결재 현황 화면, 'home' = 홈 '나의 의뢰 현황'(검색·탭·필터 바·페이지 넘김 없이 최대 5건)
+export type ApprovalPageVariant = 'page' | 'home';
+
+interface ApprovalPageProps {
+  variant?: ApprovalPageVariant;
+}
+
+// 홈 '나의 의뢰 현황'에 보여줄 최대 건수 (그 이상은 '전체 보기' 로 결재 현황 MY 탭에서 본다)
+const MY_REQUESTS_LIMIT = 5;
+
+// 홈 '나의 의뢰 현황' 필터 — 전체 / 상신함(내가 작성) / 결재함(내가 의뢰자 아닌 담당자로 들어간 문서) /
+// 공유(내가 속한 나만의 그룹에 공유된 문서, 의뢰자 무관). 홈 전용 목록 필터라 결재 현황 탭에는 없다.
+export type HomeRequestsFilter = 'all' | 'submitted' | 'approval' | 'shared';
+const HOME_REQUESTS_FILTERS: HomeRequestsFilter[] = ['all', 'submitted', 'approval', 'shared'];
+
+/** 홈 '나의 의뢰 현황' 필터 적용 — '공유'만 MY 판정과 별개이고, 나머지는 MY 판정(isMyDocument) 안에서 좁힌다. */
+export const filterHomeRequests = (
+  all: RequestDocument[], key: HomeRequestsFilter, user: MyFilterUser,
+): RequestDocument[] => {
+  if (key === 'shared') return all.filter((d) => !!d.is_shared_with_me);
+  const mine = all.filter((d) => isMyDocument(d, user));
+  if (key === 'submitted') return mine.filter((d) => isSubmittedByMe(d, user));
+  if (key === 'approval') return mine.filter((d) => isApprovalTargetForMe(d, user));
+  return mine;
+};
+
+export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): React.ReactElement {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
   const addToast = useToast();
   const { currentUser } = useAuth();
 
+  // claude 수정 (2026-12-07): 홈 '나의 의뢰 현황'으로 쓰일 때 — 주소(?embed·?filter·?id)는 결재 현황 화면 것이라 읽지 않는다
+  const isHome = variant === 'home';
+  const [homeFilter, setHomeFilter] = useState<HomeRequestsFilter>('all');
+
   // 전체 가이드 투어 모드: /approval?embed=tour — 샘플 데이터로 결재 현황을 시연한다.
-  const isTourMode = new URLSearchParams(location.search).get('embed') === 'tour';
+  const isTourMode = !isHome && new URLSearchParams(location.search).get('embed') === 'tour';
   // 투어에서 제목을 '실제로 클릭'하는 모습을 보여주기 위한 가짜 커서
   const [tourCursor, setTourCursor] = useState<{ x: number; y: number } | null>(null);
   const [tourClicking, setTourClicking] = useState(false);
@@ -250,7 +282,7 @@ export default function ApprovalPage(): React.ReactElement {
   // 초기 탭은 `?filter=my` 로 지정할 수 있다 — 홈 '나의 의뢰 현황'의 '전체 보기' 가 이 경로로 온다.
   // 쿼리 파라미터로 받으면 새로고침·링크 공유에도 탭이 유지된다.
   const [filter, setFilter] = useState(
-    () => new URLSearchParams(location.search).get('filter') ?? ''
+    () => (isHome ? '' : new URLSearchParams(location.search).get('filter') ?? '')
   );
   const [search, setSearch] = useState('');
   // 양산일 3단 정렬(오름차순→내림차순→원래 상태). 필터 탭 전환 시 자동 해제.
@@ -291,9 +323,10 @@ export default function ApprovalPage(): React.ReactElement {
       setFilterPresetStatus('error');
     }
   }, []);
+  // 홈(나의 의뢰 현황)에는 필터 바가 없어 불러오지 않는다.
   useEffect(() => {
-    if (!isTourMode) loadFilterPresets();
-  }, [isTourMode, loadFilterPresets]);
+    if (!isTourMode && !isHome) loadFilterPresets();
+  }, [isTourMode, isHome, loadFilterPresets]);
   const presetFilterState: PresetFilterState = useMemo(
     () => ({ lines: lineFilter, purposes: purposeFilter, mapPurposes: mapFilter }),
     [lineFilter, purposeFilter, mapFilter],
@@ -535,6 +568,7 @@ export default function ApprovalPage(): React.ReactElement {
   };
 
   const applyClientFilter = useCallback((all: RequestDocument[]): RequestDocument[] => {
+    if (isHome) return filterHomeRequests(all, homeFilter, currentUser);
     if (isTourMode) {
       if (filter === 'my') return all.filter(d => TOUR_APPROVAL_MY_IDS.has(d.id));
       return all;
@@ -550,7 +584,7 @@ export default function ApprovalPage(): React.ReactElement {
       return all.filter((d) => hasActiveStageStep(d, agent));
     }
     return all;
-  }, [filter, currentUser, isTourMode]);
+  }, [filter, currentUser, isTourMode, isHome, homeFilter]);
 
   const getTabCount = useCallback((key: string, base: RequestDocument[]): number => {
     if (isTourMode) {
@@ -621,7 +655,7 @@ export default function ApprovalPage(): React.ReactElement {
   // 메일 딥링크(?id=) — 해당 문서를 직접 조회해 상세 모달을 열고, 배경 목록도 그
   // 문서 제목으로 자동 검색되게 한다(필터 탭은 검색과 충돌하지 않도록 전체로 리셋).
   useEffect(() => {
-    if (isTourMode) return;
+    if (isTourMode || isHome) return;
     const id = new URLSearchParams(location.search).get('id');
     if (!id) return;
     documentsAPI.get(Number(id))
@@ -633,7 +667,7 @@ export default function ApprovalPage(): React.ReactElement {
         setSearch(res.data.title);
       })
       .catch(() => { /* 존재하지 않거나 접근 불가한 문서 — 조용히 무시 */ });
-  }, [location.search, isTourMode]);
+  }, [location.search, isTourMode, isHome]);
 
   // 전체 가이드(투어) 명령 수신: MY 필터 → 제목 클릭(커서)으로 상세 열기 → J-ayer export → 결재 경로 탭
   useEffect(() => {
@@ -952,9 +986,12 @@ export default function ApprovalPage(): React.ReactElement {
   }, [filteredDocs, colSort, prodDateSort, filter]);
 
   const totalListPages = Math.max(1, Math.ceil(sortedDocs.length / APPROVAL_LIST_PAGE_SIZE));
+  // 홈(나의 의뢰 현황)은 페이지 넘김 없이 필터 결과의 앞쪽 최대 5건만 보여준다.
   const pagedDocs = useMemo(
-    () => sortedDocs.slice((listPage - 1) * APPROVAL_LIST_PAGE_SIZE, listPage * APPROVAL_LIST_PAGE_SIZE),
-    [sortedDocs, listPage],
+    () => (isHome
+      ? sortedDocs.slice(0, MY_REQUESTS_LIMIT)
+      : sortedDocs.slice((listPage - 1) * APPROVAL_LIST_PAGE_SIZE, listPage * APPROVAL_LIST_PAGE_SIZE)),
+    [sortedDocs, listPage, isHome],
   );
   // 결재 처리 등으로 목록이 줄어 지금 보던 페이지가 사라지면 마지막 페이지로 보정한다.
   useEffect(() => {
@@ -2302,212 +2339,245 @@ export default function ApprovalPage(): React.ReactElement {
     || !!dateFrom || !!dateTo || markCategoryFilter.size > 0;
 
   return (
-    <div className="container page">
-      <div className="page-header">
-        <h1 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {t('approval.title')}
-          <span
-            role="button"
-            tabIndex={0}
-            onClick={(e) => { e.stopPropagation(); openShareTour(); }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openShareTour(); }
-            }}
-            className={`guide-video-badge${shareTourOpen ? ' active' : ''}`}
-            style={{ fontSize: '0.7rem' }}
-          >
-            {t('guide.video_btn')}
-          </span>
-        </h1>
-        <p>{t('approval.subtitle')}</p>
-      </div>
-
-
-      <div className="toolbar">
-        <div className="search-box">
-          <span className="search-icon">🔍</span>
-          <input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={t('approval.search_placeholder')}
-          />
-        </div>
-        <div className="filter-tabs">
-          {filterTabs.map((tab) => (
-            <button
-              key={tab.key}
-              data-tour={tab.key === 'my' ? 'approval-my-tab' : undefined}
-              className={`filter-tab ${filter === tab.key ? 'active' : ''}`}
-              onClick={() => setFilter(tab.key)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <div className="column-filter-bar" ref={filterBarRef}>
-        <span className="column-filter-bar-label">{t('approval.filter_bar_label')}</span>
-
-        {/* claude 수정 (2026-11-09): '나만의 필터' 드롭다운 — 적용 중이면 강조색 + 필터 이름 표시 */}
-        {!isTourMode && (
-          <div className="column-filter-anchor">
+    <div className={isHome ? undefined : 'container page'} style={isHome ? { marginBottom: 32 } : undefined}>
+      {/* claude 수정 (2026-12-07): 홈 '나의 의뢰 현황' 머리글 — 제목 + 전체/상신함/결재함/공유 탭(건수) + '전체 보기 →' */}
+      {isHome ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <h2 className="section-title">{t('home.my_requests_title')}</h2>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <div className="filter-tabs">
+              {HOME_REQUESTS_FILTERS.map((key) => {
+                const count = filterHomeRequests(allDocs, key, currentUser).length;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`filter-tab ${homeFilter === key ? 'active' : ''}`}
+                    onClick={() => setHomeFilter(key)}
+                  >
+                    {count > 0 ? `${t(`home.filter_${key}`)}(${count})` : t(`home.filter_${key}`)}
+                  </button>
+                );
+              })}
+            </div>
             <button
               type="button"
-              className={`column-filter-btn${activeFilterPreset ? ' active' : ''}`}
-              onClick={() => setOpenFilterDropdown((k) => (k === 'preset' ? null : 'preset'))}
+              className="btn btn-secondary btn-sm"
+              onClick={() => navigate('/approval?filter=my')}
             >
-              ⭐ {activeFilterPreset ? activeFilterPreset.name : t('approval.preset_btn')} <span className="caret">▾</span>
+              {t('home.view_all')} →
             </button>
-            {openFilterDropdown === 'preset' && renderFilterPresetPopover()}
           </div>
-        )}
-
-        <div className="column-filter-anchor">
-          <button
-            type="button"
-            className={`column-filter-btn${lineFilter.size ? ' active' : ''}`}
-            onClick={() => setOpenFilterDropdown((k) => (k === 'line' ? null : 'line'))}
-          >
-            {renderFilterSummary(t('approval.col_line'), lineFilter)}
-          </button>
-          {openFilterDropdown === 'line' && renderCheckboxPopover(OPTION_LINE, lineFilter, setLineFilter)}
         </div>
+      ) : (
+        <>
+          <div className="page-header">
+            <h1 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {t('approval.title')}
+              <span
+                role="button"
+                tabIndex={0}
+                onClick={(e) => { e.stopPropagation(); openShareTour(); }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openShareTour(); }
+                }}
+                className={`guide-video-badge${shareTourOpen ? ' active' : ''}`}
+                style={{ fontSize: '0.7rem' }}
+              >
+                {t('guide.video_btn')}
+              </span>
+            </h1>
+            <p>{t('approval.subtitle')}</p>
+          </div>
 
-        <div className="column-filter-anchor">
-          <button
-            type="button"
-            className={`column-filter-btn${purposeFilter.size ? ' active' : ''}`}
-            onClick={() => setOpenFilterDropdown((k) => (k === 'purpose' ? null : 'purpose'))}
-          >
-            {renderFilterSummary(t('approval.col_purpose'), purposeFilter)}
-          </button>
-          {openFilterDropdown === 'purpose' && renderCheckboxPopover(PURPOSE_FILTER_OPTIONS, purposeFilter, setPurposeFilter)}
-        </div>
 
-        <div className="column-filter-anchor">
-          <button
-            type="button"
-            className={`column-filter-btn${mapFilter.size ? ' active' : ''}`}
-            onClick={() => setOpenFilterDropdown((k) => (k === 'map' ? null : 'map'))}
-          >
-            {renderFilterSummary(t('approval.col_map_purpose'), mapFilter, mapPurposeLabel)}
-          </button>
-          {openFilterDropdown === 'map' && renderCheckboxPopover(MAP_PURPOSE_OPTIONS, mapFilter, setMapFilter, mapPurposeLabel)}
-        </div>
-
-        <div className="column-filter-anchor">
-          <button
-            type="button"
-            className={`column-filter-btn${dateFrom || dateTo ? ' active' : ''}`}
-            onClick={() => setOpenFilterDropdown((k) => (k === 'date' ? null : 'date'))}
-          >
-            {dateFrom || dateTo
-              ? `${dateFrom || '…'} ~ ${dateTo || '…'}`
-              : t('approval.col_submitted')} <span className="caret">▾</span>
-          </button>
-          {openFilterDropdown === 'date' && (
-            <div className="column-filter-popover">
-              <div className="column-filter-date-row">
-                <input
-                  type="date"
-                  aria-label={t('approval.filter_date_from')}
-                  value={dateFrom}
-                  onChange={(e) => setDateFrom(e.target.value)}
-                />
-                <span style={{ color: 'var(--text-disabled)', fontSize: '0.78rem' }}>~</span>
-                <input
-                  type="date"
-                  aria-label={t('approval.filter_date_to')}
-                  value={dateTo}
-                  onChange={(e) => setDateTo(e.target.value)}
-                />
-              </div>
-              <div className="column-filter-date-presets">
-                <button type="button" className="column-filter-date-preset-btn" onClick={() => applyDatePreset(7)}>
-                  {t('approval.filter_preset_7')}
+          <div className="toolbar">
+            <div className="search-box">
+              <span className="search-icon">🔍</span>
+              <input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t('approval.search_placeholder')}
+              />
+            </div>
+            <div className="filter-tabs">
+              {filterTabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  data-tour={tab.key === 'my' ? 'approval-my-tab' : undefined}
+                  className={`filter-tab ${filter === tab.key ? 'active' : ''}`}
+                  onClick={() => setFilter(tab.key)}
+                >
+                  {tab.label}
                 </button>
-                <button type="button" className="column-filter-date-preset-btn" onClick={() => applyDatePreset(30)}>
-                  {t('approval.filter_preset_30')}
-                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="column-filter-bar" ref={filterBarRef}>
+            <span className="column-filter-bar-label">{t('approval.filter_bar_label')}</span>
+
+            {/* claude 수정 (2026-11-09): '나만의 필터' 드롭다운 — 적용 중이면 강조색 + 필터 이름 표시 */}
+            {!isTourMode && (
+              <div className="column-filter-anchor">
                 <button
                   type="button"
-                  className="column-filter-date-preset-btn"
-                  onClick={() => { setDateFrom(''); setDateTo(''); }}
+                  className={`column-filter-btn${activeFilterPreset ? ' active' : ''}`}
+                  onClick={() => setOpenFilterDropdown((k) => (k === 'preset' ? null : 'preset'))}
                 >
-                  {t('approval.filter_all')}
+                  ⭐ {activeFilterPreset ? activeFilterPreset.name : t('approval.preset_btn')} <span className="caret">▾</span>
                 </button>
+                {openFilterDropdown === 'preset' && renderFilterPresetPopover()}
               </div>
-            </div>
-          )}
-        </div>
+            )}
 
-        <div className="column-filter-anchor">
-          <button
-            type="button"
-            className={`column-filter-btn${markCategoryFilter.size ? ' active' : ''}`}
-            onClick={() => setOpenFilterDropdown((k) => (k === 'category' ? null : 'category'))}
-          >
-            {t('approval.col_category')} <span className="caret">▾</span>
-          </button>
-          {openFilterDropdown === 'category' && (
-            <div className="column-filter-popover">
+            <div className="column-filter-anchor">
               <button
                 type="button"
-                className="column-filter-popover-all"
-                onClick={() => setMarkCategoryFilter(new Set<MarkCategoryFilterValue>([...markCategories.map((c) => c.id), 'none']))}
+                className={`column-filter-btn${lineFilter.size ? ' active' : ''}`}
+                onClick={() => setOpenFilterDropdown((k) => (k === 'line' ? null : 'line'))}
               >
-                {t('approval.filter_select_all')}
+                {renderFilterSummary(t('approval.col_line'), lineFilter)}
               </button>
-              <button type="button" className="column-filter-popover-all" onClick={() => setMarkCategoryFilter(new Set())}>
-                {t('approval.filter_select_none')}
-              </button>
-              <div className="column-filter-popover-divider" />
-              {markCategories.map((cat) => (
-                <label key={cat.id} className="column-filter-popover-item">
-                  <input
-                    type="checkbox"
-                    checked={markCategoryFilter.has(cat.id)}
-                    onChange={() => toggleMarkCategoryFilter(cat.id)}
-                  />
-                  <span className="legend-swatch" style={{ background: cat.color }} />
-                  {cat.name}
-                </label>
-              ))}
-              <div className="column-filter-popover-divider" />
-              <label className="column-filter-popover-item">
-                <input
-                  type="checkbox"
-                  checked={markCategoryFilter.has('none')}
-                  onChange={() => toggleMarkCategoryFilter('none')}
-                />
-                <span className="legend-swatch legend-swatch-none" />
-                {t('approval.category_none')}
-              </label>
+              {openFilterDropdown === 'line' && renderCheckboxPopover(OPTION_LINE, lineFilter, setLineFilter)}
             </div>
-          )}
-        </div>
 
-        <button type="button" className="column-filter-btn" onClick={() => setMarkSettingsOpen(true)}>
-          ⚙ {t('approval.category_settings_btn')}
-        </button>
+            <div className="column-filter-anchor">
+              <button
+                type="button"
+                className={`column-filter-btn${purposeFilter.size ? ' active' : ''}`}
+                onClick={() => setOpenFilterDropdown((k) => (k === 'purpose' ? null : 'purpose'))}
+              >
+                {renderFilterSummary(t('approval.col_purpose'), purposeFilter)}
+              </button>
+              {openFilterDropdown === 'purpose' && renderCheckboxPopover(PURPOSE_FILTER_OPTIONS, purposeFilter, setPurposeFilter)}
+            </div>
 
-        {!isTourMode && (
-          <button type="button" className="column-filter-btn" onClick={() => setListExportOpen(true)}>
-            ⬇ {t('approval.export_list_btn')}
-          </button>
-        )}
+            <div className="column-filter-anchor">
+              <button
+                type="button"
+                className={`column-filter-btn${mapFilter.size ? ' active' : ''}`}
+                onClick={() => setOpenFilterDropdown((k) => (k === 'map' ? null : 'map'))}
+              >
+                {renderFilterSummary(t('approval.col_map_purpose'), mapFilter, mapPurposeLabel)}
+              </button>
+              {openFilterDropdown === 'map' && renderCheckboxPopover(MAP_PURPOSE_OPTIONS, mapFilter, setMapFilter, mapPurposeLabel)}
+            </div>
 
-        {hasColumnFilter && (
-          <button type="button" className="column-filter-reset" onClick={resetColumnFilters}>
-            {t('common.reset')}
-          </button>
-        )}
+            <div className="column-filter-anchor">
+              <button
+                type="button"
+                className={`column-filter-btn${dateFrom || dateTo ? ' active' : ''}`}
+                onClick={() => setOpenFilterDropdown((k) => (k === 'date' ? null : 'date'))}
+              >
+                {dateFrom || dateTo
+                  ? `${dateFrom || '…'} ~ ${dateTo || '…'}`
+                  : t('approval.col_submitted')} <span className="caret">▾</span>
+              </button>
+              {openFilterDropdown === 'date' && (
+                <div className="column-filter-popover">
+                  <div className="column-filter-date-row">
+                    <input
+                      type="date"
+                      aria-label={t('approval.filter_date_from')}
+                      value={dateFrom}
+                      onChange={(e) => setDateFrom(e.target.value)}
+                    />
+                    <span style={{ color: 'var(--text-disabled)', fontSize: '0.78rem' }}>~</span>
+                    <input
+                      type="date"
+                      aria-label={t('approval.filter_date_to')}
+                      value={dateTo}
+                      onChange={(e) => setDateTo(e.target.value)}
+                    />
+                  </div>
+                  <div className="column-filter-date-presets">
+                    <button type="button" className="column-filter-date-preset-btn" onClick={() => applyDatePreset(7)}>
+                      {t('approval.filter_preset_7')}
+                    </button>
+                    <button type="button" className="column-filter-date-preset-btn" onClick={() => applyDatePreset(30)}>
+                      {t('approval.filter_preset_30')}
+                    </button>
+                    <button
+                      type="button"
+                      className="column-filter-date-preset-btn"
+                      onClick={() => { setDateFrom(''); setDateTo(''); }}
+                    >
+                      {t('approval.filter_all')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
 
-        <span className="column-filter-count">
-          {t('approval.filter_count', { total: docs.length, count: sortedDocs.length })}
-        </span>
-      </div>
+            <div className="column-filter-anchor">
+              <button
+                type="button"
+                className={`column-filter-btn${markCategoryFilter.size ? ' active' : ''}`}
+                onClick={() => setOpenFilterDropdown((k) => (k === 'category' ? null : 'category'))}
+              >
+                {t('approval.col_category')} <span className="caret">▾</span>
+              </button>
+              {openFilterDropdown === 'category' && (
+                <div className="column-filter-popover">
+                  <button
+                    type="button"
+                    className="column-filter-popover-all"
+                    onClick={() => setMarkCategoryFilter(new Set<MarkCategoryFilterValue>([...markCategories.map((c) => c.id), 'none']))}
+                  >
+                    {t('approval.filter_select_all')}
+                  </button>
+                  <button type="button" className="column-filter-popover-all" onClick={() => setMarkCategoryFilter(new Set())}>
+                    {t('approval.filter_select_none')}
+                  </button>
+                  <div className="column-filter-popover-divider" />
+                  {markCategories.map((cat) => (
+                    <label key={cat.id} className="column-filter-popover-item">
+                      <input
+                        type="checkbox"
+                        checked={markCategoryFilter.has(cat.id)}
+                        onChange={() => toggleMarkCategoryFilter(cat.id)}
+                      />
+                      <span className="legend-swatch" style={{ background: cat.color }} />
+                      {cat.name}
+                    </label>
+                  ))}
+                  <div className="column-filter-popover-divider" />
+                  <label className="column-filter-popover-item">
+                    <input
+                      type="checkbox"
+                      checked={markCategoryFilter.has('none')}
+                      onChange={() => toggleMarkCategoryFilter('none')}
+                    />
+                    <span className="legend-swatch legend-swatch-none" />
+                    {t('approval.category_none')}
+                  </label>
+                </div>
+              )}
+            </div>
+
+            <button type="button" className="column-filter-btn" onClick={() => setMarkSettingsOpen(true)}>
+              ⚙ {t('approval.category_settings_btn')}
+            </button>
+
+            {!isTourMode && (
+              <button type="button" className="column-filter-btn" onClick={() => setListExportOpen(true)}>
+                ⬇ {t('approval.export_list_btn')}
+              </button>
+            )}
+
+            {hasColumnFilter && (
+              <button type="button" className="column-filter-reset" onClick={resetColumnFilters}>
+                {t('common.reset')}
+              </button>
+            )}
+
+            <span className="column-filter-count">
+              {t('approval.filter_count', { total: docs.length, count: sortedDocs.length })}
+            </span>
+          </div>
+        </>
+      )}
 
       {loading ? (
         <div className="empty-state"><p>{t('common.loading')}</p></div>
@@ -2519,8 +2589,8 @@ export default function ApprovalPage(): React.ReactElement {
         </div>
       ) : sortedDocs.length === 0 ? (
         <div className="empty-state">
-          <div className="empty-state-icon">📋</div>
-          <p>{t('approval.no_data')}</p>
+          <div className="empty-state-icon">{isHome ? '📭' : '📋'}</div>
+          <p>{isHome ? t('home.my_requests_empty') : t('approval.no_data')}</p>
         </div>
       ) : (
         <div className="table-wrapper">
@@ -2711,6 +2781,12 @@ export default function ApprovalPage(): React.ReactElement {
                             {t('approval.requester_resubmit')}
                           </button>
                         )}
+                        {/* claude 수정 (2026-12-07): 홈에만 있던 중단 문서 [▶ 수정] 을 결재 현황 표 행에도 둔다(홈·결재 현황 같은 버튼) */}
+                        {doc.can_resume && (
+                          <button className="btn btn-primary btn-sm" onClick={() => handleResumeNav(doc)}>
+                            {t('approval.resume_edit')}
+                          </button>
+                        )}
                         {canSetSharedGroup(doc) && (
                           <button className="btn btn-secondary btn-sm" onClick={() => handleShareClick(doc)} disabled={processing}>
                             👥 {doc.shared_group_name ?? t('approval.share_group_btn')}
@@ -2748,7 +2824,7 @@ export default function ApprovalPage(): React.ReactElement {
         </div>
       )}
 
-      {!loading && !error && sortedDocs.length > 0 && totalListPages > 1 && (
+      {!isHome && !loading && !error && sortedDocs.length > 0 && totalListPages > 1 && (
         <div className="pagination" role="navigation" aria-label={t('approval.pagination_nav')}>
           <button
             type="button"
