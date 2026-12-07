@@ -1,55 +1,16 @@
-import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { documentsAPI, noticesAPI } from '../api/client';
-import StatusBadge from '../components/StatusBadge';
-import StageGrid from '../components/StageGrid';
-import AdiCdTargetsCell from '../components/AdiCdTargetsCell';
-import MapPurposeBadge from '../components/MapPurposeBadge';
+import { noticesAPI } from '../api/client';
 import Modal, { ConfirmModal } from '../components/Modal';
 import RichTextEditor from '../components/RichTextEditor';
 import GuideTourModal from '../components/GuideTourModal';
 import AnnualDesignRuleChart from '../components/AnnualDesignRuleChart';
-import PagedDetailView from '../components/PagedDetailView';
-import { RequestDocument, AdminNotice, NoticeTemplate, ReleaseCategory, ReleaseItem, UserRole } from '../types';
+import ApprovalPage from './ApprovalPage';
+import { AdminNotice, NoticeTemplate, ReleaseCategory, ReleaseItem } from '../types';
 import { useAuth } from '../contexts/AuthContext';
 import { shouldShowNotice, markNoticeSeen } from '../utils/noticeStorage';
-import { formatDate, formatDateTime } from '../utils/date';
 import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
-import {
-  getDocTableRows, getFinalCompletionDate, getLastRejectionInfo, isMyDocument, submittedSortKey,
-  getDocDetailFields, getDocSubmittedDate, isSubmittedByMe, isApprovalTargetForMe,
-} from '../utils/approvalTable';
-
-// 홈 '나의 의뢰 현황' 에 보여줄 최대 건수 (그 이상은 '전체 보기' 로 결재현황 MY 탭에서 본다)
-const MY_REQUESTS_LIMIT = 5;
-
-// 나의 의뢰 현황 필터 — 전체 / 상신함(내가 작성) / 결재함(내가 의뢰자 아닌 담당자로 들어간 문서)
-// claude 수정 (2026-10-27): 내가 속한 나만의 그룹에 공유된 문서를 보는 '공유' 필터 추가
-type HomeRequestsFilter = 'all' | 'submitted' | 'approval' | 'shared';
-const HOME_REQUESTS_FILTERS: HomeRequestsFilter[] = ['all', 'submitted', 'approval', 'shared'];
-
-// claude 수정 (2026-11-28): 홈에서도 결재현황(ApprovalPage)과 같은 조건으로 수정·재상신/수정 후 재상신/수정 후 재개 버튼을 노출한다
-// [수정·재상신] 을 노출하는 문서 상태 — 결재현황과 동일(반려·임시저장)
-const EDIT_RESUBMIT_STATUSES: ReadonlyArray<RequestDocument['status']> = ['rejected', 'draft'];
-
-// claude 수정 (2026-11-30): 중단 문서 버튼 키 'resume' → 'resume_edit'('▶ 수정') — 편집 화면 이동만 하므로 결재현황 상세 모달과 같은 문구
-type HomeEditActionKey = 'edit_resubmit' | 'requester_resubmit' | 'resume_edit';
-
-/**
- * 홈 '나의 의뢰 현황'에서 이 문서에 보여줄 수정 계열 버튼 목록(결재현황 표·상세 모달과 같은 판정).
- * 세 버튼 모두 `/request` 편집 화면으로 이동하며, 재상신·재개 처리는 RequestPage 가 문서 상태로 결정한다.
- */
-export function getHomeEditActions(doc: RequestDocument): HomeEditActionKey[] {
-  const actions: HomeEditActionKey[] = [];
-  // 철회 요청 확인 대기 중에는 수정·재상신을 숨긴다(서버도 400)
-  if (doc.can_edit && !doc.withdraw_request && EDIT_RESUBMIT_STATUSES.includes(doc.status)) {
-    actions.push('edit_resubmit');
-  }
-  if (doc.can_requester_resubmit) actions.push('requester_resubmit');
-  if (doc.can_resume) actions.push('resume_edit');
-  return actions;
-}
 
 const CATEGORY_ICON: Record<ReleaseCategory, string> = {
   new: '🆕',
@@ -522,47 +483,10 @@ export default function HomePage(): React.ReactElement {
   const isMaster = currentUser.role === 'MASTER';
   const hasNoRole = currentUser.role === 'NONE';
 
-  const [myDocs, setMyDocs] = useState<RequestDocument[]>([]);
-  // 공유 필터 대상 — MY 판정(isMyDocument)과 별개로, 공유 그룹이 내 그룹인 미완료 문서 전체(의뢰자 무관)
-  const [sharedDocs, setSharedDocs] = useState<RequestDocument[]>([]);
-  const [homeFilter, setHomeFilter] = useState<HomeRequestsFilter>('all');
   const [allNotices, setAllNotices] = useState<AdminNotice[]>([]);
   const [showNoticeModal, setShowNoticeModal] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const [showPermissionAlert, setShowPermissionAlert] = useState(false);
-  // 의뢰 상세 모달 — HistoryPage 와 같은 방식: 합의·반려 등 결재 액션 없이 상세 내용 + 수정 계열 이동 버튼만 보여준다.
-  const [selectedDoc, setSelectedDoc] = useState<RequestDocument | null>(null);
-  const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [detailPageIdx, setDetailPageIdx] = useState(0);
-
-  const openDetail = useCallback(async (doc: RequestDocument) => {
-    try {
-      const detail = await documentsAPI.get(doc.id);
-      setSelectedDoc(detail.data);
-    } catch {
-      setSelectedDoc(doc);
-    }
-    setDetailPageIdx(0);
-    setDetailModalOpen(true);
-  }, []);
-
-  // claude 수정 (2026-11-28): 홈에서 수정·재상신/재개 — 결재현황 handleEditResubmit 과 같이 /request 편집 화면으로 이동
-  const handleEditNav = useCallback((doc: RequestDocument) => {
-    setDetailModalOpen(false);
-    navigate('/request', { state: { editDocId: doc.id } });
-  }, [navigate]);
-
-  const renderEditActions = (doc: RequestDocument, small: boolean): React.ReactNode =>
-    getHomeEditActions(doc).map((key) => (
-      <button
-        key={key}
-        type="button"
-        className={`btn btn-primary${small ? ' btn-sm' : ''}`}
-        onClick={() => handleEditNav(doc)}
-      >
-        {t(`approval.${key}`)}
-      </button>
-    ));
 
   const goOrAlert = useCallback((path: string) => {
     if (hasNoRole) {
@@ -602,43 +526,6 @@ export default function HomePage(): React.ReactElement {
     window.addEventListener('show-notice', handler);
     return () => window.removeEventListener('show-notice', handler);
   }, []);
-
-  // 나의 의뢰 현황 로드 — 결재현황 MY 탭과 같은 판정(isMyDocument)을 쓴다.
-  // 완료(approved)건은 빼고, 결재현황 기본 정렬과 같은 '상신 오래된 순'으로 정렬한 전체 목록을 담아 두고,
-  // 화면에 보여줄 최대 5건은 선택된 필터(전체/상신함/결재함)에 맞춰 아래 recent 에서 자른다.
-  useEffect(() => {
-    if (hasNoRole) { setMyDocs([]); setSharedDocs([]); return; }
-    documentsAPI.list({}).then((r) => {
-      const data = r.data;
-      const all: RequestDocument[] = Array.isArray(data) ? data : (data as any).results ?? [];
-      const sorted = all
-        .filter((d) => d.status !== 'approved')
-        .sort((a, b) => submittedSortKey(a).localeCompare(submittedSortKey(b)));
-      setMyDocs(sorted.filter((d) => isMyDocument(d, currentUser)));
-      setSharedDocs(sorted.filter((d) => !!d.is_shared_with_me));
-    }).catch(() => {});
-  }, [hasNoRole, currentUser]);
-
-  // 선택된 필터로 myDocs 를 좁혀 최대 5건만 보여준다.
-  // MASTER 는 '전체'에서 시스템 전체 문서를 그대로 유지하고, 상신함/결재함만 본인 기준으로 좁힌다.
-  const recent = useMemo(() => {
-    const filtered = homeFilter === 'all'
-      ? myDocs
-      : homeFilter === 'submitted'
-        ? myDocs.filter((d) => isSubmittedByMe(d, currentUser))
-        : homeFilter === 'shared'
-          ? sharedDocs
-          : myDocs.filter((d) => isApprovalTargetForMe(d, currentUser));
-    return filtered.slice(0, MY_REQUESTS_LIMIT);
-  }, [myDocs, sharedDocs, homeFilter, currentUser]);
-
-  // 필터 탭 옆에 보여줄 건수 — 결재현황 필터 탭과 같은 표기 방식(0건이면 숫자를 붙이지 않는다).
-  const homeFilterCounts: Record<HomeRequestsFilter, number> = useMemo(() => ({
-    all: myDocs.length,
-    submitted: myDocs.filter((d) => isSubmittedByMe(d, currentUser)).length,
-    approval: myDocs.filter((d) => isApprovalTargetForMe(d, currentUser)).length,
-    shared: sharedDocs.length,
-  }), [myDocs, sharedDocs, currentUser]);
 
   const handleCloseModal = useCallback((hideToday: boolean) => {
     const maxUpdatedAt = allNotices.reduce((max, n) => (n.updated_at > max ? n.updated_at : max), '');
@@ -685,32 +572,6 @@ export default function HomePage(): React.ReactElement {
         />
       )}
 
-      {/* 나의 의뢰 현황 상세 모달 — HistoryPage 와 같은 방식, 결재 액션 없이 상세 내용만 */}
-      {/* claude 수정 (2026-11-28): footer 에 수정·재상신/수정 후 재상신/수정 후 재개 버튼 추가(결재현황 상세 모달과 같은 조건) */}
-      {selectedDoc && (
-        <Modal
-          isOpen={detailModalOpen}
-          onClose={() => setDetailModalOpen(false)}
-          title={selectedDoc.title}
-          size="lg"
-          footer={
-            <>
-              {renderEditActions(selectedDoc, false)}
-              <button className="btn btn-secondary" onClick={() => setDetailModalOpen(false)}>
-                {t('common.close')}
-              </button>
-            </>
-          }
-        >
-          <PagedDetailView
-            doc={selectedDoc}
-            role={currentUser.role as UserRole}
-            pageIdx={detailPageIdx}
-            setPageIdx={setDetailPageIdx}
-          />
-        </Modal>
-      )}
-
       {/* Hero */}
       <div className="hero">
         <div className="hero-grid" />
@@ -751,150 +612,8 @@ export default function HomePage(): React.ReactElement {
 
       <div className="container page">
         {/* 나의 의뢰 현황 — 연간 차트보다 위에 둔다. 역할 없는 사용자에겐 노출하지 않는다. */}
-        {!hasNoRole && (
-          <div style={{ marginBottom: 32 }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 16,
-              }}
-            >
-              <h2 className="section-title">{t('home.my_requests_title')}</h2>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <div className="filter-tabs">
-                  {HOME_REQUESTS_FILTERS.map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`filter-tab ${homeFilter === key ? 'active' : ''}`}
-                      onClick={() => setHomeFilter(key)}
-                    >
-                      {homeFilterCounts[key] > 0
-                        ? `${t(`home.filter_${key}`)}(${homeFilterCounts[key]})`
-                        : t(`home.filter_${key}`)}
-                    </button>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => goOrAlert('/approval?filter=my')}
-                >
-                  {t('home.view_all')} →
-                </button>
-              </div>
-            </div>
-            {recent.length === 0 ? (
-              <div className="empty-state">
-                <div className="empty-state-icon">📭</div>
-                <p>{t('home.my_requests_empty')}</p>
-              </div>
-            ) : (
-            <div className="table-wrapper">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>{t('approval.col_line')}</th>
-                    <th>{t('approval.col_purpose')}</th>
-                    <th>{t('approval.col_map_purpose')}</th>
-                    <th>{t('approval.col_product_combo')}</th>
-                    <th>{t('approval.col_submitted')}</th>
-                    <th>{t('approval.col_requester')}</th>
-                    <th>{t('approval.col_current_stage')}</th>
-                    <th>{t('approval.col_final_completion')}</th>
-                    <th>{t('approval.col_production_date')}</th>
-                    {/* claude 수정 (2026-11-28): 수정·재상신/재개 버튼 칸 — 결재현황 표처럼 헤더는 비운다 */}
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recent.map((doc) => {
-                    // 결재 현황(ApprovalPage)과 동일한 계산·렌더로 현재 단계를 표시한다.
-                    // 병렬 진입 후에도 문서 1건 = 표 1행이며, 칸 안의 3행 2열 그리드가 경로를 모두 보여준다.
-                    const row = getDocTableRows(doc, t)[0];
-                    const isPaused = doc.status === 'pause';
-                    const lastRejection = getLastRejectionInfo(doc, t);
-                    const detail = getDocDetailFields(doc);
-                    const comboText = [detail.processSelection, detail.partidSelection, detail.processId]
-                      .filter(Boolean).join(' · ') || '-';
-                    // ADI CD 변경은 '동일 변경 적용 대상' 전체를 조리법 기준으로 묶어 '조리법 | 제품 이름' 표로 보여준다.
-                    const comboContent = detail.isAdiCd && detail.adiTargets.length > 0
-                      ? <AdiCdTargetsCell combo={detail.processSelection} targets={detail.adiTargets} />
-                      : comboText;
-                    return (
-                      <tr key={doc.id}>
-                        <td><b>{detail.line || '-'}</b></td>
-                        <td>
-                          <div className="purpose-cell">
-                            <span className="purpose-cell-main">{detail.purpose || '-'}</span>
-                            {detail.otherPurpose.map((o) => (
-                              <span key={o} className="purpose-cell-sub">{o}</span>
-                            ))}
-                          </div>
-                        </td>
-                        {/* claude 수정 (2026-10-29): MAP 목적 값 아래 줄에 '예정 → 완료' 뱃지 1개(MapPurposeBadge) */}
-                        <td>
-                          <div className="map-purpose-cell">
-                            {detail.isAdiCd ? (
-                              <span className="map-purpose-na">{t('approval.step_na')}</span>
-                            ) : (<span>{detail.mapType || '-'}</span>)}
-                            <MapPurposeBadge
-                              completed={doc.mail_completion_matched}
-                              scheduledDate={doc.map_scheduled_date}
-                            />
-                          </div>
-                        </td>
-                        <td>
-                          <button
-                            className="product-combo-link"
-                            onClick={() => openDetail(doc)}
-                          >
-                            {comboContent}
-                          </button>
-                          {lastRejection && (
-                            <div style={{ marginTop: 4 }}>
-                              <span className="rejection-history-chip">
-                                {t('approval.rejection_history_chip', { round: lastRejection.round, stage: lastRejection.stageLabel })}
-                              </span>
-                            </div>
-                          )}
-                        </td>
-                        <td>{formatDateTime(getDocSubmittedDate(doc))}</td>
-                        <td>
-                          <div>{doc.requester_name}</div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{doc.requester_department}</div>
-                        </td>
-                        <td style={{ fontWeight: 500 }}>
-                          {row.cells ? (
-                            <StageGrid cells={row.cells} columns={row.gridColumns} />
-                          ) : (
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                              <StatusBadge status={row.pathStatus} />
-                              <span style={{ color: row.isDone ? 'var(--text-disabled)' : 'var(--text-primary)' }}>{row.stageText}</span>
-                              {row.pauseRequested && (
-                                <span className="pause-req-chip">⏸ {t('approval.pause_requested_chip')}</span>
-                              )}
-                            </div>
-                          )}
-                        </td>
-                        <td>{isPaused ? <span style={{ color: 'var(--text-muted)' }}>{t('approval.filter_pause')}</span> : getFinalCompletionDate(doc)}</td>
-                        <td>{doc.production_date ? formatDate(doc.production_date) : '-'}</td>
-                        <td>
-                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                            {renderEditActions(doc, true)}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            )}
-          </div>
-        )}
+        {/* claude 수정 (2026-12-07): 결재 현황과 같은 표·상세 창·결재 액션을 쓰도록 ApprovalPage 홈 모드로 교체 */}
+        {!hasNoRole && <ApprovalPage variant="home" />}
 
         {/* 연간 제품별(디자인룰) 의뢰 현황 — 역할 없는 사용자에겐 노출하지 않는다 */}
         {!hasNoRole && (
