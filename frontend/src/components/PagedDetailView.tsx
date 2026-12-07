@@ -3,12 +3,12 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import html2canvas from 'html2canvas';
-import { MAP_TYPE_STATUS_NO_ENTRY, RequestDocument, UserRole, DetailFormState, ValidationSystemValue, PartialShotValue, FlowChartRow, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, HistorySnapshot, MergePair, MergeRowInfo, MergeRefMode, AdiCdStep, LayerFilterSet, ColorFilterSet, RoundSubmitter } from '../types';
+import { APPLIED_MAP_OPTION_STATUS_NO_ENTRY, RequestDocument, UserRole, DetailFormState, ValidationSystemValue, PartialShotValue, FlowChartRow, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, HistorySnapshot, MergePair, MergeRowInfo, MergeRefMode, AdiCdStep, LayerFilterSet, ColorFilterSet, RoundSubmitter } from '../types';
 import Modal, { useModalFullscreen } from './Modal';
 import { ST_CELL_COLOR } from '../utils/stCellColor';
 import { bbTabColor } from '../utils/bbTabColors';
 import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
-import { MAP_TYPE_OPTION_LABEL_KEYS, formatMapTypeSnapshot, resolveMapTypeView, sortedMapTypeSnapshots } from '../utils/mapType';
+import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
 import { buildAdiCdTargets } from '../utils/approvalTable';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
@@ -345,8 +345,8 @@ interface RoundSnapshot {
   // claude 수정 (2026-10-28): XXXXXX 상신 스냅샷 행 + 그 회차에 스냅샷이 기록됐는지(기능 배포 전 회차는 false — 비교에서 뺀다)
   extraRows: ExtraLayerRow[];
   extraTracked: boolean;
-  // claude 수정 (2026-12-07): 공정 탭 Map Type 회차 기록의 표시값 — '공정' 탭 '모든 이력 확인'용 회차 축에만 채운다
-  mapType?: string;
+  // claude 수정 (2026-12-07): 공정 탭 적용된 Map Option 회차 기록의 표시값 — '공정' 탭 '모든 이력 확인'용 회차 축에만 채운다
+  appliedMapOption?: string;
 }
 
 const fmtRoundTime = (ts: string | null): string => (ts ? new Date(ts).toLocaleString('ko-KR') : '-');
@@ -1504,7 +1504,7 @@ interface RowHistorySpec {
 interface TabHistorySpec {
   title: string;
   /** 탭의 표 밖 항목. 회차마다 항목 수·순서가 같아야 한다(블록 빌더와 같은 전제). */
-  // claude 수정 (2026-12-07): 회차 스냅샷도 넘긴다 — 공정 탭 Map Type 처럼 detail 밖(서버 회차 기록)에 있는 값을 비교하기 위해
+  // claude 수정 (2026-12-07): 회차 스냅샷도 넘긴다 — 공정 탭 적용된 Map Option 처럼 detail 밖(서버 회차 기록)에 있는 값을 비교하기 위해
   items?: (d: Partial<DetailFormState>, r: RoundSnapshot) => DiffItem[];
   rows?: RowHistorySpec;
 }
@@ -1890,9 +1890,9 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   ];
   // XXXXXX 는 스냅샷이 기록된 회차끼리만 비교한다 — 기능 배포 전 회차(extraRows 없음)를 넣으면 전부 '신규'로 잡힌다.
   const extraRoundSnaps = roundSnaps.filter((r) => r.extraTracked);
-  // claude 수정 (2026-12-07): 공정 탭 Map Type 은 서버가 3구역 진입 때 회차별로 기록한 값(map_type_snapshots)이라
+  // claude 수정 (2026-12-07): 공정 탭 적용된 Map Option 은 서버가 3구역 진입 때 회차별로 기록한 값(applied_map_option_snapshots)이라
   // detail 이력(history)과 회차 축이 다르다 — 기록이 있는 회차만 회차 번호 순으로 따로 묶는다.
-  const processRoundSnaps: RoundSnapshot[] = sortedMapTypeSnapshots(doc).map(({ round, snapshot }) => ({
+  const processRoundSnaps: RoundSnapshot[] = sortedAppliedMapOptionSnapshots(doc).map(({ round, snapshot }) => ({
     label: roundLabel(t, round - 1),
     timestamp: snapshot.captured_at,
     detail: {},
@@ -1901,7 +1901,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     bbRows: [],
     extraRows: [],
     extraTracked: false,
-    mapType: formatMapTypeSnapshot(snapshot, t),
+    appliedMapOption: formatAppliedMapOptionSnapshot(snapshot, t),
   }));
   /** 이력 UI 를 띄울 회차가 있는지 — 재상신이 한 번도 없으면 비교 대상 자체가 없다. */
   const hasRounds = history.length > 0;
@@ -2550,8 +2550,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     },
     extra: { title: t('request.extra_li'), rows: { pick: (r) => r.extraRows, defs: EXTRA_DIFF_FIELDS, matchKeys: LAYER_ROW_MATCH_KEYS } },
     bb: { title: t('request.bb_li'), rows: { pick: (r) => r.bbRows, defs: BB_DIFF_FIELDS } },
-    // claude 수정 (2026-12-07): '공정' 탭 — Map Type 회차 기록(processRoundSnaps)을 회차끼리 비교한다
-    process: { title: t('request.section_process'), items: (_d, r) => [textItem('request.map_type_title', r.mapType ?? '')] },
+    // claude 수정 (2026-12-07): '공정' 탭 — 적용된 Map Option 회차 기록(processRoundSnaps)을 회차끼리 비교한다
+    process: { title: t('request.section_process'), items: (_d, r) => [textItem('request.applied_map_option_title', r.appliedMapOption ?? '')] },
     etc: { title: t('request.section_etc') },
   };
 
@@ -3992,37 +3992,37 @@ type Page = { label: string; content: React.ReactNode; key?: string };
   };
 
   // claude 수정 (2026-12-07): P팀이 공정에 필요한 정보만 보는 '공정' 탭 — '기타' 탭 바로 앞.
-  // 탭 번호가 문서마다 달라지지 않게 기타 탭과 같은 조건(showMap)으로 둔다. 항목: Map Type(3구역 진입 시 AAA5 키워드 매칭 기록).
-  const mapTypeView = resolveMapTypeView(doc, detail.request_purpose);
-  const mapTypeMuted: React.CSSProperties = { color: 'var(--text-muted)', fontSize: '0.85rem' };
-  const mapTypeContent = (() => {
-    if (mapTypeView.kind === 'not_applicable') return <div style={mapTypeMuted}>{t('request.map_type_not_applicable')}</div>;
-    if (mapTypeView.kind === 'pending') return <div style={mapTypeMuted}>{t('request.map_type_pending')}</div>;
-    const snap = mapTypeView.snapshot;
+  // 탭 번호가 문서마다 달라지지 않게 기타 탭과 같은 조건(showMap)으로 둔다. 항목: 적용된 Map Option(3구역 진입 시 AAA5 키워드 매칭 기록).
+  // MAP 정보 탭 Map Option 처럼 적용된 번호만 태그로 보이고, 적용되지 않은 번호는 그리지 않는다(사용자 결정).
+  const appliedMapOptionView = resolveAppliedMapOptionView(doc, detail.request_purpose);
+  const appliedMapOptionMuted: React.CSSProperties = { color: 'var(--text-muted)', fontSize: '0.85rem' };
+  /** MAP 정보 탭 Map Option 의 적용 태그(tagStyle(true))와 같은 모양 */
+  const appliedMapOptionTag: React.CSSProperties = {
+    padding: '4px 14px', borderRadius: 6, background: 'var(--accent)', color: 'white', fontSize: '0.85rem', fontWeight: 500,
+  };
+  const appliedMapOptionContent = (() => {
+    if (appliedMapOptionView.kind === 'not_applicable') return <div style={appliedMapOptionMuted}>{t('request.applied_map_option_not_applicable')}</div>;
+    if (appliedMapOptionView.kind === 'pending') return <div style={appliedMapOptionMuted}>{t('request.applied_map_option_pending')}</div>;
+    const snap = appliedMapOptionView.snapshot;
     // 서버 기록 시각은 UTC ISO 라 이력 모달과 같은 지역 시각 표시(fmtRoundTime)를 쓴다
     const capturedAt = fmtRoundTime(snap.captured_at || null);
     const on = new Set(snap.options);
+    const applied = APPLIED_MAP_OPTION_LABEL_KEYS.filter(([n]) => on.has(n));
     return (
       <>
-        {snap.status === MAP_TYPE_STATUS_NO_ENTRY
-          ? <div style={mapTypeMuted}>{t('request.map_type_no_entry')}</div>
+        {snap.status === APPLIED_MAP_OPTION_STATUS_NO_ENTRY
+          ? <div style={appliedMapOptionMuted}>{t('request.applied_map_option_no_entry')}</div>
           : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, max-content)', gap: '8px' }}>
-              {MAP_TYPE_OPTION_LABEL_KEYS.map(([n, key]) => (
-                <span
-                  key={n}
-                  data-map-type-option={n}
-                  data-active={on.has(n) ? 'true' : 'false'}
-                  className={`map-type-btn${on.has(n) ? ' active' : ''}`}
-                  style={{ cursor: 'default', pointerEvents: 'none', textAlign: 'center' }}
-                >
-                  {t(key as never)}
-                </span>
-              ))}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+              {applied.length > 0
+                ? applied.map(([n, key]) => (
+                  <div key={n} data-applied-map-option={n} style={appliedMapOptionTag}>{t(key as never)}</div>
+                ))
+                : <span style={appliedMapOptionMuted}>{t('request.value_none')}</span>}
             </div>
           )}
-        <div style={{ ...mapTypeMuted, fontSize: '0.75rem', marginTop: 8 }}>
-          {t('request.map_type_captured', { at: capturedAt, aaa5: snap.aaa5 || '-' })}
+        <div style={{ ...appliedMapOptionMuted, fontSize: '0.75rem', marginTop: 8 }}>
+          {t('request.applied_map_option_captured', { at: capturedAt, aaa5: snap.aaa5 || '-' })}
         </div>
       </>
     );
@@ -4041,10 +4041,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 {allHistBtn('process')}
               </div>
             </div>
-            {/* claude 수정 (2026-12-07): '없음' 자리에 Map Type 항목(1~11번, 켜진 번호만 강조·읽기 전용) */}
-            <div data-testid="process-map-type">
-              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>{t('request.map_type_title')}</div>
-              {mapTypeContent}
+            {/* claude 수정 (2026-12-07): '없음' 자리에 적용된 Map Option 항목(적용된 번호만 태그, 없으면 '없음' — MAP 정보 탭과 같은 표시) */}
+            <div data-testid="process-applied-map-option">
+              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>{t('request.applied_map_option_title')}</div>
+              {appliedMapOptionContent}
             </div>
           </div>
         </div>
