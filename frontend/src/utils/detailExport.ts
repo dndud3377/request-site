@@ -3,6 +3,7 @@ import type { TFunction } from 'i18next';
 import { RequestDocument, DetailFormState, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, MergeRowInfo, ColorFilterSet, ValidationSystemValue } from '../types';
 import { ST_CELL_COLOR } from './stCellColor';
 import { bbTabColor } from './bbTabColors';
+import { formatMapTypeView, resolveMapTypeView } from './mapType';
 import {
   VALIDATION_CELL_COLOR, EA_HAS_CHANGE, isMapDeleteEditType, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
   isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
@@ -599,10 +600,10 @@ function addEtcInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string):
   ]);
 }
 
-// claude 수정 (2026-12-07): '공정' 텍스트 시트 — 공정 탭 기능이 아직 정해지지 않아 기타 시트처럼 '없음'만 담는다
-function addProcessInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string): void {
+// claude 수정 (2026-12-07): '공정' 텍스트 시트 — 공정 탭 Map Type(현재 회차 기록: 켜진 옵션 / 대기 / 해당 없음 / MAP 정보 없음) 한 행
+function addProcessInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: string, doc: RequestDocument, detail: Partial<DetailFormState>): void {
   addInfoSheet(wb, t, sheetName, [
-    { kind: 'kv', label: t('request.section_process'), value: t('request.value_none') },
+    { kind: 'kv', label: t('request.map_type_title'), value: formatMapTypeView(resolveMapTypeView(doc, detail.request_purpose), t) },
   ]);
 }
 
@@ -760,7 +761,7 @@ export async function exportProcessInfoImage(doc: RequestDocument, t: TFunction,
   const wb = new ExcelJS.Workbook();
   const sheetName = t('request.section_process');
   addScreenshotSheet(wb, sheetName, screenshot, t('request.export_capture_failed'));
-  addProcessInfoSheet(wb, t, textSheetName(sheetName, t));
+  addProcessInfoSheet(wb, t, textSheetName(sheetName, t), doc, parseDoc(doc).detail);
   await downloadWorkbook(wb, `${doc.title}_${sheetName}_${getNowString()}.xlsx`);
 }
 
@@ -810,7 +811,7 @@ export async function exportAll(
   // claude 수정 (2026-12-07): 기타 시트 앞에 '공정' 캡처·텍스트 시트 추가(상세 모달 탭 순서와 같다)
   const processSheetName = t('request.section_process');
   addScreenshotSheet(wb, processSheetName, screenshots.process, t('request.export_capture_failed'));
-  addProcessInfoSheet(wb, t, textSheetName(processSheetName, t));
+  addProcessInfoSheet(wb, t, textSheetName(processSheetName, t), doc, detail);
   const etcSheetName = t('request.section_etc');
   addScreenshotSheet(wb, etcSheetName, screenshots.etc, t('request.export_capture_failed'));
   addEtcInfoSheet(wb, t, textSheetName(etcSheetName, t));
