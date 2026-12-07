@@ -142,7 +142,8 @@ def route_agents_for(document):
 
     일반 경로에서 현재 회차가 2구역(R) 없이 진행되면 R·RV 를 뺀다 — 그 회차에 결재선이 없는
     TE_R 팀이 반려 메일을 받지 않게 하기 위해서다.
-    - 'Overlay만 변경' 단독(`skip_r_stage`): 현재 회차에 R step 이 없으면 뺀다(PL 단계 포함).
+    - 'Overlay만 변경' 단독 + MAP 목적 EXISTING(`skip_r_stage`, 2026-12-07 부터 EXISTING 만 — NEW·CLONE 은 R 을 거친다):
+      현재 회차에 R step 이 없으면 뺀다(PL 단계 포함).
       R 이 이미 생성된 진행 중 회차는 그대로 R 을 거치므로 유지한다.
     - 반려 후 재상신 R 생략(`is_r_skipped`): R 없이 3구역이 열린 회차면 뺀다.
 
