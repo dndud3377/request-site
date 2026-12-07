@@ -13,7 +13,7 @@ import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
   VALIDATION_CELL_COLOR, VS_TARGET, VS_NONTARGET, VS_NA, isMapDeleteEditType, isOverlayOnlyPurpose, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
   isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
-  NUM_CHECK_APPLIES,
+  NUM_CHECK_APPLIES, MAP_TYPE_EXISTING,
 } from '../pages/RequestPage/constants';
 import { isValidationKeywordRow, isValidationTarget, deriveMergeKind, balanceAdiCdRows, matchLayerColor, formatFlowStepText, toExtraLayerRows, formatNumCheckValue } from '../pages/RequestPage/helpers';
 import { ValidationSystemBadge, ValidationSystemToggle, useValidationSystemLabel } from './ValidationSystem';
@@ -3646,6 +3646,15 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       return isOverlayOnlyPurpose(list);
     } catch { return false; }
   })();
+  // claude 수정 (2026-12-07): 'Overlay만 변경' 단독이라도 R·RS 가 빠지는 것은 MAP 목적 EXISTING 일 때만이다
+  // (백엔드 skip_r_stage 와 동일 기준 — NEW·CLONE·빈 값은 새 MAP 이 만들어질 수 있어 R 합의를 거친다)
+  const skipRStage = (() => {
+    if (!skipJStage) return false;
+    try {
+      const parsed = JSON.parse(doc.additional_notes ?? '{}');
+      return parsed?.detail?.map_type === MAP_TYPE_EXISTING;
+    } catch { return false; }
+  })();
 
   // 통보처: 결재 경로와 별개로 표시(결재 권한 없음). detail.notifiers 에서 이름만 읽는다.
   const notifiers: { loginid: string; name: string }[] = (() => {
@@ -3808,8 +3817,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
           const zone3Exists = allSteps.some(
             (s) => (s.round ?? 1) === round && ['P', 'J', 'O', 'E', 'RA', 'PA'].includes(s.agent)
           );
-          // claude 수정 (2026-10-19): 'Overlay만 변경' 단독은 J 와 함께 R 도 빠진다(백엔드 skip_r_stage) — PL 단계부터 '해당없음'
-          if (zone3Exists || skipJStage) {
+          // claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + EXISTING 만 R 이 빠진다(백엔드 skip_r_stage) — PL 단계부터 '해당없음'
+          if (zone3Exists || skipRStage) {
             out.push({ status: 'na', label: t('approval.step_na') });
           } else {
             out.push({ status: 'waiting', label: t('approval.step_pending'), roleLabel: t('approval.role_agreer' as any) });
@@ -3822,8 +3831,8 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       rvSteps.forEach((s) => out.push({ ...stepToInfo(s), roleLabel: t('approval.stage_reviewer' as any) }));
       return out;
     }
-    // claude 수정 (2026-11-13): System R(RS) — R 과 함께 생성되는 시스템 단계. 그 회차에 RS 가 없으면
-    // R 생략 회차·'Overlay만 변경' 단독·System R 도입 전에 R 이 생성된 회차이므로 '해당없음', R 도 아직 없으면 '대기'.
+    // claude 수정 (2026-12-07): System R(RS) — R 과 함께 생성되는 시스템 단계. 그 회차에 RS 가 없으면
+    // R 생략 회차·'Overlay만 변경' 단독 + EXISTING·System R 도입 전에 R 이 생성된 회차이므로 '해당없음', R 도 아직 없으면 '대기'.
     if (agent === 'RS') {
       if (isMapDeleteEdit || isAdiCdChange) return [{ status: 'na', label: t('approval.step_na') }];
       const rsSteps = allSteps.filter((s) => s.agent === 'RS' && (s.round ?? 1) === round);
@@ -3831,7 +3840,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       const roundHasLaterStage = allSteps.some(
         (s) => (s.round ?? 1) === round && ['R', 'P', 'J', 'O', 'E', 'RA', 'PA'].includes(s.agent)
       );
-      if (roundHasLaterStage || skipJStage) return [{ status: 'na', label: t('approval.step_na') }];
+      if (roundHasLaterStage || skipRStage) return [{ status: 'na', label: t('approval.step_na') }];
       return [{ status: 'waiting', label: t('approval.step_pending') }];
     }
     // P/E단계: 담당자(P/E, 검토중) + 검토자(PV/EV, 다중 지정 시)를 한 행에 함께 표시
