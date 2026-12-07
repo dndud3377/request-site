@@ -2583,6 +2583,48 @@ fired in pid=743 subscribers_here=0   (×4)  → s1·s2 수신 user_updated: 0
 
 ---
 
+## 5-9. 운영 backend 헬스체크가 DB 상태를 못 봄 (B-79) — ✅수정완료(2026-12-07)
+
+> 계기: 운영 헬스체크 점검 중 실측으로 확인. 사용자 결정 — **설정에서 `/api/health/` 만 HTTPS 리다이렉트 예외**로 둔다
+> (compose 헬스체크 명령은 2026-12-04 결정대로 운영 원본 그대로 유지).
+
+| ID | 문제(실측) | 위치 | 조치 | 결과 |
+|---|---|---|---|---|
+| B-79 | 운영 `SECURE_SSL_REDIRECT = True` 때문에 컨테이너 안 Docker healthcheck(`curl -f http://localhost:8000/api/health/`)가 뷰에 닿기 전에 `SecurityMiddleware` 에서 **301**(`https://localhost:8000/api/health/`)을 받는다. `curl -f` 는 3xx 를 실패로 보지 않아 **exit 0 → DB 가 죽어도 healthy**. 배포 3단계(`wait_healthy`)·`rollback.sh`·`docker ps` 가 gunicorn 응답 여부만 본다. 개발(`development.py`)은 리다이렉트가 없어 정상이었다 → 운영에서만 발생 | `config/settings/production.py` | `SECURE_REDIRECT_EXEMPT = [r'^api/health/$']`. 외부·nginx 경유 요청은 `health_check` 뷰가 계속 403(루프백 + `X-Forwarded-For` 없음만 허용, B-73) | DB 정상 **200** / DB 장애 **503 → unhealthy** |
+
+### 실측 (운영 설정 `config.settings.production` 으로 gunicorn 기동, `ALLOWED_HOSTS=localhost,127.0.0.1,…`)
+```
+##### 수정 전 — MySQL 다운(리스너 없는 포트) #####
+curl -f http://localhost:8000/api/health/            → exit=0          (healthy 로 판정)
+status=301 location=https://localhost:8000/api/health/
+X-Forwarded-Proto: https 를 붙여 뷰에 닿게 하면        → 503 {"status": "unhealthy", "db": "disconnected"}
+
+##### 수정 후 #####
+A) MySQL 다운
+healthcheck: curl -f http://localhost:8000/api/health/ →  exit=22
+  상태코드 /api/health/=503
+  다른 경로 /api/documents/=301 → https://localhost:8000/api/documents/
+  nginx 경유 흉내(X-Forwarded-For) /api/health/=403
+B) DB 정상(sqlite 대역)
+healthcheck: curl -f http://localhost:8000/api/health/ → {"status": "healthy", "db": "connected"} exit=0
+  상태코드 /api/health/=200
+  다른 경로 /api/documents/=301 → https://localhost:8000/api/documents/
+  nginx 경유 흉내(X-Forwarded-For) /api/health/=403
+```
+
+### 회귀 테스트 (`backend/api/tests.py`)
+- `HealthCheckBehindSslRedirectTest` 4건 — `config.settings.production` 의 **실제** `SECURE_REDIRECT_EXEMPT` 값을 읽어 `SECURE_SSL_REDIRECT=True` 와 함께 적용:
+  루프백 200 / DB 실패 503 / 다른 경로는 계속 301(https) / 외부·`X-Forwarded-For` 요청은 계속 403.
+  수정 전 코드에서 3건 실패 확인(`301 != 200`, `301 != 503`, `301 != 403`).
+- 기존 `HealthCheckAccessTest` 는 리다이렉트가 없는 설정에서 돌아 이 버그를 잡지 못했다.
+
+### 배포 후 달라지는 점
+- 새 색 backend 가 DB 에 붙지 못하면 이제 실제로 **unhealthy** → `deploy.sh` 가 멈추고 nginx 는 전환하지 않는다(의도한 동작).
+  그동안 통과하던 배포가 실패할 수 있다.
+- T-Q8 의 `docker exec <backend> python -c "import urllib.request as u; …"` 확인 명령도 이제 리다이렉트 대상이 아니다(이 urllib 명령 자체는 운영 설정에서 실행해 보지 않았다 — curl 로만 확인).
+
+---
+
 ## 6. 잠재 위험 (아직 버그로 터지지 않았지만 구조적으로 위험한 것)
 
 ### R-01 🔴 `additional_notes` 가 `TextField` — 도메인 데이터 전체가 스키마 없는 문자열
@@ -2735,6 +2777,7 @@ serializer 가 `requester_loginid` 를 이미 내려주므로 전부 그것으�
 - [x] B-02 비로그인 `POST /api/upload-image/` → **401/403**, `.svg` 업로드 → **400** ✅ 수정완료(2026-10-23, 자동 테스트 + nginx 연동)
 - [x] B-34 업로드 파일 URL 직접 접근 시 스크립트 **미실행** ✅ 수정완료(2026-10-23 — 비로그인 403, `.svg`/`.html` 404, nosniff·CSP sandbox)
 - [x] B-70~B-78 외부 PC 에서 무인증 `/api/users/events/` **401**, `/api/`·form-options·health **403**, `/admin/` **404**, Key 만으로 내부 API **403** ✅ 수정완료(2026-10-23, 자동 테스트 — 배포 후 T-Q8 로 실서버 확인)
+- [ ] B-79 운영 backend 컨테이너 안 `curl -f http://localhost:8000/api/health/` → **200** `{"status": "healthy", "db": "connected"}` (301 이면 실패). 자동 테스트·운영 설정 gunicorn 실측 완료(2026-12-07), 실서버 확인 전
 - [ ] B-35 `docker logs | grep '\[OIDC\]'` → 개인정보 **미출력**
 - [ ] B-41 `DJANGO_SECRET_KEY` 미설정 시 **기동 실패**
 
