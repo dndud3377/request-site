@@ -10,6 +10,9 @@ if not POST_APPROVER_LOGINID.strip():
     )
 
 SECURE_SSL_REDIRECT = True
+# claude 수정 (2026-12-07): B-79 — 컨테이너 안 Docker healthcheck(http://localhost:8000/api/health/)가 301 을 받아 DB 상태와 무관하게 healthy 로 보이던 문제.
+# health 만 HTTPS 리다이렉트에서 뺀다. 외부·nginx 경유 요청은 health_check 뷰가 계속 403 으로 막는다(루프백 + X-Forwarded-For 없음만 허용).
+SECURE_REDIRECT_EXEMPT = [r'^api/health/$']
 SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = True
