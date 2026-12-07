@@ -2279,6 +2279,32 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
   - **테스트**: `components/PagedDetailView.processTab.test.tsx` 6건(TE_P·MASTER·PL·TE_J 모두 기타 앞 공정 탭 + 결재 경로 8번 / 버튼·'없음' 표시 /
     전체 export 캡처에 공정 탭 포함 후 원래 탭 복귀). `utils/detailExport.exportAll.test.ts`(시트 순서 + 공정 시트 내용 1건 추가),
     `components/ExportAllButton.test.tsx`(`process` 필드) 갱신.
+- **(2026-12-07 후속) 공정 탭 Map Type**: 공정 탭의 '없음' 자리에 **Map Type** 항목을 넣었다. CLONE/EXISTING 은 의뢰서에서 Map Option 을
+  고를 수 없어(TSV 제외) 실제 MAP 에 어떤 옵션이 적용됐는지 알 수 없었다 — MapName.AAA5 를 사용자가 정한 키워드 규칙으로 읽어 Map Option 처럼 보여준다.
+  - **설정(.env, backend 재시작 필요)**: `MAP_TYPE_OPTION_KEYWORDS` = `키워드:번호,키워드:번호`(예 `XYZ:3,ABC:5`). 키워드 하나에 번호 하나,
+    번호는 1~11. `settings/base.py` 는 원문만 읽고 해석은 `api/map_type.py` `parse_keyword_rules` 가 한다 — 형식 오류·범위 밖·중복 키워드(뒤 항목)는
+    경고 로그 후 무시. 비우면 매칭 없음. `.env.example`·`.env.dev.example` 에 항목을 추가했다(`.env`·`.env.dev` 는 직접 값을 넣어야 한다).
+  - **매칭(`match_options`)**: AAA5 를 `|` 로 나눈 각 값이 키워드와 **정확히 같을 때만**(앞뒤 공백 무시·대소문자 무관) 그 번호. 부분 일치는 쓰지 않는다
+    (키워드 `1` 이 `12` 에 걸리지 않게 — 사용자 결정). System R 의 AAA5 검증(`check_map_options_aaa5`)과는 별개이며 그쪽은 바꾸지 않았다.
+  - **기록 시점(`capture_snapshot`)**: 3구역이 열리는 `_advance_to_parallel` 에서 **회차마다 한 번** 기록하고 이후 바꾸지 않는다(재상신 회차는 새로 기록).
+    일반·Only MAP(2구역 R·RV·RS 합의 완료 시), 'Overlay만 변경' 단독(PL 합의 직후), R 생략 재상신 회차가 모두 이 지점을 지난다.
+    MapName 행은 System R 과 같은 `find_map_name_entry(라인, 제품)`. **MAP 삭제·ADI CD 변경은 기록하지 않는다**(화면 '해당 없음').
+  - **행이 없을 때**: 일반·Only MAP 은 System R 이 행이 생길 때까지 RS 를 대기로 둬 3구역이 열리지 않는다(2026-12-07 재현 확인).
+    RS 가 없는 'Overlay만 변경' 단독·MASTER 의 RS 수동 합의·System R 도입 전 문서에서만 행 없이 3구역이 열릴 수 있고, 그때는
+    `status: no_entry`(화면 'MAP 정보 없음')로 기록하고 끝낸다 — 나중에 행이 생겨도 다시 채우지 않는다(사용자 결정 a).
+  - **저장**: `RequestDocument.map_type_snapshots` (JSONField, `null=True` — blue/green 배포 중 이전 코드의 INSERT 호환, 마이그레이션 `0072`)
+    = `{"<회차>": {status: matched|no_entry, aaa5, options: [번호], partid, captured_at}}`. 문서 응답에 읽기 전용으로 내려간다.
+  - **화면(`PagedDetailView` 공정 탭, `utils/mapType.ts`)**: 현재 회차(결재 단계의 가장 큰 회차) 기록을 보여준다 — 1~11번을 의뢰서 Map Option 과 같은
+    버튼 모양(읽기 전용)으로 모두 그리고 매칭된 번호만 강조, 아래에 기록 시각·AAA5 원본. 현재 회차 기록이 없으면 "3구역이 열리면 표시됩니다",
+    MAP 삭제·ADI CD 변경은 "해당 없음", 행 없음 기록은 "MAP 정보 없음". 지난 회차 값은 현재 회차 자리에 보여주지 않는다.
+  - **export**: `공정 (텍스트)` 시트가 `Map Type | <켜진 옵션 라벨 나열 / 없음 / 대기 / 해당 없음 / MAP 정보 없음>` 한 행이 됐다(개별·전체 export 공통).
+  - **모든 이력 확인**: 공정 탭은 detail 이력이 아니라 **기록이 있는 회차끼리**(회차 번호 순, `processRoundSnaps`) Map Type 값을 비교한다.
+    `TabHistorySpec.items` 가 회차 스냅샷도 받도록(`(d, r)`) 넓혔다 — 다른 탭은 `d` 만 쓰므로 동작이 같다.
+  - **i18n 신규 키(ko/en 동시)**: `request.map_type_title`·`map_type_pending`·`map_type_not_applicable`·`map_type_no_entry`·`map_type_captured`.
+  - **가이드 기능 키**: 추가하지 않았다(사용자 결정).
+  - **테스트**: 백엔드 `MapTypeSnapshotTest` 10건(규칙 해석·정확 일치·RS 판정/R 합의 각각으로 3구역 진입 시 기록·규칙 없음·'Overlay만 변경' 행 없음·
+    회차당 1회/새 회차·MAP 삭제/ADI 제외·NULL 컬럼·API 읽기 전용), 프론트 `PagedDetailView.processTab.test.tsx`(Map Type 6건 추가·기존 '없음' 검증 교체),
+    `detailExport.exportAll.test.ts`(공정 텍스트 시트 4건 추가·기존 '없음' 검증 교체).
 
 ---
 
