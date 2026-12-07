@@ -1973,8 +1973,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 # 발송된다. j_approved/o_approved 는 이미 round=current_round 로 스코프돼
                 # 있어, 반려 후 재상신으로 새 회차가 열려도 이전 회차의 J/O 합의 이력이
                 # 새 회차 판정에 섞이지 않는다.
-                if (agent in ('J', 'O') and j_approved and o_approved
-                        and self._is_r_zone_complete(document, current_round)):
+                # claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + EXISTING(skip_r_stage)은 R 이 없는 회차라 O 완료만으로 통보한다(사용자 결정)
+                r_done = self._is_r_zone_complete(document, current_round) or (
+                    document.skip_r_stage() and not ApprovalStep.objects.filter(
+                        document=document, round=current_round, agent__in=('R', 'RV', 'RS'),
+                    ).exists()
+                )
+                if agent in ('J', 'O') and j_approved and o_approved and r_done:
                     mailer.enqueue_notify_rjo_completed(document)
             if all_approved:
                 new_status = 'approved'
