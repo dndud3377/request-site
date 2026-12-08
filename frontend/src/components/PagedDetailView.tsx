@@ -4030,8 +4030,9 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 : <span style={appliedMapOptionMuted}>{t('request.value_none')}</span>}
             </div>
           )}
+        {/* claude 수정 (2026-12-08): AAA8 원본도 함께 표시(AAA8 이 없던 이전 기록은 '-') */}
         <div style={{ ...appliedMapOptionMuted, fontSize: '0.75rem', marginTop: 8 }}>
-          {t('request.applied_map_option_captured', { at: capturedAt, aaa5: snap.aaa5 || '-' })}
+          {t('request.applied_map_option_captured', { at: capturedAt, aaa5: snap.aaa5 || '-', aaa8: snap.aaa8 || '-' })}
         </div>
       </>
     );
