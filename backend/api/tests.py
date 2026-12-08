@@ -16431,9 +16431,11 @@ class AppliedMapOptionSnapshotTest(TestCase):
         snap = self._snapshots(doc)['1']
         self.assertEqual((snap['status'], snap['aaa5'], snap['options']), ('matched', 'abc', []))
 
+    # claude 수정 (2026-12-08): map_type EXISTING 으로 변경 — 2026-12-07 부터 'Overlay만 변경' 단독 + NEW·CLONE 은 R/RV + RS 를 거쳐
+    # PL 합의 직후 3구역이 열리지 않아 이 테스트가 실패했다(사용자 결정 1번)
     def test_overlay_only_without_row_records_no_entry(self):
-        """'Overlay만 변경' 단독은 2구역 없이 PL 합의 직후 3구역이 열린다 — 행이 없으면 '행 없음'으로 기록하고 끝낸다."""
-        doc = self._to_zone2(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY])
+        """'Overlay만 변경' 단독 + EXISTING 은 2구역 없이 PL 합의 직후 3구역이 열린다 — 행이 없으면 '행 없음'으로 기록하고 끝낸다."""
+        doc = self._to_zone2(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type='EXISTING')
         snap = self._snapshots(doc)['1']
         self.assertEqual((snap['status'], snap['aaa5'], snap['options']), ('no_entry', '', []))
         self._map('abc')
