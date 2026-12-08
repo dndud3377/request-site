@@ -356,7 +356,8 @@ def _write_step_if_changed(engine, table, df, key_cols, line=None, table_type=No
 PRODUCT_BARCODE_COLUMNS = [
     'n7mto_date', 'n7cancel_date', 'n7cancel_ok', 'n7c_layer_num', 'n7prod_code', 'n7barcode', 'n7material_spec',
 ]
-MAP_NAME_COLUMNS = ['lineid', 'partid', 'AAA1', 'AAA2', 'AAA3', 'AAA4', 'AAA5', 'AAA6']
+# claude 수정 (2026-12-08): AAA7·AAA8 추가 — AAA8 은 적용된 Map Option 키워드 매칭(api/applied_map_option.py), AAA7 은 저장만
+MAP_NAME_COLUMNS = ['lineid', 'partid', 'AAA1', 'AAA2', 'AAA3', 'AAA4', 'AAA5', 'AAA6', 'AAA7', 'AAA8']
 MAP_TABLE_COLUMNS = ['lineid', 'partid', 'm', 's']
 HOLIDAY_COLUMNS = ['date_name', 'isholiday', 'act_date']
 DESIGN_RULE_COLUMNS = ['process', 'design_rule']
@@ -704,14 +705,14 @@ def sync_form_options():
                 logger.error(_("[scheduler] 바코드-품목 동기화 실패: {e}").format(e=e), exc_info=True)
                 failures.append({'context': '-', 'target': '바코드-품목'})
 
-            # claude 수정 (2026-11-13): MAP 이름 조회·저장 컬럼에 AAA4·AAA5·AAA6 추가 — System R 검증 비교용
-            # (AAA4 ↔ 숫자 확인 값, AAA5 ↔ Map Option, AAA6 ↔ MAP 목적 CLONE). AAA5·AAA6 은 값이 없을 수 있어
+            # claude 수정 (2026-12-08): 조회 컬럼에 AAA7·AAA8 추가(적용된 Map Option 의 AAA8 매칭용, AAA7 은 저장만).
+            # AAA4·AAA5·AAA6(2026-11-13, System R 검증 비교용)처럼 AAA5~AAA8 은 값이 없을 수 있어
             # 조건에 넣지 않는다 — 비어 있어도 행을 그대로 불러와 NULL 로 저장한다.
             try:
                 lineid_list = list(LINE_TO_LINEID_MAP.values())
                 placeholders = ' OR '.join([f"lineid = '{lid}'" for lid in lineid_list])
                 query_mn = f"""
-                    SELECT DISTINCT lineid, partid, AAA1, AAA2, AAA3, AAA4, AAA5, AAA6
+                    SELECT DISTINCT lineid, partid, AAA1, AAA2, AAA3, AAA4, AAA5, AAA6, AAA7, AAA8
                     FROM X.Y
                     WHERE ({placeholders})
                       AND partid IS NOT NULL AND partid != ''
