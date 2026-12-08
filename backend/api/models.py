@@ -1996,6 +1996,9 @@ class MapName(models.Model):
     # claude 수정 (2026-11-13): AAA5(Map Option 번호 '1|2|3|4', 옵션 없으면 빈 값)·AAA6(CLONE 검증값, 빈 값 가능) — System R 검증 항목에 쓴다
     AAA5 = models.CharField(max_length=200, null=True, blank=True, verbose_name='AAA5')
     AAA6 = models.CharField(max_length=200, null=True, blank=True, verbose_name='AAA6')
+    # claude 수정 (2026-12-08): AAA7(숫자, 아직 쓰는 곳 없음)·AAA8(숫자 1개, 적용된 Map Option 키워드 매칭) 추가 — 빈 값 가능
+    AAA7 = models.CharField(max_length=200, null=True, blank=True, verbose_name='AAA7')
+    AAA8 = models.CharField(max_length=200, null=True, blank=True, verbose_name='AAA8')
     last_synced = models.DateTimeField(auto_now=True, verbose_name='동기화 시각')
 
     class Meta:
