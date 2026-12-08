@@ -20,4 +20,18 @@ class Migration(migrations.Migration):
                 verbose_name="적용된 Map Option 기록(회차별)",
             ),
         ),
+        migrations.AddField(
+            model_name="mapname",
+            name="AAA7",
+            field=models.CharField(
+                blank=True, max_length=200, null=True, verbose_name="AAA7"
+            ),
+        ),
+        migrations.AddField(
+            model_name="mapname",
+            name="AAA8",
+            field=models.CharField(
+                blank=True, max_length=200, null=True, verbose_name="AAA8"
+            ),
+        ),
     ]
