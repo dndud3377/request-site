@@ -8124,8 +8124,9 @@ class DcqSyncSkipUnchangedTest(TestCase):
     DDL = {
         'api_productbarcode': "n7mto_date TEXT, n7cancel_date TEXT, n7cancel_ok TEXT, n7c_layer_num TEXT, "
                               "n7prod_code TEXT, n7barcode TEXT, n7material_spec TEXT, last_synced TEXT",
+        # claude 수정 (2026-12-08): MapName 에 AAA7·AAA8 컬럼 추가 반영
         'api_mapname': "lineid TEXT, partid TEXT, AAA1 TEXT, AAA2 TEXT, AAA3 TEXT, AAA4 TEXT, AAA5 TEXT, "
-                       "AAA6 TEXT, last_synced TEXT",
+                       "AAA6 TEXT, AAA7 TEXT, AAA8 TEXT, last_synced TEXT",
         'api_maptable': "lineid TEXT, partid TEXT, m TEXT, s TEXT, last_synced TEXT",
         'api_holiday': "date_name TEXT, isholiday TEXT, act_date TEXT",
         'api_designrule': "process TEXT, design_rule TEXT, last_synced TEXT",
@@ -8193,12 +8194,13 @@ class DcqSyncSkipUnchangedTest(TestCase):
             'n7prod_code': prod, 'n7barcode': 'BC1', 'n7material_spec': np.nan,
         }])
 
+    # claude 수정 (2026-12-08): 외부 DB 조회 결과에 AAA7·AAA8(숫자, 빈 값 가능) 추가
     def _map_name(self, aaa4='1'):
         import numpy as np
         import pandas as pd
         return lambda *a: pd.DataFrame([{
             'lineid': 'L', 'partid': 'P1', 'AAA1': 'x', 'AAA2': None, 'AAA3': 'z', 'AAA4': aaa4,
-            'AAA5': None, 'AAA6': np.nan,
+            'AAA5': None, 'AAA6': np.nan, 'AAA7': 7, 'AAA8': np.nan,
         }])
 
     def _map_table(self, m='M1'):
@@ -14669,7 +14671,7 @@ class SyncFormOptionsSystemRHookTest(TestCase):
         _, hook = self._run(reject_side_effect=RuntimeError('boom'))
         hook.assert_called_once_with()
 
-    # claude 수정 (2026-11-13): AAA5·AAA6 조회·저장 — 값이 비어 있어도 행을 그대로 저장한다
+    # claude 수정 (2026-12-08): AAA5~AAA8 조회·저장 — 값이 비어 있어도 행을 그대로 저장한다(AAA7·AAA8 추가)
     def test_map_name_query_and_store_include_aaa5_aaa6_even_when_blank(self):
         import contextlib
         import numpy as np
@@ -14677,9 +14679,9 @@ class SyncFormOptionsSystemRHookTest(TestCase):
         from . import scheduler
         rows = pd.DataFrame([
             {'lineid': 'aaaaa', 'partid': 'P1_01', 'AAA1': 'x', 'AAA2': 'y', 'AAA3': 'z', 'AAA4': '1',
-             'AAA5': '1|2|3|4', 'AAA6': 'SRC'},
+             'AAA5': '1|2|3|4', 'AAA6': 'SRC', 'AAA7': '7', 'AAA8': '03'},
             {'lineid': 'aaaaa', 'partid': 'P2_01', 'AAA1': None, 'AAA2': None, 'AAA3': None, 'AAA4': None,
-             'AAA5': None, 'AAA6': np.nan},
+             'AAA5': None, 'AAA6': np.nan, 'AAA7': None, 'AAA8': np.nan},
         ])
         queries, stored = [], {}
 
@@ -14700,13 +14702,16 @@ class SyncFormOptionsSystemRHookTest(TestCase):
             scheduler.sync_form_options()
 
         map_name_query = next(q for q in queries if 'lineid, partid, AAA1' in q)
-        self.assertIn('AAA1, AAA2, AAA3, AAA4, AAA5, AAA6', map_name_query)
+        self.assertIn('AAA1, AAA2, AAA3, AAA4, AAA5, AAA6, AAA7, AAA8', map_name_query)
         self.assertNotIn('AAA5 IS NOT NULL', map_name_query)
         self.assertNotIn('AAA6 IS NOT NULL', map_name_query)
+        self.assertNotIn('AAA7 IS NOT NULL', map_name_query)
+        self.assertNotIn('AAA8 IS NOT NULL', map_name_query)
         df = stored['api_mapname']
-        self.assertEqual(list(df.columns), ['lineid', 'partid', 'AAA1', 'AAA2', 'AAA3', 'AAA4', 'AAA5', 'AAA6', 'last_synced'])
-        self.assertEqual(len(df), 2, '빈 AAA5·AAA6 행도 버리지 않는다')
-        self.assertTrue(pd.isna(df.iloc[1]['AAA5']) and pd.isna(df.iloc[1]['AAA6']))
+        self.assertEqual(list(df.columns), ['lineid', 'partid', 'AAA1', 'AAA2', 'AAA3', 'AAA4', 'AAA5', 'AAA6',
+                                            'AAA7', 'AAA8', 'last_synced'])
+        self.assertEqual(len(df), 2, '빈 AAA5~AAA8 행도 버리지 않는다')
+        self.assertTrue(all(pd.isna(df.iloc[1][c]) for c in ('AAA5', 'AAA6', 'AAA7', 'AAA8')))
         failed_targets = {f['target'] for call in alert.call_args_list for f in call.args[1]}
         self.assertNotIn('MAP 이름', failed_targets)
 
@@ -16484,3 +16489,59 @@ class AppliedMapOptionSnapshotTest(TestCase):
         self.assertEqual(data['applied_map_option_snapshots']['1']['options'], [3])
         self.client.patch(f'/api/documents/{doc.id}/', {'applied_map_option_snapshots': {}}, format='json')
         self.assertEqual(self._snapshots(doc)['1']['options'], [3], '클라이언트가 보낸 값으로 바뀌지 않는다')
+
+    # ----- (2026-12-08) AAA8 — 같은 키워드 규칙, 숫자 비교, AAA5 결과와 합집합 -----
+
+    # claude 수정 (2026-12-08): AAA8 매칭(숫자 비교 '03' = '3' = '3.0')·AAA5 합집합·원본 기록 검증 추가
+    def test_match_aaa8_numeric_and_text(self):
+        from .applied_map_option import match_aaa8
+        rules = {'ABC': 3, '1': 2, '2': 9}
+        self.assertEqual(match_aaa8('1', rules), [2])
+        self.assertEqual(match_aaa8('01', rules), [2], "'01' 은 '1' 과 같다")
+        self.assertEqual(match_aaa8(' 2.0 ', rules), [9], "외부 DB 숫자 컬럼의 '2.0' 은 '2' 와 같다")
+        self.assertEqual(match_aaa8('12', rules), [], '부분 일치하지 않는다')
+        self.assertEqual(match_aaa8('2.5', rules), [], '정수가 아닌 숫자는 숫자 비교하지 않는다')
+        self.assertEqual(match_aaa8('abc', rules), [3], '숫자가 아니면 대소문자 무관 정확 일치')
+        self.assertEqual(match_aaa8('', rules), [])
+        self.assertEqual(match_aaa8(None, rules), [])
+        self.assertEqual(match_aaa8('3', {'03': 5}), [5], '키워드 쪽 앞자리 0 도 무시한다')
+
+    def test_aaa8_union_with_aaa5(self):
+        """AAA5 'abc'(3번) + AAA8 '02'(9번) = [3, 9]. 원본은 둘 다 기록한다."""
+        self._map('abc', AAA8='02')
+        doc = self._to_zone2()
+        self._judge()
+        self._approve_r(doc)
+        snap = self._snapshots(doc)['1']
+        self.assertEqual((snap['aaa5'], snap['aaa8'], snap['options']), ('abc', '02', [3, 9]))
+
+    def test_aaa8_only_and_duplicate_with_aaa5(self):
+        """AAA5 가 비어도 AAA8 만으로 기록되고, 같은 번호가 양쪽에서 나와도 한 번만 남는다."""
+        from .applied_map_option import capture_snapshot
+        row = self._map(None, AAA8='1')
+        doc = self._to_zone2()
+        capture_snapshot(doc, 1)
+        self.assertEqual(self._snapshots(doc)['1']['options'], [2])
+        row.AAA5 = '1'
+        row.save()
+        capture_snapshot(doc, 2)
+        self.assertEqual(self._snapshots(doc)['2']['options'], [2])
+
+    def test_aaa8_null_or_unmatched(self):
+        from .applied_map_option import capture_snapshot
+        row = self._map('abc')
+        doc = self._to_zone2()
+        capture_snapshot(doc, 1)
+        snap = self._snapshots(doc)['1']
+        self.assertEqual((snap['aaa8'], snap['options']), ('', [3]), 'AAA8 NULL 은 빈 값')
+        row.AAA8 = '7'
+        row.save()
+        capture_snapshot(doc, 2)
+        snap = self._snapshots(doc)['2']
+        self.assertEqual((snap['aaa8'], snap['options']), ('7', [3]), '규칙에 없는 AAA8 은 번호를 더하지 않는다')
+
+    def test_no_entry_records_empty_aaa8(self):
+        """'Overlay만 변경' 단독 + EXISTING 은 R 없이 PL 합의 직후 3구역 — 행이 없으면 aaa8 도 빈 값으로 기록한다."""
+        doc = self._to_zone2(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type='EXISTING')
+        snap = self._snapshots(doc)['1']
+        self.assertEqual((snap['status'], snap['aaa8']), ('no_entry', ''))
