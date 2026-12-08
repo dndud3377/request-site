@@ -6,12 +6,15 @@ MapName.AAA5 를 환경변수 APPLIED_MAP_OPTION_KEYWORDS('키워드:번호,…'
 
 - 매칭: AAA5 를 '|' 로 나눈 각 값이 키워드와 **정확히** 같을 때만(대소문자 무관) 그 번호로 본다.
   부분 일치는 쓰지 않는다 — 키워드 '1' 이 '12' 에 걸리는 일을 막는다(사용자 결정 2026-12-07).
+- claude 수정 (2026-12-08): MapName.AAA8(숫자 1개)도 같은 키워드 규칙으로 매칭해 AAA5 결과와 합집합으로 기록한다 — 특정 옵션 정보가
+  AAA8 에 따로 들어온다. AAA8 은 숫자로 비교한다('03' = '3' = '3.0'). AAA5 매칭 방식은 바꾸지 않았다.
 - 시점: 회차마다 한 번만 기록하고 이후에는 바꾸지 않는다. 그때 MapName 행이 없으면 '행 없음'으로 기록하고 끝낸다
   (일반·Only MAP 은 System R 이 행이 생길 때까지 2구역을 막으므로 실제로는 'Overlay만 변경' 단독·MASTER 의 RS 수동 합의에서만 생긴다).
 - MAP 삭제·ADI CD 변경 문서는 기록하지 않는다(화면 '해당 없음').
 상세는 docs/APPROVAL.md '공정 탭 적용된 Map Option' 절.
 """
 import logging
+import re
 
 from django.conf import settings
 from django.utils import timezone
@@ -28,6 +31,9 @@ RULE_SEPARATOR = ','
 KEYWORD_NUMBER_SEPARATOR = ':'
 # AAA5 저장 형식 '값|값|값' 의 구분자
 AAA5_SEPARATOR = '|'
+# claude 수정 (2026-12-08): AAA8 숫자 비교용 — 정수 또는 '.0' 으로 끝나는 값(외부 DB 숫자 컬럼이 NULL 섞이면 3.0 으로 올 수 있다)
+INTEGER_LIKE_PATTERN = re.compile(r'^\d+(?:\.0+)?$')
+DECIMAL_POINT = '.'
 
 # 회차 기록의 status — 프론트 types/index.ts MAP_TYPE_STATUS_* 와 같아야 한다
 STATUS_MATCHED = 'matched'
@@ -71,6 +77,33 @@ def match_options(aaa5, rules):
     return sorted({rules[token] for token in tokens if token in rules})
 
 
+# claude 수정 (2026-12-08): AAA8 매칭 추가 — 값 1개를 숫자로 비교한다(앞자리 0·'.0' 무시)
+def _integer_key(value):
+    """'03'·'3'·'3.0' → '3'. 정수 형태가 아니면 None."""
+    text = str(value).strip()
+    if not INTEGER_LIKE_PATTERN.match(text):
+        return None
+    return str(int(text.split(DECIMAL_POINT, 1)[0]))
+
+
+def match_aaa8(aaa8, rules):
+    """AAA8(값 1개)이 규칙의 키워드와 같으면 그 Map Option 번호 목록(오름차순)을 돌려준다.
+
+    둘 다 정수 형태면 숫자로 비교하고('03' = '3' = '3.0'), 아니면 AAA5 처럼 대소문자 무관 정확 일치로 비교한다.
+    """
+    if aaa8 is None:
+        return []
+    token = str(aaa8).strip()
+    if not token:
+        return []
+    token_key = _integer_key(token)
+    matched = set()
+    for keyword, number in rules.items():
+        if keyword == token.upper() or (token_key is not None and _integer_key(keyword) == token_key):
+            matched.add(number)
+    return sorted(matched)
+
+
 def is_applicable(document):
     """적용된 Map Option 을 기록하는 문서 유형인가 — MAP 삭제·ADI CD 변경은 3구역 시점 기록이 없다."""
     return not (document.is_map_delete_edit() or document.is_adi_cd_change())
@@ -92,14 +125,17 @@ def capture_snapshot(document, round_no):
     captured_at = timezone.now().isoformat()
     if entry is None:
         snapshot = {
-            'status': STATUS_NO_ENTRY, 'aaa5': '', 'options': [], 'partid': '', 'captured_at': captured_at,
+            'status': STATUS_NO_ENTRY, 'aaa5': '', 'aaa8': '', 'options': [], 'partid': '', 'captured_at': captured_at,
         }
     else:
+        # claude 수정 (2026-12-08): options = AAA5 매칭 ∪ AAA8 매칭, AAA8 원본도 남긴다
         rules = parse_keyword_rules(getattr(settings, 'APPLIED_MAP_OPTION_KEYWORDS', ''))
+        options = set(match_options(entry.AAA5, rules)) | set(match_aaa8(entry.AAA8, rules))
         snapshot = {
             'status': STATUS_MATCHED,
             'aaa5': '' if entry.AAA5 is None else str(entry.AAA5),
-            'options': match_options(entry.AAA5, rules),
+            'aaa8': '' if entry.AAA8 is None else str(entry.AAA8),
+            'options': sorted(options),
             'partid': entry.partid,
             'captured_at': captured_at,
         }

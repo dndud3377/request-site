@@ -265,6 +265,9 @@ export interface AppliedMapOptionSnapshot {
   status: AppliedMapOptionSnapshotStatus;
   /** 기록 당시 AAA5 원본 */
   aaa5: string;
+  // claude 수정 (2026-12-08): AAA8(숫자 1개)도 같은 키워드 규칙으로 매칭해 options 에 합집합으로 들어간다 — 이전 기록에는 없어 선택 필드
+  /** 기록 당시 AAA8 원본 */
+  aaa8?: string;
   /** 키워드 규칙으로 매칭된 Map Option 번호(1~11, 오름차순) */
   options: number[];
   partid: string;

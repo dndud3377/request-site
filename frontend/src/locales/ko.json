@@ -153,7 +153,7 @@
     "applied_map_option_pending": "3구역이 열리면(2구역 합의 완료 시) 표시됩니다",
     "applied_map_option_not_applicable": "해당 없음 (MAP 삭제·ADI CD 변경)",
     "applied_map_option_no_entry": "MAP 정보 없음 (3구역 진입 시 제품 행이 없었습니다)",
-    "applied_map_option_captured": "{{at}} 기록 · AAA5: {{aaa5}}",
+    "applied_map_option_captured": "{{at}} 기록 · AAA5: {{aaa5}} · AAA8: {{aaa8}}",
     "section_etc": "기타",
     "etc_section_map": "MAP",
     "tab_adi_cd_not_applicable": "ADI CD 변경 요청은 MAP 정보를 작성하지 않습니다.",

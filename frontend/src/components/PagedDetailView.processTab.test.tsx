@@ -81,8 +81,9 @@ describe("상세 보기 — '공정' 탭", () => {
 });
 
 // ===== 공정 탭 적용된 Map Option =====
-const snap = (options: number[], status = 'matched', aaa5 = 'XYZ|12') => ({
-  status, aaa5, options, partid: 'PROD-1_01', captured_at: '2026-12-07T01:00:00Z',
+// claude 수정 (2026-12-08): AAA8 원본(선택) 추가 — 생략하면 AAA8 이 없던 이전 기록과 같다
+const snap = (options: number[], status = 'matched', aaa5 = 'XYZ|12', aaa8?: string) => ({
+  status, aaa5, ...(aaa8 === undefined ? {} : { aaa8 }), options, partid: 'PROD-1_01', captured_at: '2026-12-07T01:00:00Z',
 });
 const withAppliedMapOption = (over: Record<string, unknown>, purpose = '신규'): RequestDocument => ({
   ...baseDoc,
@@ -111,6 +112,16 @@ describe("상세 보기 — '공정' 탭 적용된 Map Option", () => {
     expect(appliedBox(container)).not.toContain('1번');
     expect(appliedBox(container)).not.toContain(i18n.t('request.value_none'));
     expect(container.querySelector('[data-testid="process-applied-map-option"]')?.textContent).toContain('AAA5: XYZ|12');
+    expect(appliedBox(container)).toContain('AAA8: -');
+  });
+
+  it('AAA8 원본이 기록돼 있으면 AAA5 원본과 함께 보인다', () => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([3, 9], 'matched', 'XYZ', '03') } });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(shownOptions(container)).toEqual(['3', '9']);
+    expect(appliedBox(container)).toContain('AAA5: XYZ');
+    expect(appliedBox(container)).toContain('AAA8: 03');
   });
 
   it('기록은 있지만 매칭된 번호가 없으면 MAP 정보 탭처럼 없음', () => {
