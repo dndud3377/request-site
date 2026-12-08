@@ -2319,6 +2319,19 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
     `TabHistorySpec.items` 가 회차 스냅샷도 받도록(`(d, r)`) 넓혔다 — 다른 탭은 `d` 만 쓰므로 동작이 같다.
   - **i18n 신규 키(ko/en 동시)**: `request.applied_map_option_title`(ko '적용된 Map Option' / en 'Applied Map Option')·`applied_map_option_pending`·`applied_map_option_not_applicable`·`applied_map_option_no_entry`·`applied_map_option_captured`.
   - **가이드 기능 키**: 추가하지 않았다(사용자 결정).
+  - **(2026-12-08) AAA8 매칭 추가**: 특정 옵션 정보가 외부 MAP 이름 테이블의 **AAA8** 컬럼(숫자 1개)으로 따로 들어온다(사용자 설명).
+    - **컬럼**: `MapName` 에 `AAA7`·`AAA8`(`CharField(200)`, null 허용) 추가 — 미배포 마이그레이션 `0072` 에 함께 넣었다(사용자 결정, 0073 을 만들지 않음).
+      스케줄러 MAP 이름 동기화(`MAP_NAME_COLUMNS`·외부 DB SELECT)에 두 컬럼을 더했고, AAA5·AAA6 처럼 WHERE 조건에는 넣지 않는다(빈 값도 NULL 로 저장).
+      **AAA7 은 저장만** 하고 쓰는 곳이 없다.
+    - **매칭(`match_aaa8`)**: 같은 `APPLIED_MAP_OPTION_KEYWORDS` 규칙을 쓴다(별도 환경변수 없음 — 사용자 결정 b). AAA8 과 키워드가 둘 다 정수 형태면
+      **숫자로 비교**한다(`03` = `3` = `3.0` — 외부 숫자 컬럼에 NULL 이 섞이면 `3.0` 으로 올 수 있다). 정수 형태가 아니면 AAA5 처럼 대소문자 무관 정확 일치.
+      AAA5 매칭(`match_options`)은 바꾸지 않았다(앞자리 0 무시 없음).
+    - **기록**: `options` = AAA5 매칭 ∪ AAA8 매칭(오름차순·중복 없음). 기록에 `aaa8` 원본을 더했다(행 없음 기록은 `''`). 이미 기록된 회차는 다시 계산하지 않는다
+      — 배포 후 새로 3구역이 열리는 회차부터 반영된다(사용자 확인).
+    - **화면**: 공정 탭 기록 시각 줄이 `<시각> 기록 · AAA5: <원본> · AAA8: <원본>` 이 됐다(i18n `request.applied_map_option_captured` ko/en 문구 변경). AAA8 이 없던 이전 기록은 `-`.
+      export·'모든 이력 확인'은 옵션 라벨만 쓰므로 바뀌지 않는다. System R 의 AAA5 검증(`check_map_options_aaa5`)도 바꾸지 않았다.
+    - **테스트**: `AppliedMapOptionSnapshotTest` 5건 추가(숫자·문자 매칭, AAA5 합집합, AAA8 단독·중복, NULL·규칙 밖 값, 행 없음 aaa8 빈 값),
+      `DcqSyncSkipUnchangedTest`·`SyncFormOptionsSystemRHookTest` 의 MapName 컬럼에 AAA7·AAA8 반영, 프론트 `PagedDetailView.processTab.test.tsx` 1건 추가(AAA8 원본 표시)·기존 1건에 `AAA8: -` 검증.
   - **테스트**: 백엔드 `AppliedMapOptionSnapshotTest` 10건(규칙 해석·정확 일치·RS 판정/R 합의 각각으로 3구역 진입 시 기록·규칙 없음·'Overlay만 변경' 행 없음·
     회차당 1회/새 회차·MAP 삭제/ADI 제외·NULL 컬럼·API 읽기 전용), 프론트 `PagedDetailView.processTab.test.tsx`(적용된 Map Option 7건 추가 — 적용된 번호만 표시·0개면 없음 포함·기존 '없음' 검증 교체),
     `detailExport.exportAll.test.ts`(공정 텍스트 시트 4건 추가·기존 '없음' 검증 교체).
