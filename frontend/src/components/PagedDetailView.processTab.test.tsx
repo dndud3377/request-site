@@ -4,6 +4,8 @@
  * - 결재 경로 탭 번호가 결재 현황 투어(ApprovalPage TOUR_PAGE_IDX.route = 8)와 맞는다
  * - 공정 탭에 export·'모든 이력 확인' 버튼과 '없음' 문구가 있다
  * - 전체 export 캡처(captureAllScreenshots)가 공정 탭도 캡처해 process 로 돌려준다
+ * claude 수정 (2026-12-07): 공정 탭 적용된 Map Option — '없음' 자리에 적용된 Map Option(현재 회차 기록·적용된 번호만 태그·0개면 없음·대기/해당 없음/행 없음)과
+ *   '모든 이력 확인'의 회차별 적용된 Map Option 비교를 확인한다.
  */
 import React, { createRef, useState } from 'react';
 import { render, act, fireEvent, screen } from '@testing-library/react';
@@ -19,7 +21,7 @@ jest.mock('html2canvas', () => jest.fn());
 const TOUR_ROUTE_PAGE_IDX = 8;
 const TAB_BAR_SELECTOR = '[data-tour="detail-tabs"]';
 
-const doc = {
+const baseDoc = {
   id: 1, title: 'process-tab-doc', requester_name: '이의뢰', requester_email: 'req@company.com',
   requester_department: 'dept', product_name: 'PROD-1', reference_materials: '',
   additional_notes: JSON.stringify({ detail: { request_purpose: '신규', map_type: 'NEW', only_prodc: 'No' }, history: [] }),
@@ -29,7 +31,7 @@ const doc = {
 
 let currentPageIdx = -1;
 
-const Harness = React.forwardRef<PagedDetailViewHandle, { role: UserRole; startIdx?: number }>(({ role, startIdx = 0 }, ref) => {
+const Harness = React.forwardRef<PagedDetailViewHandle, { role: UserRole; startIdx?: number; doc?: RequestDocument }>(({ role, startIdx = 0, doc = baseDoc }, ref) => {
   const [pageIdx, setPageIdx] = useState(startIdx);
   currentPageIdx = pageIdx;
   return <PagedDetailView ref={ref} doc={doc} role={role} pageIdx={pageIdx} setPageIdx={setPageIdx} />;
@@ -51,14 +53,13 @@ describe("상세 보기 — '공정' 탭", () => {
     expect(labels.indexOf(i18n.t('approval.tab_route'))).toBe(TOUR_ROUTE_PAGE_IDX);
   });
 
-  it("공정 탭을 누르면 export·'모든 이력 확인' 버튼과 '없음' 문구가 보인다", () => {
+  it("공정 탭을 누르면 export·'모든 이력 확인' 버튼과 적용된 Map Option(기록 전이면 대기 문구)이 보인다", () => {
     const { container } = render(<Harness role="TE_P" />);
-    const processTab = Array.from(container.querySelectorAll(`${TAB_BAR_SELECTOR} > button`))
-      .find((b) => b.textContent === i18n.t('request.section_process')) as HTMLElement;
-    fireEvent.click(processTab);
+    openProcessTab(container);
     expect(screen.getByText(`📊 ${i18n.t('request.export_btn')}`)).toBeTruthy();
     expect(screen.getByText(`🕘 ${i18n.t('request.all_history_btn')}`)).toBeTruthy();
-    expect(screen.getByText(i18n.t('request.value_none'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('request.applied_map_option_title'))).toBeTruthy();
+    expect(screen.getByText(i18n.t('request.applied_map_option_pending'))).toBeTruthy();
   });
 
   it('전체 export 캡처가 공정 탭도 캡처하고 원래 탭으로 돌아온다', async () => {
@@ -76,5 +77,84 @@ describe("상세 보기 — '공정' 탭", () => {
     expect(capturedTexts.some((txt) => txt.startsWith(i18n.t('request.section_process')))).toBe(true);
     expect(shots).toHaveProperty('process');
     expect(currentPageIdx).toBe(2);
+  });
+});
+
+// ===== 공정 탭 적용된 Map Option =====
+const snap = (options: number[], status = 'matched', aaa5 = 'XYZ|12') => ({
+  status, aaa5, options, partid: 'PROD-1_01', captured_at: '2026-12-07T01:00:00Z',
+});
+const withAppliedMapOption = (over: Record<string, unknown>, purpose = '신규'): RequestDocument => ({
+  ...baseDoc,
+  additional_notes: JSON.stringify({ detail: { request_purpose: purpose, map_type: 'CLONE', only_prodc: 'No' }, history: [] }),
+  ...over,
+} as unknown as RequestDocument);
+
+function openProcessTab(container: HTMLElement): void {
+  const processTab = Array.from(container.querySelectorAll(`${TAB_BAR_SELECTOR} > button`))
+    .find((b) => b.textContent === i18n.t('request.section_process')) as HTMLElement;
+  fireEvent.click(processTab);
+}
+/** 화면에 그려진 적용된 Map Option 번호 — 적용되지 않은 번호는 그리지 않는다 */
+const shownOptions = (container: HTMLElement): string[] =>
+  Array.from(container.querySelectorAll('[data-applied-map-option]')).map((el) => el.getAttribute('data-applied-map-option') ?? '');
+const appliedBox = (container: HTMLElement): string =>
+  container.querySelector('[data-testid="process-applied-map-option"]')?.textContent ?? '';
+
+describe("상세 보기 — '공정' 탭 적용된 Map Option", () => {
+  it('현재 회차 기록이 있으면 적용된 번호만 태그로 보이고, 적용되지 않은 번호는 그리지 않는다', () => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([3, 9]) } });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(shownOptions(container)).toEqual(['3', '9']);
+    expect(appliedBox(container)).toContain('3번');
+    expect(appliedBox(container)).not.toContain('1번');
+    expect(appliedBox(container)).not.toContain(i18n.t('request.value_none'));
+    expect(container.querySelector('[data-testid="process-applied-map-option"]')?.textContent).toContain('AAA5: XYZ|12');
+  });
+
+  it('기록은 있지만 매칭된 번호가 없으면 MAP 정보 탭처럼 없음', () => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([]) } });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(shownOptions(container)).toEqual([]);
+    expect(appliedBox(container)).toContain(i18n.t('request.value_none'));
+  });
+
+  it('현재 회차(가장 큰 결재 회차)의 기록이 아직 없으면 지난 회차 기록이 있어도 대기 문구', () => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }, { agent: 'PL', round: 2 }], applied_map_option_snapshots: { 1: snap([3]) } });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(shownOptions(container)).toEqual([]);
+    expect(screen.getByText(i18n.t('request.applied_map_option_pending'))).toBeTruthy();
+  });
+
+  it('3구역 진입 시 행이 없었으면 MAP 정보 없음, 번호 버튼은 그리지 않는다', () => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([], 'no_entry', '') } });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(container.querySelectorAll('[data-applied-map-option]')).toHaveLength(0);
+    expect(screen.getByText(i18n.t('request.applied_map_option_no_entry'))).toBeTruthy();
+  });
+
+  it.each(['MAP 삭제', 'ADI CD 변경'])('%s 문서는 해당 없음', (purpose) => {
+    const { container } = render(<Harness role="TE_P" doc={withAppliedMapOption({}, purpose)} />);
+    openProcessTab(container);
+    expect(screen.getByText(i18n.t('request.applied_map_option_not_applicable'))).toBeTruthy();
+  });
+
+  it("'모든 이력 확인'은 기록이 있는 회차끼리 적용된 Map Option 을 비교한다", () => {
+    const doc = withAppliedMapOption({
+      approval_steps: [{ agent: 'P', round: 1 }, { agent: 'P', round: 2 }],
+      applied_map_option_snapshots: { 2: snap([1, 3]), 1: snap([3]) },
+    });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    fireEvent.click(screen.getByText(`🕘 ${i18n.t('request.all_history_btn')}`));
+    const modalText = document.body.textContent ?? '';
+    expect(modalText).toContain(i18n.t('request.round_submit_label', { n: 1 }));
+    expect(modalText).toContain(i18n.t('request.round_submit_label', { n: 2 }));
+    expect(modalText).toContain('3번');
+    expect(modalText).toContain('1번, 3번');
   });
 });

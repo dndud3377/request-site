@@ -16308,3 +16308,179 @@ class PostApproverSplitMigrationTest(TestCase):
         self.mig.forwards(self._apps(), None)
         step.refresh_from_db()
         self.assertEqual(step.agent, 'RA')
+
+
+# claude 수정 (2026-12-07): 상세 '공정' 탭 '적용된 Map Option' — 키워드 규칙 해석·정확 일치 매칭·3구역 진입 시 회차별 1회 기록
+@override_settings(POST_APPROVER_LOGINID='mt_fixed', APPLIED_MAP_OPTION_KEYWORDS='abc:3, 1:2, 2:9')
+class AppliedMapOptionSnapshotTest(TestCase):
+    """규칙: docs/APPROVAL.md '공정 탭 적용된 Map Option' 절. AAA5 를 '|' 로 나눈 값이 키워드와 정확히 같을 때만(대소문자 무관)
+    그 번호로 보고, 3구역이 열리는 시점에 회차마다 한 번 기록한다. MAP 삭제·ADI CD 변경은 기록하지 않는다."""
+
+    LINE = '라인1'
+    PRODUCT = 'ABCD1234'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from .models import MapName
+        from .utils import LINE_TO_LINEID_MAP
+        self.client = APIClient()
+        self.MapName = MapName
+        self.lineid = LINE_TO_LINEID_MAP[self.LINE]
+        self.author = UserProfile.objects.create(loginid='mt_author', mail='mt_a@c.com', role='NONE', username='의뢰자')
+        self.pl = UserProfile.objects.create(loginid='mt_pl', mail='mt_pl@c.com', role='PL', username='지정PL')
+        self.r_user = UserProfile.objects.create(loginid='mt_r', mail='mt_r@c.com', role='TE_R', username='R담당')
+        UserProfile.objects.create(loginid='mt_fixed', mail='mt_f@c.com', role='TE_R', username='고정후결')
+        self.master = UserProfile.objects.create(loginid='mt_m', mail='mt_m@c.com', role='MASTER', username='마스터')
+
+    # ----- 헬퍼 -----
+
+    def _map(self, aaa5, **fields):
+        """System R 이 합의하는 MapName 행(CLONE: AAA6 있음·4번 없음, 숫자 확인 미해당)."""
+        fields.setdefault('AAA6', 'SRC')
+        return self.MapName.objects.create(lineid=self.lineid, partid=f'{self.PRODUCT}_01', AAA5=aaa5, **fields)
+
+    def _post(self, user, doc, path, data=None, expect=200):
+        self.client.force_authenticate(user=user)
+        r = self.client.post(f'/api/documents/{doc.id}/{path}/', data or {}, format='json')
+        self.assertEqual(r.status_code, expect, r.content)
+        return r
+
+    def _to_zone2(self, **extra):
+        """실제 API 로 상신 → PL 합의까지 진행한다(일반·Only MAP 은 2구역, 'Overlay만 변경' 단독은 곧바로 3구역)."""
+        detail = {'line': self.LINE, 'partid_selection': self.PRODUCT, 'num_check': '해당 없음', 'map_type': 'CLONE'}
+        detail.update(extra)
+        doc = RequestDocument.objects.create(
+            title='mt-doc', requester=self.author, requester_name='의뢰자', requester_email='mt_a@c.com',
+            requester_department='d', product_name=self.PRODUCT, status='draft',
+            additional_notes=json.dumps({'detail': detail, 'jayerRows': []}),
+        )
+        self._post(self.author, doc, 'submit', {'designated_pl_loginid': self.pl.loginid})
+        self._post(self.pl, doc, 'peer-approve')
+        return doc
+
+    def _approve_r(self, doc):
+        self._post(self.r_user, doc, 'assign-step',
+                   {'agent': 'R', 'assignee_loginid': self.r_user.loginid, 'assignee_name': 'R담당'})
+        self._post(self.r_user, doc, 'approve-step', {'agent': 'R'})
+
+    def _judge(self):
+        from . import system_r
+        return system_r.judge_pending()
+
+    def _snapshots(self, doc):
+        doc.refresh_from_db()
+        return doc.applied_map_option_snapshots or {}
+
+    # ----- 규칙 해석·매칭 -----
+
+    def test_parse_keyword_rules(self):
+        from .applied_map_option import parse_keyword_rules
+        self.assertEqual(parse_keyword_rules(' xyz:3 , Abc:11 ,,  '), {'XYZ': 3, 'ABC': 11})
+        self.assertEqual(parse_keyword_rules(''), {})
+        self.assertEqual(parse_keyword_rules(None), {})
+        with self.assertLogs('api.applied_map_option', level='WARNING') as logs:
+            rules = parse_keyword_rules('A:0,B:12,C:x,D,:4,E:5,e:6,F:1')
+        self.assertEqual(rules, {'E': 5, 'F': 1}, '범위 밖·숫자 아님·형식 오류·중복(뒤 항목)은 무시한다')
+        self.assertEqual(len(logs.output), 6)
+
+    def test_match_options_exact_token_case_insensitive(self):
+        from .applied_map_option import match_options
+        rules = {'ABC': 3, '1': 2, '2': 9}
+        self.assertEqual(match_options('abc|12', rules), [3], "'1'·'2' 는 '12' 에 부분 일치하지 않는다")
+        self.assertEqual(match_options(' 1 | ABC |1', rules), [2, 3])
+        self.assertEqual(match_options('XABCX|21', rules), [])
+        self.assertEqual(match_options('', rules), [])
+        self.assertEqual(match_options(None, rules), [])
+
+    # ----- 3구역 진입 시 기록 -----
+
+    def test_captured_when_rs_judge_opens_zone3(self):
+        """R 이 먼저 합의하고 System R 판정이 3구역을 여는 경우 — 열릴 때 기록되고 그 전에는 없다."""
+        doc = self._to_zone2()
+        self._approve_r(doc)
+        self.assertEqual(self._snapshots(doc), {}, '2구역이 끝나기 전에는 기록하지 않는다')
+        self._map('abc|12|1')
+        self.assertEqual(self._judge(), {doc.pk: 'approved'})
+        snap = self._snapshots(doc)['1']
+        self.assertEqual(
+            {k: snap[k] for k in ('status', 'aaa5', 'options', 'partid')},
+            {'status': 'matched', 'aaa5': 'abc|12|1', 'options': [2, 3], 'partid': f'{self.PRODUCT}_01'},
+        )
+        self.assertTrue(snap['captured_at'])
+
+    def test_captured_when_r_approve_opens_zone3_only_map(self):
+        """System R 이 먼저 합의하고 R 합의가 3구역을 여는 경우(Only MAP)."""
+        self._map('2')
+        doc = self._to_zone2(request_purpose=RequestDocument.ONLY_MAP_PURPOSE)
+        self.assertEqual(self._judge(), {doc.pk: 'approved'})
+        self.assertEqual(self._snapshots(doc), {})
+        self._approve_r(doc)
+        self.assertEqual(self._snapshots(doc)['1']['options'], [9])
+
+    @override_settings(APPLIED_MAP_OPTION_KEYWORDS='')
+    def test_no_rules_records_empty_options(self):
+        self._map('abc')
+        doc = self._to_zone2()
+        self._judge()
+        self._approve_r(doc)
+        snap = self._snapshots(doc)['1']
+        self.assertEqual((snap['status'], snap['aaa5'], snap['options']), ('matched', 'abc', []))
+
+    def test_overlay_only_without_row_records_no_entry(self):
+        """'Overlay만 변경' 단독은 2구역 없이 PL 합의 직후 3구역이 열린다 — 행이 없으면 '행 없음'으로 기록하고 끝낸다."""
+        doc = self._to_zone2(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY])
+        snap = self._snapshots(doc)['1']
+        self.assertEqual((snap['status'], snap['aaa5'], snap['options']), ('no_entry', '', []))
+        self._map('abc')
+        self._judge()
+        self.assertEqual(self._snapshots(doc)['1']['status'], 'no_entry', '나중에 행이 생겨도 다시 채우지 않는다')
+
+    def test_capture_once_per_round_and_new_round_separate(self):
+        from .applied_map_option import capture_snapshot
+        row = self._map('abc')
+        doc = self._to_zone2()
+        self._judge()
+        self._approve_r(doc)
+        first = self._snapshots(doc)['1']
+        row.AAA5 = '1'
+        row.save()
+        self.assertIsNone(capture_snapshot(doc, 1), '같은 회차는 다시 기록하지 않는다')
+        self.assertEqual(self._snapshots(doc)['1'], first)
+        capture_snapshot(doc, 2)
+        snaps = self._snapshots(doc)
+        self.assertEqual((snaps['1']['options'], snaps['2']['options']), ([3], [2]))
+
+    def test_not_captured_for_map_delete_and_adi_cd(self):
+        from .applied_map_option import capture_snapshot
+        self._map('abc')
+        for purpose in (RequestDocument.MAP_DELETE_EDIT_PURPOSE, RequestDocument.ADI_CD_CHANGE_PURPOSE):
+            with self.subTest(purpose):
+                doc = RequestDocument.objects.create(
+                    title='mt-x', requester=self.author, status='under_review',
+                    additional_notes=json.dumps({'detail': {
+                        'line': self.LINE, 'partid_selection': self.PRODUCT, 'request_purpose': purpose,
+                    }}),
+                )
+                self.assertIsNone(capture_snapshot(doc, 1))
+                self.assertEqual(self._snapshots(doc), {})
+
+    def test_null_column_treated_as_empty(self):
+        """배포 중 이전 코드가 만든 행(컬럼 NULL)도 기록할 수 있다."""
+        from .applied_map_option import capture_snapshot
+        self._map('abc')
+        doc = self._to_zone2()
+        RequestDocument.objects.filter(pk=doc.pk).update(applied_map_option_snapshots=None)
+        doc.refresh_from_db()
+        capture_snapshot(doc, 1)
+        self.assertEqual(self._snapshots(doc)['1']['options'], [3])
+
+    def test_api_returns_snapshots_read_only(self):
+        self._map('abc')
+        doc = self._to_zone2()
+        self._judge()
+        self._approve_r(doc)
+        self.client.force_authenticate(user=self.master)
+        data = self.client.get(f'/api/documents/{doc.id}/').json()
+        self.assertEqual(data['applied_map_option_snapshots']['1']['options'], [3])
+        self.client.patch(f'/api/documents/{doc.id}/', {'applied_map_option_snapshots': {}}, format='json')
+        self.assertEqual(self._snapshots(doc)['1']['options'], [3], '클라이언트가 보낸 값으로 바뀌지 않는다')
