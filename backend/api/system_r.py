@@ -92,10 +92,9 @@ MAP_OPTION_FIELDS = {
     '10': ('labelsideshot', MAP_OPTION_APPLIED),
     '11': ('hpkglabelheight', MAP_OPTION_APPLIED),
 }
-# claude 수정 (2026-12-09): 화면에서 1번(photo_backside)도 CLONE/EXISTING 에서 고를 수 있게 되어 비교 대상에 1번 추가
-# CLONE/EXISTING 에서 사용자가 고를 수 있는 Map Option 번호 — 프론트 MAP_OPTIONS_EDITABLE_WHEN_REGISTERED(['photo_backside', 'tsv'])와
+# CLONE/EXISTING 에서 사용자가 고를 수 있는 Map Option 번호 — 프론트 MAP_OPTIONS_EDITABLE_WHEN_REGISTERED(['tsv'])와
 # 같아야 한다. 나머지는 화면에서 잠겨 바꿀 수 없으므로 이 번호만 비교한다.
-MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('1', '4')
+MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('4',)
 # AAA5 저장 형식 '1|2|3|4' 의 구분자
 AAA5_SEPARATOR = '|'
 # 비교 결과에서 옵션이 하나도 없을 때 보여줄 문구
@@ -209,7 +208,7 @@ def check_map_options_aaa5(detail, entry):
 
     - AAA5('1|2|3|4')의 번호 집합과 문서에서 적용된 Map Option 번호 집합이 정확히 같으면 합의, 다르면 보류.
       AAA5 가 비어 있으면 옵션 없음(빈 집합)이다 — 문서에 옵션이 하나라도 있으면 불일치.
-    - CLONE/EXISTING 은 화면에서 1번·4번(TSV)만 고를 수 있으므로 그 번호만 비교한다(MAP_OPTIONS_EDITABLE_WHEN_REGISTERED).
+    - CLONE/EXISTING 은 화면에서 4번(TSV)만 고를 수 있으므로 4번만 비교한다.
     - 반려하지 않는다. 보류는 RS 를 대기로 두고 R 에게 알린 뒤 다음 주기에 다시 판정한다.
     """
     expected = parse_aaa5(entry.AAA5)
