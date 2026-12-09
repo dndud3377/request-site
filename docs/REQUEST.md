@@ -329,15 +329,14 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 - **변경**:
   - 프론트 `RequestPage/constants.ts` `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED` = `['photo_backside', 'tsv']`(종전 `['tsv']`).
     작성 화면(`StepMap.tsx` 버튼 잠금)·상세 보기·export 의 '⚠ 잠긴 항목에 값 있음' 판정이 이 목록 하나를 함께 따른다 — 코드 추가 변경 없음.
-  - 백엔드 `api/system_r.py` `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED` = `('1', '4')`(종전 `('4',)`) — System R 의 Map Option ↔ AAA5 비교가
-    CLONE/EXISTING 에서 1번·4번을 본다(보류 의견 끝 `(CLONE: 1|4번만 비교)`). 상세는 `docs/APPROVAL.md` System R 절.
+  - **System R 은 바꾸지 않는다(사용자 결정)**: 백엔드 `api/system_r.py` `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED` 는 `('4',)` 그대로 —
+    CLONE/EXISTING 의 Map Option ↔ AAA5 비교는 4번만 본다. 1번 선택은 System R 검증 대상이 아니다(`docs/APPROVAL.md` System R 절).
+    (같은 날 1·4번 비교로 바꿨다가 되돌렸다.)
 - **변경 없음(4번과 같은 규칙)**: MAP 목적을 바꾸면 1번도 `미적용`으로 초기화(`mapInfoDefaults`), R(+RV)/고정 후결자 합의 이력이 생기면
   다른 MAP 정보와 함께 잠김(`MAP_INFO_FIELDS`). NEW 문서는 원래 10개 모두 열려 있어 영향 없다. 2번 EDS Backside ↔ 3번 YES 잠금도 그대로다.
-- **주의**: AAA5 에 1번이 있는 원본을 CLONE/EXISTING 으로 쓰는 문서는 이제 의뢰자가 1번을 맞춰 골라야 RS 가 합의한다(안 고르면 보류).
+- **주의**: CLONE/EXISTING 문서에서 1번을 골라도(또는 안 골라도) System R 은 AAA5 의 1번과 비교하지 않는다 — RS 판정은 종전과 같다.
 - **테스트**: `mapTypeGate.test.tsx`(CLONE·EXISTING 에서 1번·4번만 열림, 저장값 `photo_backside='적용'`·`tsv='적용'`) /
-  `PagedDetailView.lockedDefault.test.tsx`(1번+4번 적용 → 경고 없음) / 백엔드 `SystemRStageTest`
-  (`test_registered_map_types_compare_only_options_1_and_4`, `test_registered_map_type_without_aaa5_options_1_4`, 보류 의견 문구),
-  `AppliedMapOptionSnapshotTest.test_captured_when_rs_judge_opens_zone3`(AAA5 `abc|12|1` 에 맞춰 문서도 1번 적용).
+  `PagedDetailView.lockedDefault.test.tsx`(1번+4번 적용 → 경고 없음). 백엔드 테스트는 변경 없음(System R 4번만 비교 그대로).
 - **수동 검증**:
   1. [`/request` → STEP1 입력 → STEP2 MAP 목적 `CLONE`(또는 `EXISTING`)] → [기대: Map Option 중 `1번`·`4번`만 눌리고 나머지 8개는 회색.]
   2. [`1번` 클릭 → 버튼이 파란 활성 표시 → 임시저장 → 다시 열기] → [기대: 1번이 켜진 채로 복원.]
