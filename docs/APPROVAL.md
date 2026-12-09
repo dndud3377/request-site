@@ -2214,7 +2214,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
       | X표시 | `mshot_change` 빈 값/없음 + 이미지 3개 빈 값 | `isLockedMshotDefault` |
       | C가문 세부 | 제품 위치·상/중/하판 값 전부 빈 값(중판 사용 여부는 빈 값/미사용) | `isLockedProdcDetailDefault` |
       | 3번 | `inter` 가 YES 가 아님 | 호출부(`buildInterValue` 가 빈 값) |
-      | Map Option | 잠기는 옵션 중 '적용'인 것이 없음 — TSV(4번)는 CLONE/EXISTING 에서도 고를 수 있어 판정에서 제외(같은 날 후속, `docs/REQUEST.md` 2026-10-27) | 호출부(`activeOptions` + `isMapOptionLockedWhenRegistered`) |
+      | Map Option | 잠기는 옵션 중 '적용'인 것이 없음 — TSV(4번)는 CLONE/EXISTING 에서도 고를 수 있어 판정에서 제외(같은 날 후속, `docs/REQUEST.md` 2026-10-27). 2026-12-09 부터 1번도 제외 | 호출부(`activeOptions` + `isMapOptionLockedWhenRegistered`) |
 
     - 기본값이 아니면 NEW 문서와 같은 칩·형식으로 저장값을 보여주고, 라벨 옆에 주황색 **"⚠ 잠긴 항목에 값 있음"**
       (`approval.locked_value_warning`, 툴팁 `approval.locked_value_warning_tooltip`, ko/en)을 붙인다(`PagedDetailView` `lockedValueMark`, `Chip` 의 `lockedWarning`).
@@ -3051,16 +3051,18 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
   - AAA5 형식 `1|2|3|4` — `|` 로 나누고 공백·빈 칸은 버린다. 앞자리 0 은 무시(`04` = `4`). 순서는 상관없다.
   - 문서 번호: 1 `photo_backside` · 2 `eds_backside` · **3 `inter`=`YES`** · 4 `tsv` · 5 `rf` · 6 `fullchip` · 7 `split` · 8 `st` ·
     9 `ecc` · 10 `labelsideshot` · 11 `hpkglabelheight`(3번 외에는 값이 `적용`일 때). 필드가 없는 구 문서는 미적용으로 본다.
-  - **CLONE·EXISTING 은 4번만 비교한다(사용자 결정 2026-11-13)** — 화면에서 4번(TSV) 외 옵션과 3번 드롭다운이 잠겨
-    (`MAP_OPTIONS_EDITABLE_WHEN_REGISTERED`) 사용자가 맞출 방법이 없기 때문이다. 백엔드 `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('4',)` 는
-    프론트 `RequestPage/constants.ts` 의 `['tsv']` 와 같아야 한다.
+  - **CLONE·EXISTING 은 1번·4번만 비교한다(사용자 결정 2026-11-13 4번, 2026-12-09 1번 추가)** — 화면에서 1번·4번(TSV) 외 옵션과
+    3번 드롭다운이 잠겨(`MAP_OPTIONS_EDITABLE_WHEN_REGISTERED`) 사용자가 맞출 방법이 없기 때문이다.
+    백엔드 `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('1', '4')` 는 프론트 `RequestPage/constants.ts` 의 `['photo_backside', 'tsv']` 와 같아야 한다.
+    - 2026-12-09 영향: AAA5 에 1번이 있는데 문서에서 1번을 고르지 않은 CLONE·EXISTING 문서는 이전에는 합의, 이후에는 **보류**다
+      (반대로 문서에서 1번을 골랐는데 AAA5 에 1번이 없어도 보류). 이미 합의된 RS 는 다시 판정하지 않는다.
 - 항목 추가: `CHECKS` 에 `check(detail, entry) -> None | (True, '') | (False, '반려 사유') | (CHECK_HOLD, '보류 사유')` 함수를 더한다(`entry` = 매칭된 `MapName` 행).
 - 단계 의견: 합의 `[System R 합의]` / 반려 `[System R 반려] 숫자 확인 값 '13 이상' ↔ AAA4 10.5`(불일치 항목이 여럿이면 ` / ` 로 잇는다).
   처리자 표시 이름(`acted_by_name`)은 `System R`. MASTER 수동 처리는 MASTER 이름·입력 의견이 남는다.
 - 반려 경로: 문서 `rejected` → 반려 이력 스냅샷(`rejected_agent='RS'`, 반려자 `system` / `System R`) → 반려 메일.
 - **보류 경로(2026-11-13)**: RS 는 `pending` 그대로(문서 상태·3구역 변화 없음), 단계 의견만
   `[System R 보류] <불일치 항목 / …>` 로 바꾼다(예: `[System R 보류] Map Option 요청서 1|2|3|4|5 ↔ AAA5 1|2|3|4`,
-  CLONE·EXISTING 은 끝에 `(CLONE: 4번만 비교)`). 이 의견은 **메일**(확인 요청 메일 특이사항·모든 메일의 결재 경로 카드
+  CLONE·EXISTING 은 끝에 `(CLONE: 1|4번만 비교)` — 2026-12-09 이전 의견은 `(CLONE: 4번만 비교)`). 이 의견은 **메일**(확인 요청 메일 특이사항·모든 메일의 결재 경로 카드
   `System R` 행)에만 보이고, **웹 상세 '결재 경로' 탭에는 보이지 않는다** — 아래 "알려진 한계".
   - **R 확인 요청 메일은 RS 단계당 1번만**(사용자 결정) — 같은 RS 에 `system_r_hold` 메일이 이미 적재돼 있으면 사유가 바뀌어도
     의견만 갱신한다. 재상신으로 새 회차 RS 가 생기면 다시 1번 보낸다. 수신자·문구는 `docs/MAIL.md` "System R 보류 확인 요청 메일".
