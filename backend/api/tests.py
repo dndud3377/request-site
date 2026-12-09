@@ -16547,3 +16547,58 @@ class AppliedMapOptionSnapshotTest(TestCase):
         doc = self._to_zone2(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type='EXISTING')
         snap = self._snapshots(doc)['1']
         self.assertEqual((snap['status'], snap['aaa8']), ('no_entry', ''))
+
+    # ----- (2026-12-09) 화면은 지금 등록된 규칙으로 다시 매칭 — 키워드 추가·삭제가 기존 요청서에도 반영된다 -----
+
+    # claude 수정 (2026-12-09): 기록된 AAA5·AAA8 원본을 지금 규칙으로 다시 매칭해 응답하고(DB 기록은 그대로), 등록 번호 목록을 내려주는지 검증
+    def _doc_with_snapshots(self, snapshots):
+        return RequestDocument.objects.create(
+            title='mt-rematch', requester=self.author, requester_name='의뢰자', requester_email='mt_a@c.com',
+            requester_department='d', product_name=self.PRODUCT, status='under_review',
+            additional_notes=json.dumps({'detail': {'line': self.LINE, 'partid_selection': self.PRODUCT}}),
+            applied_map_option_snapshots=snapshots,
+        )
+
+    def _api_doc(self, doc):
+        self.client.force_authenticate(user=self.master)
+        return self.client.get(f'/api/documents/{doc.id}/').json()
+
+    STORED = {
+        '1': {'status': 'matched', 'aaa5': 'abc|ECC', 'aaa8': '', 'options': [3], 'partid': 'P_01', 'captured_at': 't1'},
+        '2': {'status': 'no_entry', 'aaa5': '', 'aaa8': '', 'options': [], 'partid': '', 'captured_at': 't2'},
+        # 2026-12-08 이전 기록 — aaa8 키가 없다
+        '3': {'status': 'matched', 'aaa5': 'ECC', 'options': [], 'partid': 'P_01', 'captured_at': 't3'},
+    }
+
+    def test_api_rematches_when_keyword_added(self):
+        """ECC:9 를 나중에 추가하면 기존 기록도 9번이 붙는다. 행 없음 기록은 그대로, aaa8 없는 이전 기록은 AAA5 만으로 매칭."""
+        doc = self._doc_with_snapshots(self.STORED)
+        with override_settings(APPLIED_MAP_OPTION_KEYWORDS='abc:3, 1:2, 2:9, ECC:9'):
+            data = self._api_doc(doc)
+        snaps = data['applied_map_option_snapshots']
+        self.assertEqual(snaps['1']['options'], [3, 9])
+        self.assertEqual(snaps['2'], self.STORED['2'])
+        self.assertEqual(snaps['3']['options'], [9])
+        self.assertEqual(snaps['1']['aaa5'], 'abc|ECC', '원본 등 다른 값은 그대로 내려간다')
+        self.assertEqual(data['applied_map_option_registered'], [2, 3, 9], '번호는 중복 없이 오름차순')
+        self.assertEqual(self._snapshots(doc), self.STORED, 'DB 기록은 바꾸지 않는다')
+
+    def test_api_rematches_when_keyword_removed(self):
+        doc = self._doc_with_snapshots(self.STORED)
+        with override_settings(APPLIED_MAP_OPTION_KEYWORDS='ECC:9'):
+            data = self._api_doc(doc)
+        self.assertEqual(data['applied_map_option_snapshots']['1']['options'], [9], '지운 키워드(abc→3번)는 빠진다')
+        self.assertEqual(data['applied_map_option_registered'], [9])
+
+    @override_settings(APPLIED_MAP_OPTION_KEYWORDS='')
+    def test_api_no_rules(self):
+        data = self._api_doc(self._doc_with_snapshots(self.STORED))
+        self.assertEqual(data['applied_map_option_snapshots']['1']['options'], [])
+        self.assertEqual(data['applied_map_option_registered'], [])
+
+    def test_api_rematches_aaa8_and_empty_snapshots(self):
+        from .applied_map_option import rematch_snapshots
+        stored = {'1': {'status': 'matched', 'aaa5': '', 'aaa8': '02', 'options': [], 'partid': 'P_01', 'captured_at': 't'}}
+        self.assertEqual(self._api_doc(self._doc_with_snapshots(stored))['applied_map_option_snapshots']['1']['options'], [9])
+        self.assertEqual(self._api_doc(self._doc_with_snapshots({}))['applied_map_option_snapshots'], {})
+        self.assertIsNone(rematch_snapshots(None))
