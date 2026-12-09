@@ -13,6 +13,7 @@ from . import doc_permissions
 from .pop3_mail import TARGET_STATUSES as MAP_BADGE_TARGET_STATUSES
 from . import design_rule_stats
 from .mailer import AUTO_REJECT_COMMENT_PREFIX
+from . import applied_map_option
 
 User = get_user_model()
 
@@ -347,6 +348,9 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
     layer_drift_auto_rejected = serializers.SerializerMethodField()
     extra_layer_snapshot = serializers.SerializerMethodField()
     num_check_baseline = serializers.SerializerMethodField()
+    # claude 수정 (2026-12-09): 공정 탭 적용된 Map Option 을 지금 등록된 규칙으로 다시 매칭해 내려주고, 등록 번호 목록을 함께 준다
+    applied_map_option_snapshots = serializers.SerializerMethodField()
+    applied_map_option_registered = serializers.SerializerMethodField()
 
     class Meta:
         model = RequestDocument
@@ -363,6 +367,7 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
             'layer_drift_auto_rejected', 'is_overseas', 'sales_agreer_none_reasons',
             'requires_sales_agreer', 'can_act_as_requester', 'is_shared_with_me', 'round_submitters',
             'extra_layer_snapshot', 'num_check_baseline', 'applied_map_option_snapshots',
+            'applied_map_option_registered',
         ]
         # shared_group 은 전체 저장(PUT/PATCH)에 값이 빠져 초기화되는 일이 없도록 read-only 로 두고,
         # 변경은 전용 액션 POST documents/{id}/set-shared-group/ 으로만 한다.
@@ -407,6 +412,25 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
         if not doc_permissions.map_info_locked(obj, self._perm_user()):
             return None
         return obj.num_check_baseline()
+
+    def get_applied_map_option_snapshots(self, obj):
+        """회차별 적용된 Map Option 기록 — options 는 기록된 AAA5·AAA8 원본을 지금 규칙으로 다시 매칭한 값이다.
+
+        키워드를 나중에 추가·삭제해도 기존 요청서의 화면·export·'모든 이력 확인'에 함께 반영된다(DB 기록은 그대로).
+        규칙은 문서마다 다시 읽지 않도록 직렬화기 단위로 한 번만 해석한다.
+        """
+        return applied_map_option.rematch_snapshots(obj.applied_map_option_snapshots, self._applied_map_option_rules())
+
+    def get_applied_map_option_registered(self, obj):
+        """지금 APPLIED_MAP_OPTION_KEYWORDS 에 등록된 Map Option 번호 목록 — 공정 탭 안내 문구용."""
+        return applied_map_option.registered_options(self._applied_map_option_rules())
+
+    def _applied_map_option_rules(self):
+        cached = getattr(self, '_cached_applied_map_option_rules', None)
+        if cached is None:
+            cached = applied_map_option.current_rules()
+            self._cached_applied_map_option_rules = cached
+        return cached
 
     def get_notifier_mails(self, obj):
         """통보처(detail.notifiers) loginid → mail 매핑. 결재 경로 탭에서 이름 옆 이메일 표시용."""

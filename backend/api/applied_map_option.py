@@ -104,6 +104,37 @@ def match_aaa8(aaa8, rules):
     return sorted(matched)
 
 
+# claude 수정 (2026-12-09): 화면 표시를 '지금 등록된 규칙' 기준으로 — 키워드를 나중에 추가·삭제해도 기존 요청서에 반영되도록(사용자 결정)
+def current_rules():
+    """지금 설정(APPLIED_MAP_OPTION_KEYWORDS)의 키워드 규칙."""
+    return parse_keyword_rules(getattr(settings, 'APPLIED_MAP_OPTION_KEYWORDS', ''))
+
+
+def registered_options(rules=None):
+    """지금 규칙에 등록된 Map Option 번호(중복 없이 오름차순) — 공정 탭 안내 문구 '<번호들> 옵션의 적용 여부를 보여줍니다'."""
+    rules = current_rules() if rules is None else rules
+    return sorted(set(rules.values()))
+
+
+def rematch_snapshots(snapshots, rules=None):
+    """회차 기록에 남은 AAA5·AAA8 원본을 지금 규칙으로 다시 매칭한 사본을 돌려준다(DB 기록은 바꾸지 않는다).
+
+    - 행 없음(no_entry) 기록은 원본이 없으므로 그대로 둔다.
+    - aaa8 원본이 없는 2026-12-08 이전 기록은 AAA5 만으로 매칭한다.
+    """
+    if not snapshots:
+        return snapshots
+    rules = current_rules() if rules is None else rules
+    result = {}
+    for round_key, snapshot in snapshots.items():
+        if not isinstance(snapshot, dict) or snapshot.get('status') != STATUS_MATCHED:
+            result[round_key] = snapshot
+            continue
+        options = set(match_options(snapshot.get('aaa5'), rules)) | set(match_aaa8(snapshot.get('aaa8'), rules))
+        result[round_key] = {**snapshot, 'options': sorted(options)}
+    return result
+
+
 def is_applicable(document):
     """적용된 Map Option 을 기록하는 문서 유형인가 — MAP 삭제·ADI CD 변경은 3구역 시점 기록이 없다."""
     return not (document.is_map_delete_edit() or document.is_adi_cd_change())

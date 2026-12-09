@@ -348,6 +348,9 @@ export interface RequestDocument {
   requires_sales_agreer?: boolean;
   // claude 수정 (2026-12-07): 공정 탭 적용된 Map Option 회차별 기록 `{"1": AppliedMapOptionSnapshot}` (읽기 전용, 3구역 진입 시 서버가 기록). 배포 전 문서는 null 일 수 있다.
   applied_map_option_snapshots?: Record<string, AppliedMapOptionSnapshot> | null;
+  // claude 수정 (2026-12-09): 지금 APPLIED_MAP_OPTION_KEYWORDS 에 등록된 Map Option 번호(오름차순, 읽기 전용) — 공정 탭 안내 문구용.
+  // applied_map_option_snapshots 의 options 도 서버가 이 규칙으로 다시 매칭해 내려준다. 배포 전 응답에는 없을 수 있다.
+  applied_map_option_registered?: number[];
 }
 
 /**
