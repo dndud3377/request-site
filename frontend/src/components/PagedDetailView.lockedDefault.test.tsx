@@ -52,6 +52,7 @@ const cloneResidue = {
 };
 
 const TSV_LABEL = i18n.t('request.map_opt_tsv');
+const PHOTO_BACKSIDE_LABEL = i18n.t('request.map_opt_photo_backside');
 const ECC_LABEL = i18n.t('request.map_opt_ecc');
 
 const makeDoc = (detail: Record<string, unknown>): RequestDocument => ({
@@ -147,6 +148,14 @@ describe('상세 MAP 정보 탭 — CLONE/EXISTING 잠금 항목 표시', () => 
   it('TSV(4번)만 적용이면 CLONE 에서도 정상 입력이라 경고 없이 [4번]만 보인다', () => {
     render(<Harness doc={makeDoc({ ...cloneDefaults, tsv: '적용' })} />);
     expect(screen.queryAllByText(WARNING)).toHaveLength(0);
+    expect(itemBox('request.map_option_title').textContent).toContain(TSV_LABEL);
+  });
+
+  // claude 수정 (2026-12-09): 1번(photo_backside)도 CLONE/EXISTING 에서 고를 수 있게 되어 잠금 경고 대상이 아니다
+  it('1번·4번(TSV)이 적용이면 CLONE 에서도 정상 입력이라 경고 없이 [1번, 4번]이 보인다', () => {
+    render(<Harness doc={makeDoc({ ...cloneDefaults, photo_backside: '적용', tsv: '적용' })} />);
+    expect(screen.queryAllByText(WARNING)).toHaveLength(0);
+    expect(itemBox('request.map_option_title').textContent).toContain(PHOTO_BACKSIDE_LABEL);
     expect(itemBox('request.map_option_title').textContent).toContain(TSV_LABEL);
   });
 

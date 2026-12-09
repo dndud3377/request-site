@@ -149,10 +149,11 @@ export const MAP_TYPE_EXISTING = 'EXISTING';
 export const isMapRegisteredType = (mapType?: string): boolean =>
   mapType === MAP_TYPE_CLONE || mapType === MAP_TYPE_EXISTING;
 
-// claude 수정 (2026-10-27): TSV 적용 여부는 원본 MAP 과 무관하게 의뢰마다 다르게 정해지므로 CLONE/EXISTING 에서도 고를 수 있게 한다
+// claude 수정 (2026-12-09): CLONE/EXISTING 에서도 고를 수 있는 Map Option 에 1번(photo_backside)을 4번(TSV)과 같이 추가(사용자 요청)
 /** CLONE/EXISTING 에서도 잠기지 않는 Map Option 필드 — StepMap 버튼 잠금과 상세 보기·export 의 잠금 항목 경고가 함께 본다.
- *  다른 옵션도 풀어야 하면 이 목록에 필드 이름을 추가한다. */
-export const MAP_OPTIONS_EDITABLE_WHEN_REGISTERED: readonly (keyof DetailFormState)[] = ['tsv'];
+ *  다른 옵션도 풀어야 하면 이 목록에 필드 이름을 추가한다. 백엔드 System R 의 AAA5 비교(system_r.MAP_OPTIONS_EDITABLE_WHEN_REGISTERED)는
+ *  4번만 보며, 1번은 일부러 넣지 않았다(사용자 결정 2026-12-09). */
+export const MAP_OPTIONS_EDITABLE_WHEN_REGISTERED: readonly (keyof DetailFormState)[] = ['photo_backside', 'tsv'];
 
 /** 이 Map Option 이 CLONE/EXISTING 에서 잠기는가 */
 export const isMapOptionLockedWhenRegistered = (name: keyof DetailFormState): boolean =>

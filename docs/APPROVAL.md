@@ -3052,8 +3052,9 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
   - 문서 번호: 1 `photo_backside` · 2 `eds_backside` · **3 `inter`=`YES`** · 4 `tsv` · 5 `rf` · 6 `fullchip` · 7 `split` · 8 `st` ·
     9 `ecc` · 10 `labelsideshot` · 11 `hpkglabelheight`(3번 외에는 값이 `적용`일 때). 필드가 없는 구 문서는 미적용으로 본다.
   - **CLONE·EXISTING 은 4번만 비교한다(사용자 결정 2026-11-13)** — 화면에서 4번(TSV) 외 옵션과 3번 드롭다운이 잠겨
-    (`MAP_OPTIONS_EDITABLE_WHEN_REGISTERED`) 사용자가 맞출 방법이 없기 때문이다. 백엔드 `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('4',)` 는
-    프론트 `RequestPage/constants.ts` 의 `['tsv']` 와 같아야 한다.
+    (`MAP_OPTIONS_EDITABLE_WHEN_REGISTERED`) 사용자가 맞출 방법이 없기 때문이다. 백엔드 `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('4',)`.
+  - **2026-12-09 — 1번은 화면에서만 연다(사용자 결정)**: 프론트 목록은 `['photo_backside', 'tsv']` 로 1번도 CLONE/EXISTING 에서 고를 수 있지만,
+    System R 비교에는 넣지 않는다(4번만 비교 유지). 그래서 두 목록은 **일부러 다르다** — CLONE/EXISTING 문서의 1번 선택은 AAA5 와 검증되지 않는다.
 - 항목 추가: `CHECKS` 에 `check(detail, entry) -> None | (True, '') | (False, '반려 사유') | (CHECK_HOLD, '보류 사유')` 함수를 더한다(`entry` = 매칭된 `MapName` 행).
 - 단계 의견: 합의 `[System R 합의]` / 반려 `[System R 반려] 숫자 확인 값 '13 이상' ↔ AAA4 10.5`(불일치 항목이 여럿이면 ` / ` 로 잇는다).
   처리자 표시 이름(`acted_by_name`)은 `System R`. MASTER 수동 처리는 MASTER 이름·입력 의견이 남는다.

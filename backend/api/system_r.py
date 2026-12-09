@@ -92,8 +92,9 @@ MAP_OPTION_FIELDS = {
     '10': ('labelsideshot', MAP_OPTION_APPLIED),
     '11': ('hpkglabelheight', MAP_OPTION_APPLIED),
 }
-# CLONE/EXISTING 에서 사용자가 고를 수 있는 Map Option 번호 — 프론트 MAP_OPTIONS_EDITABLE_WHEN_REGISTERED(['tsv'])와
-# 같아야 한다. 나머지는 화면에서 잠겨 바꿀 수 없으므로 이 번호만 비교한다.
+# claude 수정 (2026-12-09): 화면은 1번도 CLONE/EXISTING 에서 열렸지만 System R 비교에는 넣지 않는다(사용자 결정) — 주석만 갱신
+# CLONE/EXISTING 에서 System R 이 AAA5 와 비교하는 Map Option 번호. 프론트 MAP_OPTIONS_EDITABLE_WHEN_REGISTERED
+# (['photo_backside', 'tsv'])와 일부러 다르다 — 1번은 화면에서 고를 수 있어도 비교하지 않는다. 나머지는 화면에서 잠겨 있다.
 MAP_OPTIONS_EDITABLE_WHEN_REGISTERED = ('4',)
 # AAA5 저장 형식 '1|2|3|4' 의 구분자
 AAA5_SEPARATOR = '|'
