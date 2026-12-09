@@ -14509,30 +14509,35 @@ class SystemRStageTest(TestCase):
         self.assertEqual(len(mails), 1)
         self.assertEqual(set(mails[0].recipients), {'sr_r@c.com', 'sr_f@c.com'}, 'R 미배정이면 TE_R 전원')
 
-    def test_registered_map_types_compare_only_option_4(self):
-        """CLONE/EXISTING 은 4번(TSV)만 고를 수 있으므로 4번만 비교한다."""
+    # claude 수정 (2026-12-09): CLONE/EXISTING 비교 대상에 1번 추가 — 4번만 비교하던 케이스를 1·4번 비교로 갱신
+    def test_registered_map_types_compare_only_options_1_and_4(self):
+        """CLONE/EXISTING 은 1번·4번(TSV)만 고를 수 있으므로 그 두 번호만 비교한다."""
         cases = [
-            ('clone_tsv_on', 'CLONE', '적용', 'approved', ''),
-            ('clone_tsv_off', 'CLONE', '미적용', 'hold',
-             '[System R 보류] Map Option 요청서 없음 ↔ AAA5 4 (CLONE: 4번만 비교)'),
-            ('existing_tsv_on', 'EXISTING', '적용', 'approved', ''),
+            ('clone_1_4_on', 'CLONE', '적용', '적용', 'approved', ''),
+            ('clone_tsv_only', 'CLONE', '미적용', '적용', 'hold',
+             '[System R 보류] Map Option 요청서 4 ↔ AAA5 1|4 (CLONE: 1|4번만 비교)'),
+            ('clone_none', 'CLONE', '미적용', '미적용', 'hold',
+             '[System R 보류] Map Option 요청서 없음 ↔ AAA5 1|4 (CLONE: 1|4번만 비교)'),
+            ('existing_1_4_on', 'EXISTING', '적용', '적용', 'approved', ''),
         ]
-        for name, map_type, tsv, expected, comment in cases:
+        for name, map_type, photo_backside, tsv, expected, comment in cases:
             with self.subTest(name):
                 self.MapName.objects.all().delete()
                 RequestDocument.objects.all().delete()
                 self._map('14', AAA5='1|2|3|4', AAA6='SRC')
-                doc = self._to_zone2(map_type=map_type, tsv=tsv)
+                doc = self._to_zone2(map_type=map_type, photo_backside=photo_backside, tsv=tsv)
                 self.assertEqual(self._judge(), {doc.pk: expected})
                 if comment:
                     self.assertEqual(self._rs(doc).comment, comment)
 
-    def test_registered_map_type_without_aaa5_option_4(self):
-        self._map('14', AAA5='1|2|3', AAA6='SRC')
-        on = self._to_zone2(map_type='EXISTING', tsv='적용')
+    def test_registered_map_type_without_aaa5_options_1_4(self):
+        self._map('14', AAA5='2|3', AAA6='SRC')
+        tsv_on = self._to_zone2(map_type='EXISTING', tsv='적용')
+        photo_on = self._to_zone2(map_type='EXISTING', photo_backside='적용')
         off = self._to_zone2(map_type='EXISTING')
-        self.assertEqual(self._judge(), {on.pk: 'hold', off.pk: 'approved'})
-        self.assertEqual(self._rs(on).comment, '[System R 보류] Map Option 요청서 4 ↔ AAA5 없음 (EXISTING: 4번만 비교)')
+        self.assertEqual(self._judge(), {tsv_on.pk: 'hold', photo_on.pk: 'hold', off.pk: 'approved'})
+        self.assertEqual(self._rs(tsv_on).comment, '[System R 보류] Map Option 요청서 4 ↔ AAA5 없음 (EXISTING: 1|4번만 비교)')
+        self.assertEqual(self._rs(photo_on).comment, '[System R 보류] Map Option 요청서 1 ↔ AAA5 없음 (EXISTING: 1|4번만 비교)')
 
     def test_clone_requires_aaa6(self):
         cases = [
@@ -14552,13 +14557,14 @@ class SystemRStageTest(TestCase):
                 if expected == 'hold':
                     self.assertEqual(self._rs(doc).comment, "[System R 보류] MAP 목적 'CLONE' ↔ AAA6 없음")
 
+    # claude 수정 (2026-12-09): CLONE 비교 대상이 1·4번으로 넓어져 보류 의견 기대값 갱신
     def test_multiple_hold_reasons_are_joined(self):
         self._map('14', AAA5='1|2|3|4', AAA6=None)
         doc = self._to_zone2(map_type='CLONE')
         self._judge()
         self.assertEqual(
             self._rs(doc).comment,
-            "[System R 보류] Map Option 요청서 없음 ↔ AAA5 4 (CLONE: 4번만 비교) / MAP 목적 'CLONE' ↔ AAA6 없음",
+            "[System R 보류] Map Option 요청서 없음 ↔ AAA5 1|4 (CLONE: 1|4번만 비교) / MAP 목적 'CLONE' ↔ AAA6 없음",
         )
         self.assertEqual(len(self._hold_mails(doc)), 1)
 
@@ -16401,7 +16407,8 @@ class AppliedMapOptionSnapshotTest(TestCase):
 
     def test_captured_when_rs_judge_opens_zone3(self):
         """R 이 먼저 합의하고 System R 판정이 3구역을 여는 경우 — 열릴 때 기록되고 그 전에는 없다."""
-        doc = self._to_zone2()
+        # claude 수정 (2026-12-09): CLONE 은 1번도 비교하므로 AAA5 의 '1' 과 맞춰 문서도 1번 적용으로 둔다(System R 합의 유지)
+        doc = self._to_zone2(photo_backside='적용')
         self._approve_r(doc)
         self.assertEqual(self._snapshots(doc), {}, '2구역이 끝나기 전에는 기록하지 않는다')
         self._map('abc|12|1')
