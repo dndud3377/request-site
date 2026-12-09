@@ -2303,7 +2303,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
     경고 로그 후 무시. 비우면 매칭 없음. `.env.example`·`.env.dev.example` 에 항목을 추가했다(`.env`·`.env.dev` 는 직접 값을 넣어야 한다).
   - **매칭(`match_options`)**: AAA5 를 `|` 로 나눈 각 값이 키워드와 **정확히 같을 때만**(앞뒤 공백 무시·대소문자 무관) 그 번호. 부분 일치는 쓰지 않는다
     (키워드 `1` 이 `12` 에 걸리지 않게 — 사용자 결정). System R 의 AAA5 검증(`check_map_options_aaa5`)과는 별개이며 그쪽은 바꾸지 않았다.
-  - **기록 시점(`capture_snapshot`)**: 3구역이 열리는 `_advance_to_parallel` 에서 **회차마다 한 번** 기록하고 이후 바꾸지 않는다(재상신 회차는 새로 기록).
+  - **기록 시점(`capture_snapshot`)**: 3구역이 열리는 `_advance_to_parallel` 에서 **회차마다 한 번** 기록하고 이후 바꾸지 않는다(재상신 회차는 새로 기록). 단 화면에 보이는 번호는 (2026-12-09) 지금 규칙으로 다시 매칭한 값이다(아래).
     일반·Only MAP(2구역 R·RV·RS 합의 완료 시), 'Overlay만 변경' 단독(PL 합의 직후), R 생략 재상신 회차가 모두 이 지점을 지난다.
     MapName 행은 System R 과 같은 `find_map_name_entry(라인, 제품)`. **MAP 삭제·ADI CD 변경은 기록하지 않는다**(화면 '해당 없음').
   - **행이 없을 때**: 일반·Only MAP 은 System R 이 행이 생길 때까지 RS 를 대기로 둬 3구역이 열리지 않는다(2026-12-07 재현 확인).
@@ -2332,6 +2332,24 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
       export·'모든 이력 확인'은 옵션 라벨만 쓰므로 바뀌지 않는다. System R 의 AAA5 검증(`check_map_options_aaa5`)도 바꾸지 않았다.
     - **테스트**: `AppliedMapOptionSnapshotTest` 5건 추가(숫자·문자 매칭, AAA5 합집합, AAA8 단독·중복, NULL·규칙 밖 값, 행 없음 aaa8 빈 값),
       `DcqSyncSkipUnchangedTest`·`SyncFormOptionsSystemRHookTest` 의 MapName 컬럼에 AAA7·AAA8 반영, 프론트 `PagedDetailView.processTab.test.tsx` 1건 추가(AAA8 원본 표시)·기존 1건에 `AAA8: -` 검증.
+  - **(2026-12-09) 화면은 '지금 등록된 규칙'으로 다시 매칭 + 기록 시각 줄 삭제 + 확인 대상 안내 문구**(사용자 결정)
+    - **의도(사용자)**: 기록 시각·AAA5·AAA8 원본 줄은 사용자에게 헷갈리기만 한다. 대신 어떤 번호를 확인하는지 알려 줘야 화면에 없는 번호가
+      '미적용'인지 '확인 대상 아님'인지 헷갈리지 않는다. 나중에 키워드(예 `ECC:9`)를 추가하면 **이미 기록된 요청서에도 9번이 보여야 한다**.
+    - **다시 매칭(위 '기록 시점'의 '이후 바꾸지 않는다'를 화면 기준으로 바꿈)**: 문서 상세 응답(`RequestDocumentSerializer`)의 `applied_map_option_snapshots`
+      는 **DB 기록의 AAA5·AAA8 원본을 지금 `APPLIED_MAP_OPTION_KEYWORDS` 로 다시 매칭한 `options`** 를 내려준다(`applied_map_option.rematch_snapshots`).
+      DB 기록 자체는 바꾸지 않는다(3구역 진입 시 1회 기록 그대로). 키워드를 지우면 그 번호도 기존 요청서에서 빠진다.
+      `no_entry`(MAP 정보 없음) 기록은 원본이 없어 그대로, `aaa8` 키가 없는 2026-12-08 이전 기록은 AAA5 만으로 매칭한다.
+      **다시 매칭하는 값은 3구역 진입 때 저장한 AAA5·AAA8 원본**이며 지금 MapName 테이블을 다시 읽지 않는다.
+      화면 태그·export·'모든 이력 확인'은 모두 이 응답을 쓰므로 함께 맞춰진다. System R 의 AAA5 검증(`check_map_options_aaa5`)은 이 규칙을 쓰지 않아 무관하다.
+    - **등록 번호 필드**: 같은 응답에 읽기 전용 `applied_map_option_registered`(지금 규칙의 번호, 중복 없이 오름차순, 예 `[4, 6, 9]` — `registered_options`) 추가.
+      규칙은 직렬화기 단위로 한 번만 해석한다. 목록 응답에는 싣지 않는다(원래 스냅샷도 상세 응답에만 있다).
+    - **화면**: 기록 시각·AAA5·AAA8 원본 줄을 없앴다(데이터는 계속 기록된다). '적용된 Map Option' 제목 아래에 **모든 상태**(기록 있음·대기·MAP 정보 없음·해당 없음)에서
+      안내 문구를 보인다 — `<등록 번호 라벨들> 옵션의 적용 여부를 보여줍니다`(예 '4번, 6번, 9번 옵션의 적용 여부를 보여줍니다'), 등록된 번호가 없으면
+      '확인 대상 옵션이 등록되지 않았습니다'(`utils/appliedMapOption.formatAppliedMapOptionScope`). 환경변수 이름은 화면에 적지 않는다(사용자 결정).
+    - **i18n(ko/en 동시)**: 추가 `request.applied_map_option_scope`·`applied_map_option_scope_empty`, 삭제 `request.applied_map_option_captured`(쓰는 곳 없음).
+    - **가이드 기능 키**: 추가하지 않았다(사용자 결정).
+    - **테스트**: 백엔드 `AppliedMapOptionSnapshotTest` 4건 추가(키워드 추가 시 기존 기록 다시 매칭·no_entry 유지·aaa8 없는 이전 기록·DB 불변 / 키워드 삭제 /
+      규칙 없음 / AAA8 다시 매칭·빈 기록), 프론트 `PagedDetailView.processTab.test.tsx` — AAA5·AAA8 줄 검증을 '보이지 않는다'로 교체, 안내 문구 상태별 4건·미등록 2건 추가.
   - **테스트**: 백엔드 `AppliedMapOptionSnapshotTest` 10건(규칙 해석·정확 일치·RS 판정/R 합의 각각으로 3구역 진입 시 기록·규칙 없음·'Overlay만 변경' 행 없음·
     회차당 1회/새 회차·MAP 삭제/ADI 제외·NULL 컬럼·API 읽기 전용), 프론트 `PagedDetailView.processTab.test.tsx`(적용된 Map Option 7건 추가 — 적용된 번호만 표시·0개면 없음 포함·기존 '없음' 검증 교체),
     `detailExport.exportAll.test.ts`(공정 텍스트 시트 4건 추가·기존 '없음' 검증 교체).
