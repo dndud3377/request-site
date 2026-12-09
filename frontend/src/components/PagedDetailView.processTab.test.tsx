@@ -101,6 +101,9 @@ const shownOptions = (container: HTMLElement): string[] =>
   Array.from(container.querySelectorAll('[data-applied-map-option]')).map((el) => el.getAttribute('data-applied-map-option') ?? '');
 const appliedBox = (container: HTMLElement): string =>
   container.querySelector('[data-testid="process-applied-map-option"]')?.textContent ?? '';
+/** 공정 탭 안내 문구('<번호들> 옵션의 적용 여부를 보여줍니다') */
+const scopeText = (container: HTMLElement): string =>
+  container.querySelector('[data-testid="process-applied-map-option-scope"]')?.textContent ?? '';
 
 describe("상세 보기 — '공정' 탭 적용된 Map Option", () => {
   it('현재 회차 기록이 있으면 적용된 번호만 태그로 보이고, 적용되지 않은 번호는 그리지 않는다', () => {
@@ -111,17 +114,17 @@ describe("상세 보기 — '공정' 탭 적용된 Map Option", () => {
     expect(appliedBox(container)).toContain('3번');
     expect(appliedBox(container)).not.toContain('1번');
     expect(appliedBox(container)).not.toContain(i18n.t('request.value_none'));
-    expect(container.querySelector('[data-testid="process-applied-map-option"]')?.textContent).toContain('AAA5: XYZ|12');
-    expect(appliedBox(container)).toContain('AAA8: -');
   });
 
-  it('AAA8 원본이 기록돼 있으면 AAA5 원본과 함께 보인다', () => {
-    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([3, 9], 'matched', 'XYZ', '03') } });
+  // claude 수정 (2026-12-09): 기록 시각·AAA5·AAA8 원본 줄 삭제 + 지금 등록된 번호 안내 문구(모든 상태에서 표시) 검증으로 교체
+  it('기록 시각·AAA5·AAA8 원본은 보이지 않는다', () => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([3, 9], 'matched', 'XYZ|12', '03') } });
     const { container } = render(<Harness role="TE_P" doc={doc} />);
     openProcessTab(container);
     expect(shownOptions(container)).toEqual(['3', '9']);
-    expect(appliedBox(container)).toContain('AAA5: XYZ');
-    expect(appliedBox(container)).toContain('AAA8: 03');
+    expect(appliedBox(container)).not.toContain('AAA5');
+    expect(appliedBox(container)).not.toContain('AAA8');
+    expect(appliedBox(container)).not.toContain('XYZ');
   });
 
   it('기록은 있지만 매칭된 번호가 없으면 MAP 정보 탭처럼 없음', () => {
@@ -152,6 +155,25 @@ describe("상세 보기 — '공정' 탭 적용된 Map Option", () => {
     const { container } = render(<Harness role="TE_P" doc={withAppliedMapOption({}, purpose)} />);
     openProcessTab(container);
     expect(screen.getByText(i18n.t('request.applied_map_option_not_applicable'))).toBeTruthy();
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    ['기록 있음', { approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([3]) } }, '신규'],
+    ['대기', { approval_steps: [{ agent: 'P', round: 1 }] }, '신규'],
+    ['MAP 정보 없음', { approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_snapshots: { 1: snap([], 'no_entry', '') } }, '신규'],
+    ['해당 없음', {}, 'MAP 삭제'],
+  ])('안내 문구는 상태와 관계없이 지금 등록된 번호를 나열한다 (%s)', (_label, over, purpose) => {
+    const doc = withAppliedMapOption({ ...over, applied_map_option_registered: [9, 4, 6] }, purpose);
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(scopeText(container)).toBe(i18n.t('request.applied_map_option_scope', { options: '4번, 6번, 9번' }));
+  });
+
+  it.each([undefined, []])('등록된 번호가 없으면 등록되지 않았다는 안내 (%p)', (registered) => {
+    const doc = withAppliedMapOption({ approval_steps: [{ agent: 'P', round: 1 }], applied_map_option_registered: registered });
+    const { container } = render(<Harness role="TE_P" doc={doc} />);
+    openProcessTab(container);
+    expect(scopeText(container)).toBe(i18n.t('request.applied_map_option_scope_empty'));
   });
 
   it("'모든 이력 확인'은 기록이 있는 회차끼리 적용된 Map Option 을 비교한다", () => {
