@@ -323,6 +323,28 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 변경 (2026-12-09 — STEP2 MAP 정보: CLONE/EXISTING 에서 Map Option 1번도 4번(TSV)처럼 고를 수 있다)
+
+- **배경(사용자 요청)**: CLONE/EXISTING 에서 4번(TSV)만 열려 있던 Map Option 을 1번(`photo_backside`)도 같은 방식으로 고를 수 있게 한다.
+- **변경**:
+  - 프론트 `RequestPage/constants.ts` `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED` = `['photo_backside', 'tsv']`(종전 `['tsv']`).
+    작성 화면(`StepMap.tsx` 버튼 잠금)·상세 보기·export 의 '⚠ 잠긴 항목에 값 있음' 판정이 이 목록 하나를 함께 따른다 — 코드 추가 변경 없음.
+  - 백엔드 `api/system_r.py` `MAP_OPTIONS_EDITABLE_WHEN_REGISTERED` = `('1', '4')`(종전 `('4',)`) — System R 의 Map Option ↔ AAA5 비교가
+    CLONE/EXISTING 에서 1번·4번을 본다(보류 의견 끝 `(CLONE: 1|4번만 비교)`). 상세는 `docs/APPROVAL.md` System R 절.
+- **변경 없음(4번과 같은 규칙)**: MAP 목적을 바꾸면 1번도 `미적용`으로 초기화(`mapInfoDefaults`), R(+RV)/고정 후결자 합의 이력이 생기면
+  다른 MAP 정보와 함께 잠김(`MAP_INFO_FIELDS`). NEW 문서는 원래 10개 모두 열려 있어 영향 없다. 2번 EDS Backside ↔ 3번 YES 잠금도 그대로다.
+- **주의**: AAA5 에 1번이 있는 원본을 CLONE/EXISTING 으로 쓰는 문서는 이제 의뢰자가 1번을 맞춰 골라야 RS 가 합의한다(안 고르면 보류).
+- **테스트**: `mapTypeGate.test.tsx`(CLONE·EXISTING 에서 1번·4번만 열림, 저장값 `photo_backside='적용'`·`tsv='적용'`) /
+  `PagedDetailView.lockedDefault.test.tsx`(1번+4번 적용 → 경고 없음) / 백엔드 `SystemRStageTest`
+  (`test_registered_map_types_compare_only_options_1_and_4`, `test_registered_map_type_without_aaa5_options_1_4`, 보류 의견 문구),
+  `AppliedMapOptionSnapshotTest.test_captured_when_rs_judge_opens_zone3`(AAA5 `abc|12|1` 에 맞춰 문서도 1번 적용).
+- **수동 검증**:
+  1. [`/request` → STEP1 입력 → STEP2 MAP 목적 `CLONE`(또는 `EXISTING`)] → [기대: Map Option 중 `1번`·`4번`만 눌리고 나머지 8개는 회색.]
+  2. [`1번` 클릭 → 버튼이 파란 활성 표시 → 임시저장 → 다시 열기] → [기대: 1번이 켜진 채로 복원.]
+  3. [상신 → 결재 현황에서 그 문서 → `MAP 정보` 탭] → [기대: Map Option 카드에 `1번` 태그, ⚠ 경고 없음.]
+  4. [MAP 목적을 `NEW` 로 바꿨다가 다시 `CLONE`] → [기대: 1번이 `미적용`으로 초기화.]
+  - 실패 신호: CLONE 에서 1번이 회색이거나, 1번만 적용한 문서에 `⚠ 잠긴 항목에 값 있음` 이 보인다.
+
 ### 버그 수정 (2026-12-02 — 토스트만 뜨거나 맨 위로만 올라가던 7곳도 "그 위치로 이동 + 빨간 박스"로 통일)
 
 - **의도(사용자)**: 요청서 작성 중 에러 토스트·알림 토스트가 뜰 때는 **어디가 문제인지 위치를 빨간 박스로 함께 알려 줘야 한다.**
