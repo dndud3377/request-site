@@ -8,7 +8,7 @@ import Modal, { useModalFullscreen } from './Modal';
 import { ST_CELL_COLOR } from '../utils/stCellColor';
 import { bbTabColor } from '../utils/bbTabColors';
 import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
-import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
+import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionScope, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
 import { buildAdiCdTargets } from '../utils/approvalTable';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
@@ -4013,29 +4013,20 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     if (appliedMapOptionView.kind === 'not_applicable') return <div style={appliedMapOptionMuted}>{t('request.applied_map_option_not_applicable')}</div>;
     if (appliedMapOptionView.kind === 'pending') return <div style={appliedMapOptionMuted}>{t('request.applied_map_option_pending')}</div>;
     const snap = appliedMapOptionView.snapshot;
-    // 서버 기록 시각은 UTC ISO 라 이력 모달과 같은 지역 시각 표시(fmtRoundTime)를 쓴다
-    const capturedAt = fmtRoundTime(snap.captured_at || null);
     const on = new Set(snap.options);
     const applied = APPLIED_MAP_OPTION_LABEL_KEYS.filter(([n]) => on.has(n));
-    return (
-      <>
-        {snap.status === APPLIED_MAP_OPTION_STATUS_NO_ENTRY
-          ? <div style={appliedMapOptionMuted}>{t('request.applied_map_option_no_entry')}</div>
-          : (
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-              {applied.length > 0
-                ? applied.map(([n, key]) => (
-                  <div key={n} data-applied-map-option={n} style={appliedMapOptionTag}>{t(key as never)}</div>
-                ))
-                : <span style={appliedMapOptionMuted}>{t('request.value_none')}</span>}
-            </div>
-          )}
-        {/* claude 수정 (2026-12-08): AAA8 원본도 함께 표시(AAA8 이 없던 이전 기록은 '-') */}
-        <div style={{ ...appliedMapOptionMuted, fontSize: '0.75rem', marginTop: 8 }}>
-          {t('request.applied_map_option_captured', { at: capturedAt, aaa5: snap.aaa5 || '-', aaa8: snap.aaa8 || '-' })}
+    // claude 수정 (2026-12-09): 기록 시각·AAA5·AAA8 원본 줄 삭제(사용자 결정 — 헷갈림). 안내 문구는 제목 아래에서 상태와 관계없이 보인다.
+    return snap.status === APPLIED_MAP_OPTION_STATUS_NO_ENTRY
+      ? <div style={appliedMapOptionMuted}>{t('request.applied_map_option_no_entry')}</div>
+      : (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+          {applied.length > 0
+            ? applied.map(([n, key]) => (
+              <div key={n} data-applied-map-option={n} style={appliedMapOptionTag}>{t(key as never)}</div>
+            ))
+            : <span style={appliedMapOptionMuted}>{t('request.value_none')}</span>}
         </div>
-      </>
-    );
+      );
   })();
   if (showMap) {
     pages.push({
@@ -4053,7 +4044,11 @@ type Page = { label: string; content: React.ReactNode; key?: string };
             </div>
             {/* claude 수정 (2026-12-07): '없음' 자리에 적용된 Map Option 항목(적용된 번호만 태그, 없으면 '없음' — MAP 정보 탭과 같은 표시) */}
             <div data-testid="process-applied-map-option">
-              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 8 }}>{t('request.applied_map_option_title')}</div>
+              <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: 4 }}>{t('request.applied_map_option_title')}</div>
+              {/* claude 수정 (2026-12-09): 지금 등록된 번호로 '<번호들> 옵션의 적용 여부를 보여줍니다' 안내 — 모든 상태에서 표시 */}
+              <div data-testid="process-applied-map-option-scope" style={{ ...appliedMapOptionMuted, fontSize: '0.78rem', marginBottom: 8 }}>
+                {formatAppliedMapOptionScope(doc.applied_map_option_registered, t)}
+              </div>
               {appliedMapOptionContent}
             </div>
           </div>
