@@ -337,6 +337,7 @@
     "draft_retention_notice": "마지막 임시저장일로부터 2개월(60일)이 지나면 자동 삭제됩니다.",
     "edit_load_failed": "의뢰서를 불러오지 못했습니다. 목록으로 돌아가 다시 시도해 주세요. (덮어쓰기를 막기 위해 저장·상신이 비활성화되었습니다.)",
     "required": "필수 입력 항목입니다.",
+    "required_field": "{{label}}: 필수 입력 항목입니다.",
     "invalid_number": "숫자를 입력해 주세요.",
     "request_purpose": "요청 목적",
     "customer_name": "고객/업체명",
