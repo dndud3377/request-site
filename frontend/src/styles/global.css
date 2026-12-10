@@ -5876,6 +5876,18 @@ tr.row-auto-change-flash {
 .popy-guides { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; white-space: normal; }
 .popy-guides li { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .popy-snippet { font-size: 12px; color: var(--text-secondary); }
+/* claude 수정 (2026-12-10): 사내 LLM 답변 표시와 근거 가이드 제목 */
+.popy-ai-tag {
+  display: inline-block;
+  margin: 0 6px 2px 0;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--accent-light);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+.popy-sources { margin-top: 6px; font-size: 12px; color: var(--text-muted); }
 .popy-guides a { font-size: 12.5px; color: var(--accent); }
 .popy-ask { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-light); }
 .popy-ask input {
