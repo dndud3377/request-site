@@ -4745,11 +4745,12 @@ export default function RequestPage(): React.ReactElement {
     const errorMessages: string[] = [];
 
     if (currentStep === 1) {
+      // claude 수정 (2026-12-10): 오류 문구에 내부 필드명(line·partid_selection 등) 대신 화면 이름(라인·제품 이름 등)을 쓴다 — 사용자 결정
       DETAIL_REQUIRED.forEach((field) => {
         const val = detail[field] as string;
         if (!val?.trim()) {
           newErrors[field] = t('request.required');
-          errorMessages.push(`${field}: 필수 입력 항목입니다.`);
+          errorMessages.push(t('request.required_field', { label: t(`request.${field}` as never) as string }));
         }
       });
       // 제품 이름(partid_selection)은 목록에 있는 값만 허용 (값은 있으나 목록 밖이면 진행 차단)
