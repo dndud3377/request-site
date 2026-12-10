@@ -827,7 +827,9 @@
       "guide_not_found": "가이드에서 관련 글을 못 찾았어요. 항목 이름(예: MAP 목적, 숫자 확인)으로 물어봐 주세요.",
       "guide_error": "가이드를 불러오지 못했어요. 잠시 뒤 다시 물어봐 주세요.",
       "open_guide": "가이드 열기",
-      "open_guide_page": "가이드 페이지에서 보기"
+      "open_guide_page": "가이드 페이지에서 보기",
+      "ai_answer": "AI 답변",
+      "sources": "근거 가이드"
     }
   },
   "approval": {
