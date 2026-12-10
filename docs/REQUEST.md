@@ -323,6 +323,24 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 추가 (2026-12-10 — 포피바라 2단계: 가이드를 근거로 사내 LLM 이 질문에 답한다)
+
+- **배경(사용자 의도)**: 사람들이 담당자 대신 포피바라에게 물어 바로 답을 얻게 한다. 요청서 AI 검토·상신 차단은 이번 범위가 아니다(사용자 결정).
+- **API**: `POST /api/popybara/ask/` (로그인 필수 — 개발 모드도 인증 필요, LLM 비용)
+  - 본문 `question`(필수, 500자 이내)·`step_label`·`request_purpose`(화면 이름, 50자 이내)
+  - 질문을 단어(2글자 이상, 최대 8개)로 나눠 가이드 제목(가중치 2)·내용(1)에 많이 들어간 순으로 최대 3건을 근거로 고른다.
+  - 근거 가이드가 있고 LLM 이 설정돼 있으면 `api/llm_client.py` 로 사내 프록시 `{LLM_PROXY_URL}/chat/completions` 를 부른다
+    (주소가 이미 그 경로로 끝나면 그대로, temperature 0.3, 비스트리밍, 타임아웃 `LLM_TIMEOUT_SECONDS`).
+  - 응답 `{answer, llm_used, guides:[{id,title,feature_key,snippet}]}`. 가이드가 없거나 LLM 미설정·실패면 `answer=null`.
+- **LLM 에 보내는 것 / 보내지 않는 것(사용자 결정)**: 질문·근거 가이드 본문(HTML 제거, 건당 1,500자)·단계 이름·요청 목적 이름만 보낸다.
+  코드·스케줄러 쿼리 등 구현 내용, 라인·제품·조리법, J/O 표, 작성자 정보는 보내지 않는다. 시스템 지시로 가이드 밖 추측·내부 구현 답변을 막는다.
+  API 키와 질문 원문은 로그에 남기지 않는다(실패 시 예외 종류·HTTP 코드·모델명만).
+- **설정(.env, 변경 후 backend 재시작)**: `LLM_PROXY_URL`(기본 주소), `LLM_API_KEY`, `LLM_MODEL`(기본 `model-a` — 이 값만 바꾸면 모델 전환),
+  `LLM_TIMEOUT_SECONDS`(기본 30). URL·키 중 하나라도 비면 LLM 을 부르지 않고 가이드 목록만 보여 준다. `.env.example`·`.env.dev.example` 에 빈 항목 추가.
+- **화면**: 질문창이 이 API 를 부른다. LLM 답이면 'AI 답변' 표시 + '근거 가이드' 제목·열기 버튼, 아니면 1차와 같이 가이드 제목·미리보기·열기 버튼.
+- **파일**: `config/settings/base.py`, `api/llm_client.py`(신규), `api/views.py`(`popybara_ask`·`_popybara_*`), `api/urls.py`, `api/tests.py`(`PopybaraAskTest` 9건),
+  프론트 `api/client.ts`(`popybaraAPI.ask`), `types/index.ts`(`PopybaraAsk*`), `components/Popybara/*`, `styles/global.css`, i18n `request.popy.ai_answer`·`sources`.
+
 ### 기능 추가 (2026-12-10 — 의뢰서 작성 도우미 '포피바라': 단계 안내·결재 경로 미리보기·요청 목적 변경 예고·오류 칸 가리키기·가이드 질문)
 
 - **배경(사용자 의도)**: 기능이 많아져 사용자가 불편을 느끼고 질문이 담당자에게 몰린다. 화면 옆의 도우미에게 묻고 도움받게 하고,
