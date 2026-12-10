@@ -780,6 +780,33 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             'can_open': self.get_queryset().filter(id=dup.id).exists(),
         }})
 
+    # claude 수정 (2026-12-10): 포피바라 결재 경로 미리보기 API — 규칙은 모델(preview_route_zones)에 두고 여기서는 입력만 받는다
+    @action(detail=False, methods=['post'], url_path='route-preview')
+    def route_preview(self, request):
+        """작성 중인 의뢰서 내용으로 결재 경로 구역 구성을 미리 계산한다(저장하지 않는다).
+
+        본문: `detail`(의뢰 상세 dict), `jayerRows`(선택, `st`·`pp` 만 쓰인다),
+        `post_approver_count`(선택, 지정 제품 후결자 수).
+        응답: `{"zones": [[agent, ...], ...]}` — 구역 순서대로, 빈 리스트는 이번 경로에 없는 구역.
+        """
+        detail = request.data.get('detail')
+        if not isinstance(detail, dict):
+            return Response({'error': 'detail 이 필요합니다.'}, status=status.HTTP_400_BAD_REQUEST)
+        jayer_rows = request.data.get('jayerRows')
+        if not isinstance(jayer_rows, list):
+            jayer_rows = []
+        jayer_rows = [
+            {'st': r.get('st', ''), 'pp': r.get('pp', '')} for r in jayer_rows if isinstance(r, dict)
+        ]
+        try:
+            post_approver_count = max(0, int(request.data.get('post_approver_count') or 0))
+        except (TypeError, ValueError):
+            post_approver_count = 0
+        document = RequestDocument(
+            additional_notes=json.dumps({'detail': detail, 'jayerRows': jayer_rows}),
+        )
+        return Response({'zones': document.preview_route_zones(post_approver_count)})
+
     @action(detail=True, methods=['post'])
     def submit(self, request, pk=None):
         """상신: draft → under_review, PL 검토 단계 생성 (지정 PL 필수)
