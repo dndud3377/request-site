@@ -101,6 +101,19 @@ export interface DuplicateCheckResponse {
   duplicate: DuplicateDocument | null;
 }
 
+// claude 수정 (2026-12-10): 포피바라 결재 경로 미리보기(POST /documents/route-preview/) 요청·응답 타입
+/** 결재 경로 미리보기 요청 — 작성 중인 의뢰 상세와 J-ayer 행(st·pp 만 쓰인다). */
+export interface RoutePreviewParams {
+  detail: object;
+  jayerRows: { st: string; pp: string }[];
+  post_approver_count: number;
+}
+
+/** 결재 경로 미리보기 응답 — 구역 순서대로 agent 코드 목록(빈 배열 = 이번 경로에 없는 구역). */
+export interface RoutePreviewResponse {
+  zones: string[][];
+}
+
 export interface DuplicateCheckParams {
   line: string;
   partid_selection: string;

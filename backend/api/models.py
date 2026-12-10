@@ -632,6 +632,38 @@ class RequestDocument(models.Model):
             ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'),
         ]
 
+    # claude 수정 (2026-12-10): 포피바라 결재 경로 미리보기 — 작성 중 내용으로 구역별 실제 생성될 단계를 계산한다
+    def preview_route_zones(self, post_approver_count=0):
+        """작성 중인(저장 전일 수도 있는) 의뢰서 내용으로 결재 경로 구역 구성을 미리 계산한다.
+
+        `pause_zones()` 의 구역 순서를 그대로 따르고, 상신 시 단계 생성 규칙 중 **문서 내용만으로
+        판정되는 것**만 반영한다 — SA(`requires_sales_agreer`), R·RS 생략(`skip_r_stage`),
+        J 생략(`skip_j_stage`), E(`has_ppid_plel`), RA(고정 후결자 설정), PA(지정 후결자 수 또는
+        `requires_post_approver`). 검토자 변형(RV·PV·EV)은 지정할 때만 생기므로 빼고,
+        마스터 DB 대조가 필요한 J/O '자동 미진행' 생략·재상신 회차 생략은 반영하지 않는다.
+
+        post_approver_count: 작성자가 지정한 제품 후결자(PA) 수.
+        반환: 구역마다 agent 코드 리스트를 담은 리스트(빈 리스트 = 그 구역이 이번 경로에 없음).
+        """
+        has_ra = bool((getattr(settings, 'POST_APPROVER_LOGINID', '') or '').strip())
+        has_pa = post_approver_count > 0 or self.requires_post_approver()
+        include = {
+            'PL': True,
+            'SA': self.requires_sales_agreer(),
+            'R': not self.skip_r_stage(),
+            'RS': not self.skip_r_stage(),
+            'P': True,
+            'J': not self.skip_j_stage(),
+            'O': True,
+            'E': self.has_ppid_plel(),
+            'RA': has_ra,
+            'PA': has_pa,
+        }
+        return [
+            [agent for agent in zone if include.get(agent, False)]
+            for zone in self.pause_zones()
+        ]
+
     def pause_zone_for_agent(self, agent):
         """agent 가 속한 구역의 agent 집합을 반환한다(속한 구역이 없으면 None)."""
         for zone in self.pause_zones():

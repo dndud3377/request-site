@@ -323,6 +323,37 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 추가 (2026-12-10 — 의뢰서 작성 도우미 '포피바라': 단계 안내·결재 경로 미리보기·요청 목적 변경 예고·오류 칸 가리키기·가이드 질문)
+
+- **배경(사용자 의도)**: 기능이 많아져 사용자가 불편을 느끼고 질문이 담당자에게 몰린다. 화면 옆의 도우미에게 묻고 도움받게 하고,
+  나중에 AI(사내 LLM)가 요청서를 검토하는 창구로 키운다. 설계 시안: 아티팩트 '의뢰서 작성 도우미'.
+- **범위(사용자 결정)**: a 단계 안내·작성 중인 칸 따라가기 / b 결재 경로 미리보기 / d J/O 표 수정 시 요청 목적 변경 예고 /
+  e '다음'·상신·이력 등록 검증 오류 칸 가리키기 / g 자유 질문(가이드 글 검색). **입력값은 절대 바꾸지 않는다**(시안의 칩으로 값 채우기 f 는 제외).
+  입력 즉시 중복 감지(c)·LLM 답변은 후속. 가이드 투어 삭제는 별도 PR. 포피바라용 가이드 기능 키는 추가하지 않는다(사용자 결정).
+- **화면**:
+  - 모든 사용자에게 기본으로 보인다. 말풍선 머리의 '숨기기'로 숨기면 이 브라우저(localStorage `popybara_hidden`)에 기억하고,
+    오른쪽 아래 '🐾 포피바라 부르기' 버튼으로 다시 띄운다. 가이드 투어 미리보기(`?embed=tour`)에서는 띄우지 않는다.
+  - 1280px 이상: 본문 오른쪽에 기둥(372px)을 비우고(`.popy-on`), 캐릭터가 작성 중인 칸(포커스)·오류 칸 높이로 오르내린다.
+    더 좁으면 오른쪽 아래에 떠 있고 말풍선은 접힌 채 시작한다(검증 오류가 나면 펼친다). 캐릭터를 누르면 말풍선을 펼친다.
+  - 말풍선 상단 '결재 경로 미리보기'는 입력이 멈추고 0.5초 뒤 백엔드 `POST /documents/route-preview/` 로 계산한다
+    (규칙은 `docs/APPROVAL.md` API 표의 같은 날짜 행). 구역별 agent 코드에 마우스를 올리면 이름(`approval.agent_*`)이 보인다.
+    상신 창에서 지정하는 제품 후결자(PA)는 작성 중에는 0명이라, 필수 조건(C가문·연구소 제품)일 때만 미리 보인다.
+  - STEP1 은 비어 있는 필수 칸(`DETAIL_REQUIRED`) 이름을 알려 주고 다 채우면 한 번 알린다.
+  - STEP3·4 에서 `computeExpectedRequestPurpose` 결과가 지금 요청 목적과 달라지면 미리 알린다(실제 변경은 기존처럼 STEP4 '다음'의 확인 창).
+  - 검증 실패(`goToStep`·`handleSubmitClick`·`handleDirectHistoryClick` 의 `validate` 실패 3곳)마다 오류 목록(최대 5줄)과
+    '가리키는 칸으로 이동' 버튼을 보여 주고, `scrollToFirstError` 가 찾는 칸(`ERROR_SCROLL_TARGET_SELECTOR`)을 팔로 가리킨다.
+    토스트·빨간 표시 등 기존 동작은 그대로다.
+  - 질문창은 `GET /guides/?search=` 로 제목·내용을 찾아 최대 3건(제목·미리보기 120자)을 보여 준다. 기능 가이드는 '가이드 열기'로
+    기존 슬라이드 패널을, 글 가이드는 '가이드 페이지에서 보기'(새 탭 `/guide`)를 연다.
+- **파일**: `components/Popybara/`(`Popybara.tsx`·`PopybaraCharacter.tsx`·`useRoutePreview.ts`·`usePopybaraHidden.ts`·`constants.ts`·`Popybara.test.tsx`),
+  `pages/RequestPage/index.tsx`(연결만 — 단계 이름 배열 `stepLabels` 를 인디케이터와 함께 씀), `styles/global.css`(`.popy-*`),
+  `api/client.ts`(`documentsAPI.routePreview`), `types/index.ts`(`RoutePreviewParams`·`RoutePreviewResponse`), i18n `request.popy.*`(ko/en),
+  백엔드 `models.py`(`preview_route_zones`)·`views.py`(`route_preview`)·`tests.py`(`RoutePreviewTest` 12건).
+- **알려진 한계**: 미리보기는 J/O '자동 미진행' 생략·재상신 회차의 R/O 생략을 반영하지 않는다(마스터 DB·이전 회차가 필요).
+- **함께 고친 것(사용자 결정, 같은 날)**: STEP1 빈 필수 칸 오류 문구가 내부 필드명(`line: 필수 입력 항목입니다.`)으로 나오던 것을
+  화면 이름(`라인: 필수 입력 항목입니다.`)으로 바꿨다 — i18n `request.required_field`(`{{label}}`), 이름은 `request.<필드>`. 토스트·포피바라 공통.
+  STEP2 이후 문구는 원래 한글 이름이라 그대로다. 테스트 `requiredFieldLabel.test.tsx`.
+
 ### 기능 변경 (2026-12-09 — STEP2 MAP 정보: CLONE/EXISTING 에서 Map Option 1번도 4번(TSV)처럼 고를 수 있다)
 
 - **배경(사용자 요청)**: CLONE/EXISTING 에서 4번(TSV)만 열려 있던 Map Option 을 1번(`photo_backside`)도 같은 방식으로 고를 수 있게 한다.

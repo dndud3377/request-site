@@ -170,6 +170,10 @@ import { NumCheckPasteTarget } from './components/NumCheckImageUpload';
 import Step2 from './components/Step2';
 import Step3 from './components/Step3';
 import Step4 from './components/Step4';
+// claude 수정 (2026-12-10): 의뢰서 작성 도우미 '포피바라' 연결
+import Popybara, { PopybaraErrorEvent, PopybaraRecallButton } from '../../components/Popybara/Popybara';
+import { useRoutePreview } from '../../components/Popybara/useRoutePreview';
+import { usePopybaraHidden } from '../../components/Popybara/usePopybaraHidden';
 
 // bb 행의 bb_name(Ref.PART ID)을 "[라인] 제품" 형식으로 만든다(라인 없으면 제품만).
 const formatBbName = (location: string, product: string): string =>
@@ -484,6 +488,9 @@ export default function RequestPage(): React.ReactElement {
 
   // C가문(only_prodc=YES) 추가 후결자 — 상신 모달에서 PL 중 지정(고정 후결자 1명은 서버가 항상 포함)
   const [postApprovers, setPostApprovers] = useState<{ loginid: string; name: string }[]>([]);
+  // claude 수정 (2026-12-10): 포피바라 — 숨김 상태(브라우저 기억)와 검증 오류 알림. 가이드 투어 미리보기에서는 띄우지 않는다.
+  const [popyHidden, setPopyHidden] = usePopybaraHidden();
+  const [popyErrorEvent, setPopyErrorEvent] = useState<PopybaraErrorEvent | null>(null);
   const [postApproverSearch, setPostApproverSearch] = useState('');
   const [postApproverDropdownOpen, setPostApproverDropdownOpen] = useState(false);
   const [postApproverDropdownRect, setPostApproverDropdownRect] = useState<{ top: number; left: number; width: number } | null>(null);
@@ -2030,6 +2037,22 @@ export default function RequestPage(): React.ReactElement {
     () => Array.from({ length: STEP_LAST - lastStep }, (_, i) => lastStep + 1 + i),
     [lastStep],
   );
+  // claude 수정 (2026-12-10): 포피바라에 넘길 값 — 결재 경로 미리보기(백엔드 계산)·STEP1 빈 필수 칸·요청 기준으로 계산한 요청 목적
+  const popyEnabled = !isTourMode && !popyHidden;
+  const popyRoute = useRoutePreview({
+    detail, jayerRows, postApproverCount: postApprovers.length, enabled: popyEnabled,
+  });
+  const popyMissingRequired = useMemo(
+    () => (step === 1
+      ? DETAIL_REQUIRED.filter((f) => !String(detail[f] ?? '').trim()).map((f) => t(`request.${f}` as never) as string)
+      : []),
+    [step, detail, t],
+  );
+  const popyExpectedPurpose = useMemo(
+    () => computeExpectedRequestPurpose(jayerRows, oayerRows) ?? '',
+    [jayerRows, oayerRows],
+  );
+  const notifyPopyErrors = (messages: string[]) => setPopyErrorEvent({ id: Date.now(), messages });
   // claude 수정 (2026-10-16): 참조 요청서 '없음' 모드 — 변경전/변경후 표를 지금 J/O 표와 대조한 결과(셀 오류 표시용).
   // '다음'·상신 관문(addBaGateError)도 같은 함수로 다시 계산한다.
   const baManualCheck = useMemo(
@@ -4722,11 +4745,12 @@ export default function RequestPage(): React.ReactElement {
     const errorMessages: string[] = [];
 
     if (currentStep === 1) {
+      // claude 수정 (2026-12-10): 오류 문구에 내부 필드명(line·partid_selection 등) 대신 화면 이름(라인·제품 이름 등)을 쓴다 — 사용자 결정
       DETAIL_REQUIRED.forEach((field) => {
         const val = detail[field] as string;
         if (!val?.trim()) {
           newErrors[field] = t('request.required');
-          errorMessages.push(`${field}: 필수 입력 항목입니다.`);
+          errorMessages.push(t('request.required_field', { label: t(`request.${field}` as never) as string }));
         }
       });
       // 제품 이름(partid_selection)은 목록에 있는 값만 허용 (값은 있으나 목록 밖이면 진행 차단)
@@ -5497,6 +5521,7 @@ export default function RequestPage(): React.ReactElement {
       const result = validate(s);
       if (!result.valid) {
         result.errors.forEach(msg => addToast(msg, 'error'));
+        notifyPopyErrors(result.errors); // claude 수정 (2026-12-10): 포피바라가 오류 칸을 가리킨다
         // 현재 단계에 고칠 오류가 없으면 입력칸이 있는 단계로 되돌려 보낸다(확인 모달 없이 즉시).
         const errorStep = result.redirectStep ?? s;
         if (errorStep !== step) setStep(errorStep);
@@ -5625,6 +5650,7 @@ export default function RequestPage(): React.ReactElement {
     const result = validate(lastStep);
     if (!result.valid) {
       result.errors.forEach(msg => addToast(msg, 'error'));
+      notifyPopyErrors(result.errors); // claude 수정 (2026-12-10): 포피바라가 오류 칸을 가리킨다
       // 상신에서도 마지막 단계에 고칠 오류가 없으면 입력칸이 있는 단계로 이동시킨다.
       if (result.redirectStep) setStep(result.redirectStep);
       scrollToFirstError(result.redirectStep ?? 5);
@@ -5707,6 +5733,7 @@ export default function RequestPage(): React.ReactElement {
     const result = validate(lastStep);
     if (!result.valid) {
       result.errors.forEach(msg => addToast(msg, 'error'));
+      notifyPopyErrors(result.errors); // claude 수정 (2026-12-10): 포피바라가 오류 칸을 가리킨다
       if (result.redirectStep) setStep(result.redirectStep);
       scrollToFirstError(result.redirectStep ?? lastStep);
       return;
@@ -5912,9 +5939,19 @@ export default function RequestPage(): React.ReactElement {
     );
   };
 
+  // claude 수정 (2026-12-10): 단계 이름을 인디케이터와 포피바라가 함께 쓰도록 한곳에 둔다
+  const stepLabels = [
+    t('request.section_detail'),
+    t('request.section_map'),
+    t('request.job_li'),
+    t('request.ovl_li'),
+    t('request.bb_li'),
+  ];
+
   // ===== Main Render =====
   return (
-    <div className="container page">
+    // claude 수정 (2026-12-10): 포피바라가 보일 때 오른쪽 기둥 자리를 비우고(popy-on), 포커스를 따라갈 범위를 표시한다(data-popy-scope)
+    <div className={`container page${popyEnabled ? ' popy-on' : ''}`} data-popy-scope="">
       <div className="page-header">
         {/* claude 수정 (2026-11-23): 중단(PAUSE) 문서 편집은 '수정 후 재개' 제목·안내로 — 반려 재상신 문구가 나와 오해 소지. 하드코딩 문구는 i18n 키로 */}
         <h1>{isResumeMode ? t('request.resume_edit_title') : (isPeerReviewMode || isEditMode) ? t('request.edit_title') : t('request.title')}</h1>
@@ -5933,13 +5970,7 @@ export default function RequestPage(): React.ReactElement {
         stepTitle={(label) => t('request.step_move' as never, { label }) as string}
         disabledSteps={disabledSteps}
         disabledStepTitle={(label) => t('request.step_locked_map_only' as never, { label }) as string}
-        steps={[
-          t('request.section_detail'),
-          t('request.section_map'),
-          t('request.job_li'),
-          t('request.ovl_li'),
-          t('request.bb_li'),
-        ]}
+        steps={stepLabels}
       />
 
       {step === 1 && (
@@ -7274,6 +7305,26 @@ export default function RequestPage(): React.ReactElement {
         onRestoreBase={stepTour.restoreBase}
         onClose={stepTour.close}
       />
+
+      {/* claude 수정 (2026-12-10): 의뢰서 작성 도우미 포피바라 — 모든 사용자에게 기본으로 보이고 숨길 수 있다(가이드 투어 미리보기 제외) */}
+      {!isTourMode && (popyHidden ? (
+        <PopybaraRecallButton onShow={() => setPopyHidden(false)} />
+      ) : (
+        <Popybara
+          step={step}
+          lastStep={lastStep}
+          stepLabels={stepLabels}
+          requestPurpose={detail.request_purpose}
+          missingRequired={popyMissingRequired}
+          expectedPurpose={popyExpectedPurpose}
+          route={popyRoute}
+          errorEvent={popyErrorEvent}
+          errorTargetSelector={ERROR_SCROLL_TARGET_SELECTOR}
+          scopeSelector="[data-popy-scope]"
+          onOpenFeatureGuide={toggleSlidePanel}
+          onHide={() => setPopyHidden(true)}
+        />
+      ))}
 
       <GuideSlidePanel
         featureKey={slidePanel.featureKey}
