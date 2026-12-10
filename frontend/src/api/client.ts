@@ -31,6 +31,8 @@ import {
   UserForAssignment,
   DuplicateCheckParams,
   DuplicateCheckResponse,
+  RoutePreviewParams,
+  RoutePreviewResponse,
   UserGroup,
   AvailableGroupMember,
   UserRole,
@@ -236,6 +238,13 @@ const duplicateCheck = async (params: DuplicateCheckParams) => {
   });
   if (params.exclude_id) query.append('exclude_id', String(params.exclude_id));
   const data = await get<DuplicateCheckResponse>(`/documents/duplicate-check/?${query.toString()}`);
+  return { data };
+};
+
+// claude 수정 (2026-12-10): 포피바라 결재 경로 미리보기 — 구역 규칙은 백엔드(preview_route_zones)가 계산한다
+/** 작성 중인 의뢰서 내용으로 결재 경로 구역 구성을 미리 계산한다(저장하지 않는다). */
+const routePreview = async (params: RoutePreviewParams) => {
+  const data = await post<RoutePreviewResponse>('/documents/route-preview/', params);
   return { data };
 };
 
@@ -657,6 +666,7 @@ export const documentsAPI = {
   resubmit: resubmitDocument,
   requesterResubmit: requesterResubmitDocument,
   duplicateCheck,
+  routePreview,
   directApprove: directApproveDocument,
   withdraw: withdrawDocument,
   confirmWithdraw,
