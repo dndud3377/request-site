@@ -12,9 +12,6 @@ export const TYPING_DELAY_MS = 350;
 export const ERROR_TARGET_LOOKUP_DELAY_MS = 150;
 /** 웃는 표정을 유지하는 시간. */
 export const CHEER_DURATION_MS = 1600;
-/** 자유 질문 답변에 싣는 가이드 글 수와 미리보기 글자 수. */
-export const GUIDE_ANSWER_LIMIT = 3;
-export const GUIDE_SNIPPET_LENGTH = 120;
 
 /** 캐릭터가 오른쪽 기둥에 서는 넓은 화면 기준(이보다 좁으면 오른쪽 아래에 떠 있다). */
 export const POPYBARA_WIDE_QUERY = '(min-width: 1280px)';

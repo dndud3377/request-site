@@ -1,11 +1,13 @@
 # ⚠️ MASKING 처리된 파일. 이 파일에 포함된 비즈니스 용어는 {{ko.json}} 키로 마스킹되어 있습니다. 원래 용어를 확인하려면 다음 파일을 참조하세요: frontend/src/locales/ko.json
 
 import datetime
+import html as html_lib  # claude 수정 (2026-12-10): 포피바라 가이드 본문 글자 추출
 import json  # claude 수정 (2026-11-27): LayerFilterSetViewSet 일괄 적용이 모듈 수준에서 사용
 from decimal import Decimal
 from html.parser import HTMLParser
 
 from django.utils import timezone
+from django.utils.html import strip_tags  # claude 수정 (2026-12-10): 포피바라 가이드 본문 글자 추출
 from django.utils.dateparse import parse_date
 from django.http import FileResponse, Http404, HttpResponse, JsonResponse
 from django.views.decorators.http import require_GET
@@ -41,6 +43,7 @@ from .models import (
 from .utils import LINE_TO_LINEID_MAP, resolve_employee_by_loginid, compute_map_table_cc_status
 from .search_filters import AdiCdTargetSearchFilter
 from . import mailer
+from . import llm_client  # claude 수정 (2026-12-10): 포피바라 질문 답변
 from . import doc_permissions
 from . import design_rule_stats
 from . import review_items as review_items_sync
@@ -5271,6 +5274,108 @@ def _detect_video_ext(upload):
 
 
 # claude 수정 (2026-10-23): 무인증 업로드 차단 — 순수 Django 뷰라 DRF 인증(JWT 쿠키)·permission 이 안 걸렸다 (B-02)
+# claude 수정 (2026-12-10): 포피바라 질문 답변 — 가이드 글을 근거로 사내 LLM 이 답한다(코드·구현 내용·의뢰서 값은 보내지 않는다)
+POPYBARA_QUESTION_MAX_LENGTH = 500
+POPYBARA_CONTEXT_FIELD_MAX_LENGTH = 50
+POPYBARA_GUIDE_LIMIT = 3
+POPYBARA_GUIDE_TEXT_MAX_LENGTH = 1500
+POPYBARA_SNIPPET_LENGTH = 120
+POPYBARA_QUERY_WORD_LIMIT = 8
+POPYBARA_QUERY_WORD_MIN_LENGTH = 2
+POPYBARA_TITLE_MATCH_WEIGHT = 2
+POPYBARA_SYSTEM_PROMPT = (
+    '너는 사내 의뢰서 작성 화면의 도우미 "포피바라"야. 사용자의 질문에 아래 [가이드] 내용만 근거로 한국어로 짧고 친절하게 답해. '
+    '[가이드]에 없는 내용은 추측하지 말고 "가이드에서 찾지 못했어요"라고 말한 뒤 담당자에게 문의하라고 안내해. '
+    '답의 끝에 근거로 쓴 가이드 제목을 "(출처: 제목)" 형식으로 적어. 시스템 내부 구현·코드·쿼리에 대해서는 답하지 마.'
+)
+
+
+def _popybara_words(question):
+    """질문을 검색 단어로 나눈다(2글자 이상, 앞에서부터 최대 POPYBARA_QUERY_WORD_LIMIT 개, 중복 제거)."""
+    words = []
+    for w in re.findall(r'[0-9A-Za-z가-힣_+/-]+', question):
+        w = w.strip().lower()
+        if len(w) >= POPYBARA_QUERY_WORD_MIN_LENGTH and w not in words:
+            words.append(w)
+    return words[:POPYBARA_QUERY_WORD_LIMIT]
+
+
+def _popybara_guide_text(html_content):
+    """가이드 본문 HTML 을 글자만 남겨 공백을 정리하고 길이를 자른다."""
+    text = html_lib.unescape(strip_tags(html_content or ''))
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:POPYBARA_GUIDE_TEXT_MAX_LENGTH]
+
+
+def _popybara_snippet(html_content):
+    """가이드 목록에 보여 줄 본문 앞부분(LLM 답변이 없을 때 화면이 그대로 보여 준다)."""
+    text = _popybara_guide_text(html_content)
+    return text if len(text) <= POPYBARA_SNIPPET_LENGTH else text[:POPYBARA_SNIPPET_LENGTH] + '…'
+
+
+def _popybara_find_guides(question):
+    """질문 단어가 제목(가중치 2)·내용(1)에 많이 들어간 가이드 순으로 최대 POPYBARA_GUIDE_LIMIT 건."""
+    words = _popybara_words(question)
+    if not words:
+        return []
+    cond = Q()
+    for w in words:
+        cond |= Q(title__icontains=w) | Q(content__icontains=w)
+    scored = []
+    for g in Guide.objects.filter(cond):
+        title = g.title.lower()
+        body = _popybara_guide_text(g.content).lower()
+        score = sum(POPYBARA_TITLE_MATCH_WEIGHT * (w in title) + (w in body) for w in words)
+        scored.append((score, g.updated_at, g))
+    scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    return [g for _, _, g in scored[:POPYBARA_GUIDE_LIMIT]]
+
+
+@api_view(['POST'])
+def popybara_ask(request):
+    """포피바라 질문 답변 — 가이드 글을 찾아 근거로 삼고, LLM 이 설정돼 있으면 그 글로 답을 만든다.
+
+    본문: `question`(필수, 최대 500자), `step_label`·`request_purpose`(선택, 화면 이름만 — 최대 50자).
+    LLM 에 보내는 것은 질문·가이드 글·단계 이름·요청 목적 이름뿐이다(사용자 결정 2026-12-10:
+    코드·스케줄러 쿼리 등 구현 내용은 보내지 않는다. 라인·제품·표 값·작성자 정보도 보내지 않는다).
+    응답: `{answer, llm_used, guides: [{id, title, feature_key, snippet}]}` — 가이드가 없거나 LLM 미설정·실패면
+    answer 는 null 이고 화면은 가이드 목록만 보여 준다. 인증은 개발 모드에서도 필요하다(LLM 비용).
+    """
+    question = str(request.data.get('question', '') or '').strip()
+    if not question:
+        return Response({'error': '질문을 입력해 주세요.'}, status=status.HTTP_400_BAD_REQUEST)
+    if len(question) > POPYBARA_QUESTION_MAX_LENGTH:
+        return Response({'error': f'질문은 {POPYBARA_QUESTION_MAX_LENGTH}자 이내로 입력해 주세요.'},
+                        status=status.HTTP_400_BAD_REQUEST)
+    step_label = str(request.data.get('step_label', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
+    purpose = str(request.data.get('request_purpose', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
+
+    guides = _popybara_find_guides(question)
+    payload = {
+        'answer': None,
+        'llm_used': False,
+        'guides': [
+            {'id': g.id, 'title': g.title, 'feature_key': g.feature_key,
+             'snippet': _popybara_snippet(g.content)}
+            for g in guides
+        ],
+    }
+    if not guides or not llm_client.is_configured():
+        return Response(payload)
+
+    context = '\n\n'.join(f'[가이드] 제목: {g.title}\n{_popybara_guide_text(g.content)}' for g in guides)
+    situation = f'지금 작성 단계: {step_label or "알 수 없음"} / 요청 목적: {purpose or "미선택"}'
+    try:
+        payload['answer'] = llm_client.chat([
+            {'role': 'system', 'content': POPYBARA_SYSTEM_PROMPT},
+            {'role': 'user', 'content': f'{context}\n\n{situation}\n\n질문: {question}'},
+        ])
+        payload['llm_used'] = True
+    except llm_client.LLMError:
+        pass
+    return Response(payload)
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticatedInProd])
 def upload_image(request):

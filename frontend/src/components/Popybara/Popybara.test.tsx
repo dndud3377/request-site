@@ -10,15 +10,21 @@ import Popybara, { PopybaraErrorEvent } from './Popybara';
 import { RoutePreviewState } from './useRoutePreview';
 import i18n from '../../i18n';
 
-const mockState: { search: string; guides: unknown[]; fail: boolean } = { search: '', guides: [], fail: false };
+// claude 수정 (2026-12-10): 질문이 가이드 직접 검색 → popybaraAPI.ask(가이드 근거 + LLM)로 바뀌어 목을 교체
+const mockState: {
+  params: { question: string; step_label: string; request_purpose: string } | null;
+  answer: string | null;
+  guides: unknown[];
+  fail: boolean;
+} = { params: null, answer: null, guides: [], fail: false };
 
 jest.mock('../../api/client', () => ({
-  guidesAPI: {
-    list: (params: { search?: string }) => {
-      mockState.search = params.search ?? '';
+  popybaraAPI: {
+    ask: (params: { question: string; step_label: string; request_purpose: string }) => {
+      mockState.params = params;
       return mockState.fail
         ? Promise.reject(new Error('x'))
-        : Promise.resolve({ data: { results: mockState.guides, count: mockState.guides.length } });
+        : Promise.resolve({ data: { answer: mockState.answer, llm_used: !!mockState.answer, guides: mockState.guides } });
     },
   },
 }));
@@ -54,7 +60,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.useFakeTimers();
-  mockState.search = '';
+  mockState.params = null;
+  mockState.answer = null;
   mockState.guides = [];
   mockState.fail = false;
 });
@@ -110,17 +117,35 @@ test('검증 오류를 받으면 건수·내용과 이동 버튼을 보여 준�
   expect(screen.getByRole('button', { name: '가리키는 칸으로 이동' })).toBeTruthy();
 });
 
-test('질문하면 가이드를 검색해 제목·미리보기와 기능 가이드 열기 버튼을 준다', async () => {
-  mockState.guides = [
-    { id: 3, guide_type: 'feature', feature_key: 'step2_num_check', title: '숫자 확인 필수', content: '<p>기준값 <b>이상</b>이면 사진 2장</p>', author_name: 'a', author_role: 'MASTER', created_at: '', updated_at: '' },
-  ];
+const GUIDE = { id: 3, title: '숫자 확인 필수', feature_key: 'step2_num_check', snippet: '기준값 이상이면 사진 2장' };
+
+const askQuestion = (q: string) => {
+  fireEvent.change(screen.getByLabelText(/포피바라에게 묻기/), { target: { value: q } });
+  fireEvent.submit(screen.getByLabelText(/포피바라에게 묻기/).closest('form') as HTMLFormElement);
+};
+
+test('LLM 답변이 오면 AI 답변 표시와 근거 가이드를 보여 주고, 단계·요청 목적 이름만 보낸다', async () => {
+  mockState.answer = '기준값 이상이면 사진을 2장 이상 붙여요. (출처: 숫자 확인 필수)';
+  mockState.guides = [GUIDE];
+  renderPopy({ step: 2, requestPurpose: '신규' });
+  flush();
+  askQuestion('숫자 확인은 뭐예요?');
+  await waitFor(() => expect(screen.getByText('AI 답변')).toBeTruthy());
+  expect(screen.getByText(/사진을 2장 이상 붙여요/)).toBeTruthy();
+  expect(screen.getByText('근거 가이드')).toBeTruthy();
+  expect(screen.getByText('숫자 확인 필수')).toBeTruthy();
+  expect(screen.queryByText('기준값 이상이면 사진 2장')).toBeNull();
+  expect(mockState.params).toEqual({ question: '숫자 확인은 뭐예요?', step_label: 'MAP 정보', request_purpose: '신규' });
+});
+
+test('LLM 답이 없으면 가이드 제목·미리보기와 기능 가이드 열기 버튼을 준다', async () => {
+  mockState.guides = [GUIDE];
   const opened: string[] = [];
   renderPopy({ onOpenFeatureGuide: (fk) => { opened.push(fk); } });
   flush();
-  fireEvent.change(screen.getByLabelText(/포피바라에게 묻기/), { target: { value: '숫자 확인' } });
-  fireEvent.submit(screen.getByLabelText(/포피바라에게 묻기/).closest('form') as HTMLFormElement);
+  askQuestion('숫자 확인');
   await waitFor(() => expect(screen.getByText('숫자 확인 필수')).toBeTruthy());
-  expect(mockState.search).toBe('숫자 확인');
+  expect(screen.queryByText('AI 답변')).toBeNull();
   expect(screen.getByText('기준값 이상이면 사진 2장')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '가이드 열기' }));
   expect(opened).toEqual(['step2_num_check']);
@@ -129,9 +154,16 @@ test('질문하면 가이드를 검색해 제목·미리보기와 기능 가이�
 test('가이드가 없으면 못 찾았다고 답한다', async () => {
   renderPopy();
   flush();
-  fireEvent.change(screen.getByLabelText(/포피바라에게 묻기/), { target: { value: '없는 말' } });
-  fireEvent.submit(screen.getByLabelText(/포피바라에게 묻기/).closest('form') as HTMLFormElement);
+  askQuestion('없는 말');
   await waitFor(() => expect(screen.getByText(/관련 글을 못 찾았어요/)).toBeTruthy());
+});
+
+test('질문 API 가 실패하면 오류 문구를 보여 준다', async () => {
+  mockState.fail = true;
+  renderPopy();
+  flush();
+  askQuestion('MAP 목적');
+  await waitFor(() => expect(screen.getByText(/가이드를 불러오지 못했어요/)).toBeTruthy());
 });
 
 test('숨기기 버튼은 onHide 를 부른다', () => {

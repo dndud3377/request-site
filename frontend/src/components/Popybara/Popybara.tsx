@@ -1,17 +1,15 @@
 // claude 수정 (2026-12-10): 의뢰서 작성 도우미 '포피바라' 신설 — 단계 안내·결재 경로 미리보기·요청 목적 변경 예고·오류 칸 가리키기·가이드 질문
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { guidesAPI } from '../../api/client';
-import { Guide, GuideFeatureKey } from '../../types';
+import { popybaraAPI } from '../../api/client';
+import { GuideFeatureKey } from '../../types';
 import PopybaraCharacter from './PopybaraCharacter';
 import { RoutePreviewState } from './useRoutePreview';
 import {
   CHARACTER_ANCHOR_PX,
   CHEER_DURATION_MS,
   ERROR_TARGET_LOOKUP_DELAY_MS,
-  GUIDE_ANSWER_LIMIT,
   GUIDE_PAGE_PATH,
-  GUIDE_SNIPPET_LENGTH,
   POPYBARA_WIDE_QUERY,
   PopybaraMood,
   PopybaraTone,
@@ -42,6 +40,8 @@ interface PopyMessage {
   text: string;
   actions?: PopyAction[];
   guides?: GuideHit[];
+  /** 사내 LLM 이 만든 답인가('AI 답변' 표시). */
+  ai?: boolean;
 }
 
 type NewMessage = Omit<PopyMessage, 'id'>;
@@ -70,13 +70,6 @@ const J_STEP = 3;
 const O_STEP = 4;
 const MAX_ERROR_LINES = 5;
 const FOCUS_CONTAINER_SELECTOR = '[data-error-box], .form-group, td, th';
-
-/** 가이드 본문 HTML 을 글자만 남겨 앞부분만 자른다. */
-function toSnippet(html: string): string {
-  const text = new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '';
-  const flat = text.replace(/\s+/g, ' ').trim();
-  return flat.length > GUIDE_SNIPPET_LENGTH ? `${flat.slice(0, GUIDE_SNIPPET_LENGTH)}…` : flat;
-}
 
 const Popybara: React.FC<Props> = ({
   step, lastStep, stepLabels, requestPurpose, missingRequired, expectedPurpose, route,
@@ -269,7 +262,8 @@ const Popybara: React.FC<Props> = ({
     return () => window.clearTimeout(timer);
   }, [errorEvent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ----- (g) 자유 질문: 가이드 글(제목·내용)에서 찾아 인용한다 -----
+  // ----- (g) 자유 질문: 가이드 글을 근거로 사내 LLM 이 답한다. LLM 미설정·실패면 찾은 가이드 목록만 보여 준다 -----
+  // claude 수정 (2026-12-10): 가이드 직접 검색(guidesAPI.list) → 백엔드 popybara/ask(가이드 근거 + LLM)로 교체
   const ask = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = question.trim();
@@ -286,13 +280,19 @@ const Popybara: React.FC<Props> = ({
     setMood('think');
     let reply: NewMessage;
     try {
-      const res = await guidesAPI.list({ search: q });
-      const hits: GuideHit[] = res.data.results.slice(0, GUIDE_ANSWER_LIMIT).map((g: Guide) => ({
-        id: g.id, title: g.title, snippet: toSnippet(g.content), featureKey: g.feature_key,
+      const res = await popybaraAPI.ask({
+        question: q, step_label: stepLabels[step - 1] ?? '', request_purpose: requestPurpose,
+      });
+      const hits: GuideHit[] = res.data.guides.map((g) => ({
+        id: g.id, title: g.title, snippet: g.snippet, featureKey: g.feature_key,
       }));
-      reply = hits.length > 0
-        ? { tone: 'info', text: t('request.popy.guide_found', { count: hits.length }), guides: hits }
-        : { tone: 'info', text: t('request.popy.guide_not_found') };
+      if (res.data.answer) {
+        reply = { tone: 'info', text: res.data.answer, guides: hits, ai: true };
+      } else {
+        reply = hits.length > 0
+          ? { tone: 'info', text: t('request.popy.guide_found', { count: hits.length }), guides: hits }
+          : { tone: 'info', text: t('request.popy.guide_not_found') };
+      }
     } catch {
       reply = { tone: 'err', text: t('request.popy.guide_error') };
     }
@@ -358,13 +358,15 @@ const Popybara: React.FC<Props> = ({
           <div ref={msgsRef} className={`popy-msgs${showHistory ? ' hist' : ''}`} aria-live="polite">
             {list.map((m) => (
               <div key={m.id} className={`popy-mb ${m.tone}`}>
+                {m.ai && <span className="popy-ai-tag">{t('request.popy.ai_answer')}</span>}
                 {m.text}
+                {m.ai && m.guides && m.guides.length > 0 && <div className="popy-sources">{t('request.popy.sources')}</div>}
                 {m.guides && (
                   <ul className="popy-guides">
                     {m.guides.map((g) => (
                       <li key={g.id}>
                         <b>{g.title}</b>
-                        {g.snippet && <span className="popy-snippet">{g.snippet}</span>}
+                        {g.snippet && !m.ai && <span className="popy-snippet">{g.snippet}</span>}
                         {g.featureKey ? (
                           <button type="button" onClick={() => onOpenFeatureGuide(g.featureKey as GuideFeatureKey, g.title)}>
                             {t('request.popy.open_guide')}
