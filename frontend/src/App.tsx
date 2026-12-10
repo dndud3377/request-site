@@ -17,6 +17,8 @@ import PermissionPage from './pages/PermissionPage';
 import GuidePage from './pages/GuidePage';
 import AddressBookPage from './pages/AddressBookPage';
 import { useVersionWatcher } from './hooks/useVersionWatcher';
+import { PopybaraProvider } from './components/Popybara/PopybaraProvider';
+import { PopybaraHost } from './components/Popybara/Popybara';
 
 function Footer(): React.ReactElement {
   return (
@@ -87,6 +89,8 @@ function AppContent(): React.ReactElement {
         {routes}
       </main>
       <Footer />
+      {/* claude 수정 (2026-12-10): 포피바라를 의뢰서 화면 전용에서 전체 화면 공통으로 옮김(로그인·가이드 투어 미리보기 제외) */}
+      <PopybaraHost />
     </div>
   );
 }
@@ -96,7 +100,9 @@ export default function App(): React.ReactElement {
     <BrowserRouter>
       <AuthProvider>
         <ToastProvider>
-          <AppContent />
+          <PopybaraProvider>
+            <AppContent />
+          </PopybaraProvider>
         </ToastProvider>
       </AuthProvider>
     </BrowserRouter>
