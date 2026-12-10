@@ -184,6 +184,18 @@ LAYER_NP_KEYWORDS = {
 # 해석·검증은 api/applied_map_option.py 가 한다(잘못된 항목은 경고 로그 후 무시). 비우면 매칭 없음. 변경 후 backend 재시작 필요.
 APPLIED_MAP_OPTION_KEYWORDS = os.environ.get('APPLIED_MAP_OPTION_KEYWORDS', '')
 
+# claude 수정 (2026-12-10): 포피바라 질문 답변용 사내 LLM 프록시(OpenAI 호환 /chat/completions).
+# LLM_PROXY_URL 은 기본 주소(코드가 /chat/completions 를 붙인다 — 이미 그 경로로 끝나면 그대로 쓴다).
+# URL·키 중 하나라도 비면 LLM 을 부르지 않고 가이드 검색 결과만 돌려준다. 변경 후 backend 재시작 필요.
+LLM_PROXY_URL = os.environ.get('LLM_PROXY_URL', '')
+LLM_API_KEY = os.environ.get('LLM_API_KEY', '')
+LLM_MODEL = os.environ.get('LLM_MODEL', '') or 'model-a'
+LLM_TIMEOUT_SECONDS_DEFAULT = 30.0
+try:
+    LLM_TIMEOUT_SECONDS = float(os.environ.get('LLM_TIMEOUT_SECONDS', '') or LLM_TIMEOUT_SECONDS_DEFAULT)
+except ValueError:
+    LLM_TIMEOUT_SECONDS = LLM_TIMEOUT_SECONDS_DEFAULT
+
 # DXHUB 메일 API (결재 알림 발송)
 DXHUB_MAIL_URL = os.environ.get('DXHUB_MAIL_URL', '')
 DXHUB_API_KEY = os.environ.get('DXHUB_API_KEY', '')
