@@ -1879,6 +1879,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 | 상신 | `submit/` | **`designated_pl_loginids`(배열, 2026-07)** — 단일 `designated_pl_loginid` 도 호환(`_resolve_designated_pls`) |
 | 재상신 | `resubmit/` | 상신과 동일(배열 우선 + 단일 호환) |
 | 상신 전 중복 확인 (2026-11-04) | **`GET /documents/duplicate-check/`**(목록 경로, `{id}` 없음) | 쿼리 `line`·`partid_selection`·`process_id`·`request_purpose`·`exclude_id` → `{duplicate: null \| {id, title, status, requester_name, can_open}}`. 아래 "중복 상신 차단" 절 |
+| 결재 경로 미리보기 (2026-12-10) | **`POST /documents/route-preview/`**(목록 경로, 저장 안 함) | 본문 `detail`(의뢰 상세 — `request_purpose`·`other_purpose`·`map_type`·`ea_change`·`ea_value`·`only_prodc` 만 쓰임)·`jayerRows`(`st`·`pp`)·`post_approver_count` → `{zones: [[agent,…],…]}`. 규칙은 `RequestDocument.preview_route_zones()` — `pause_zones()` 구역 순서 + SA(`requires_sales_agreer`)·R/RS 생략(`skip_r_stage`)·J 생략(`skip_j_stage`)·E(`has_ppid_plel`)·RA(`POST_APPROVER_LOGINID` 설정)·PA(지정 수 또는 `requires_post_approver`). 검토자 변형(RV·PV·EV)과 마스터 DB 대조가 필요한 J/O '자동 미진행' 생략·재상신 회차 생략(R 생략·O 재합의 생략)은 **반영하지 않는다**. 의뢰서 화면 도우미 포피바라가 쓴다(`docs/REQUEST.md` 2026-12-10 절) |
 | 철회 | `withdraw/` | `reason`(진행 중 문서는 필수) |
 | 철회 확인 | `confirm-withdraw/` | `agent`, `step_id`(선택, 2026-11-11 — 주면 그 단계를 확인) |
 | 철회 거부 | `reject-withdraw/` | - |
