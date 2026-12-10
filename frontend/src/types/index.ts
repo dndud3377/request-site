@@ -114,6 +114,30 @@ export interface RoutePreviewResponse {
   zones: string[][];
 }
 
+// claude 수정 (2026-12-10): 포피바라 질문 답변(POST /popybara/ask/) 요청·응답 타입
+export interface PopybaraAskParams {
+  question: string;
+  /** 지금 작성 단계 이름(화면 이름만). */
+  step_label: string;
+  /** 요청 목적 이름(화면 이름만). */
+  request_purpose: string;
+}
+
+export interface PopybaraAskGuide {
+  id: number;
+  title: string;
+  feature_key: GuideFeatureKey | null;
+  /** 본문 앞부분(HTML 을 뺀 글자). */
+  snippet: string;
+}
+
+/** answer 가 null 이면 LLM 미설정·실패 또는 근거 가이드 없음 — 화면은 가이드 목록만 보여 준다. */
+export interface PopybaraAskResponse {
+  answer: string | null;
+  llm_used: boolean;
+  guides: PopybaraAskGuide[];
+}
+
 export interface DuplicateCheckParams {
   line: string;
   partid_selection: string;
