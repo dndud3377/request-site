@@ -16685,3 +16685,121 @@ class RoutePreviewTest(TestCase):
         from rest_framework.test import APIClient
         r = APIClient().post(self.URL, {'detail': {}}, format='json')
         self.assertIn(r.status_code, (401, 403))
+
+
+# claude 수정 (2026-12-10): 포피바라 질문 답변(popybara/ask) + 사내 LLM 클라이언트 테스트 신설 — 실제 네트워크는 부르지 않는다
+@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5)
+class PopybaraAskTest(TestCase):
+    """`POST /api/popybara/ask/` — 가이드 글을 근거로 LLM 이 답하고, 실패·미설정이면 가이드 목록만 돌려준다."""
+
+    URL = '/api/popybara/ask/'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='asker', mail='asker@c.com', role='NONE')
+        self.client.force_authenticate(user=self.user)
+        self.g_map = Guide.objects.create(
+            guide_type='feature', feature_key='step2_map_type', title='MAP 목적 고르기',
+            content='<p>NEW 는 처음 만드는 MAP, <b>EXISTING</b> 은 이미 등록된 MAP</p>', author_name='a', author_role='MASTER',
+        )
+        self.g_num = Guide.objects.create(
+            guide_type='info', title='숫자 확인 필수', content='<p>기준값 이상이면 사진 2장</p>',
+            author_name='a', author_role='MASTER',
+        )
+
+    def _fake_response(self, status_code=200, content='MAP 목적은 NEW·CLONE·EXISTING 중에 골라요. (출처: MAP 목적 고르기)'):
+        from unittest import mock
+        resp = mock.Mock()
+        resp.status_code = status_code
+        resp.json.return_value = {'choices': [{'message': {'content': content}}]}
+        return resp
+
+    def _ask(self, question, **extra):
+        return self.client.post(self.URL, dict({'question': question}, **extra), format='json')
+
+    def test_answers_with_llm_using_guide_context(self):
+        from unittest import mock
+        with mock.patch('api.llm_client.requests.post', return_value=self._fake_response()) as post:
+            r = self._ask('MAP 목적은 뭘 골라요?', step_label='MAP 정보', request_purpose='신규')
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertTrue(body['llm_used'])
+        self.assertIn('NEW·CLONE·EXISTING', body['answer'])
+        self.assertEqual(body['guides'][0]['id'], self.g_map.id)
+        self.assertEqual(body['guides'][0]['feature_key'], 'step2_map_type')
+        url = post.call_args.args[0]
+        kwargs = post.call_args.kwargs
+        self.assertEqual(url, 'https://llm.example/chat/completions')
+        self.assertEqual(kwargs['headers']['Authorization'], 'Bearer k-secret')
+        self.assertEqual(kwargs['json']['model'], 'model-a')
+        self.assertEqual(kwargs['json']['temperature'], 0.3)
+        self.assertEqual(kwargs['timeout'], 5)
+        user_msg = kwargs['json']['messages'][1]['content']
+        self.assertIn('MAP 목적 고르기', user_msg)
+        self.assertIn('EXISTING 은 이미 등록된 MAP', user_msg)  # HTML 태그는 빠진다
+        self.assertNotIn('<b>', user_msg)
+        self.assertIn('지금 작성 단계: MAP 정보 / 요청 목적: 신규', user_msg)
+
+    def test_does_not_send_user_identity(self):
+        from unittest import mock
+        with mock.patch('api.llm_client.requests.post', return_value=self._fake_response()) as post:
+            self._ask('MAP 목적')
+        sent = json.dumps(post.call_args.kwargs['json'], ensure_ascii=False)
+        self.assertNotIn('asker', sent)
+
+    def test_url_already_ending_with_path_is_used_as_is(self):
+        from unittest import mock
+        with self.settings(LLM_PROXY_URL='https://llm.example/v1/chat/completions/'):
+            with mock.patch('api.llm_client.requests.post', return_value=self._fake_response()) as post:
+                self._ask('MAP 목적')
+        self.assertEqual(post.call_args.args[0], 'https://llm.example/v1/chat/completions')
+
+    def test_llm_failure_falls_back_to_guides(self):
+        from unittest import mock
+        import requests as requests_lib
+        for side in (requests_lib.Timeout(), None):
+            with self.subTest(side=side):
+                kwargs = {'side_effect': side} if side else {'return_value': self._fake_response(status_code=500)}
+                with mock.patch('api.llm_client.requests.post', **kwargs):
+                    r = self._ask('숫자 확인')
+                body = r.json()
+                self.assertEqual(r.status_code, 200)
+                self.assertFalse(body['llm_used'])
+                self.assertIsNone(body['answer'])
+                self.assertEqual(body['guides'][0]['id'], self.g_num.id)
+                self.assertEqual(body['guides'][0]['snippet'], '기준값 이상이면 사진 2장')
+
+    def test_not_configured_skips_llm(self):
+        from unittest import mock
+        with self.settings(LLM_API_KEY=''):
+            with mock.patch('api.llm_client.requests.post') as post:
+                r = self._ask('숫자 확인')
+        post.assert_not_called()
+        self.assertFalse(r.json()['llm_used'])
+        self.assertEqual(len(r.json()['guides']), 1)
+
+    def test_no_guide_found_skips_llm(self):
+        from unittest import mock
+        with mock.patch('api.llm_client.requests.post') as post:
+            r = self._ask('전혀 관계없는 질문입니다')
+        post.assert_not_called()
+        self.assertEqual(r.json()['guides'], [])
+        self.assertIsNone(r.json()['answer'])
+
+    def test_title_match_ranks_first(self):
+        from unittest import mock
+        Guide.objects.create(guide_type='info', title='기타', content='<p>MAP 목적 언급만 있음</p>',
+                             author_name='a', author_role='MASTER')
+        with mock.patch('api.llm_client.requests.post', return_value=self._fake_response()):
+            r = self._ask('MAP 목적')
+        self.assertEqual(r.json()['guides'][0]['id'], self.g_map.id)
+
+    def test_question_validation(self):
+        self.assertEqual(self._ask('   ').status_code, 400)
+        self.assertEqual(self._ask('가' * 501).status_code, 400)
+
+    def test_requires_login(self):
+        from rest_framework.test import APIClient
+        r = APIClient().post(self.URL, {'question': 'MAP 목적'}, format='json')
+        self.assertIn(r.status_code, (401, 403))
