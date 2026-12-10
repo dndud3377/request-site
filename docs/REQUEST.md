@@ -350,6 +350,9 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   `api/client.ts`(`documentsAPI.routePreview`), `types/index.ts`(`RoutePreviewParams`·`RoutePreviewResponse`), i18n `request.popy.*`(ko/en),
   백엔드 `models.py`(`preview_route_zones`)·`views.py`(`route_preview`)·`tests.py`(`RoutePreviewTest` 12건).
 - **알려진 한계**: 미리보기는 J/O '자동 미진행' 생략·재상신 회차의 R/O 생략을 반영하지 않는다(마스터 DB·이전 회차가 필요).
+- **함께 고친 것(사용자 결정, 같은 날)**: STEP1 빈 필수 칸 오류 문구가 내부 필드명(`line: 필수 입력 항목입니다.`)으로 나오던 것을
+  화면 이름(`라인: 필수 입력 항목입니다.`)으로 바꿨다 — i18n `request.required_field`(`{{label}}`), 이름은 `request.<필드>`. 토스트·포피바라 공통.
+  STEP2 이후 문구는 원래 한글 이름이라 그대로다. 테스트 `requiredFieldLabel.test.tsx`.
 
 ### 기능 변경 (2026-12-09 — STEP2 MAP 정보: CLONE/EXISTING 에서 Map Option 1번도 4번(TSV)처럼 고를 수 있다)
 
