@@ -820,16 +820,25 @@
       "required_done": "All required fields are filled! Press 'Next'.",
       "purpose_will_change": "With the current request criteria, the request purpose will change from \"{{from}}\" to \"{{to}}\". A confirmation appears when you press 'Next' on {{step}}.",
       "purpose_matches": "The request criteria match request purpose \"{{purpose}}\" again.",
-      "errors_head": "Please fix {{count}} issue(s) before moving on. Start with the field I'm pointing at.",
+      "errors_head": "Please fix {{count}} issue(s) before moving on. The button below takes you to the first one.",
       "errors_more": "and {{count}} more",
-      "go_to_error": "Go to the field I'm pointing at",
+      "go_to_error": "Go to the first error",
       "guide_found": "I found {{count}} guide(s).",
       "guide_not_found": "I couldn't find a related guide. Try asking with a field name (e.g. MAP purpose, number check).",
       "guide_error": "Couldn't load the guides. Please ask again shortly.",
       "open_guide": "Open guide",
       "open_guide_page": "View on the guide page",
       "ai_answer": "AI answer",
-      "sources": "Source guides"
+      "sources": "Source guides",
+      "drag_hint": "Click to open the bubble · drag to move",
+      "page_intro_home": "This is Home. You can see your requests split into Submitted, To approve and Shared, and start a new request from here. Ask me anything below.",
+      "page_intro_approval": "This is Approval Status. Check how each request is progressing, and click a request to see its approval route and contents.",
+      "page_intro_change_status": "This is Change Status. It lists changes detected while the STEP tables were synchronized.",
+      "page_intro_history": "This is History. Look up requests whose approval is complete.",
+      "page_intro_voc": "This is VOC. Register what bothers you or what you would like, and follow how it is handled.",
+      "page_intro_permissions": "This is Permissions. Add or remove users for each role.",
+      "page_intro_guide": "This is the Guide. Read, register and manage request-writing guides. I also answer your questions based on these guides.",
+      "page_intro_address_book": "This is the Address Book. Save people you often notify, and load them when you submit a request."
     }
   },
   "approval": {

@@ -4,17 +4,16 @@ import { PopybaraMood } from './constants';
 
 interface Props {
   mood: PopybaraMood;
-  pointing: boolean;
   talking: boolean;
   waving: boolean;
 }
 
-/** 표정(mood)·가리키기·말하기·손 흔들기 상태만 받아 그리는 순수 표시 컴포넌트. */
-const PopybaraCharacter: React.FC<Props> = ({ mood, pointing, talking, waving }) => (
+// claude 수정 (2026-12-10): 칸 따라가기를 없애면서 팔로 가리키기(pointing·popy-arm-point)도 뺐다
+/** 표정(mood)·말하기·손 흔들기 상태만 받아 그리는 순수 표시 컴포넌트. */
+const PopybaraCharacter: React.FC<Props> = ({ mood, talking, waving }) => (
   <svg
     className={`popy-svg${talking ? ' talk' : ''}${waving ? ' wave' : ''}`}
     data-mood={mood}
-    data-point={pointing ? 'on' : 'off'}
     viewBox="0 0 140 140"
     aria-hidden="true"
   >
@@ -90,12 +89,8 @@ const PopybaraCharacter: React.FC<Props> = ({ mood, pointing, talking, waving })
       <path d="M51 90c-1.6-3.4-6.4-2.4-5.6 1 .6 2.6 5.6 5.6 5.6 5.6s5-3 5.6-5.6c.8-3.4-4-4.4-5.6-1z" fill="#f472b6" />
       <rect x="55" y="103" width="30" height="14" rx="7" fill="#fff" stroke="#2563eb" strokeWidth="1.8" />
       <text x="70" y="113.2" textAnchor="middle" fontSize="9" fontWeight="700" fill="#2563eb" fontFamily="Inter,sans-serif">PJR</text>
-      <ellipse className="popy-arm-rest-l" cx="46" cy="116" rx="7" ry="6" fill="#dcaa72" />
+      <ellipse cx="46" cy="116" rx="7" ry="6" fill="#dcaa72" />
       <ellipse className="popy-arm-rest-r" cx="94" cy="116" rx="7" ry="6" fill="#dcaa72" />
-      <g className="popy-arm-point">
-        <path d="M48 110q-16-4-28-12" stroke="#dcaa72" strokeWidth="10" strokeLinecap="round" fill="none" />
-        <circle cx="18" cy="97" r="6" fill="#dcaa72" />
-      </g>
       <g className="popy-arm-wave">
         <path d="M94 108q12-6 16-20" stroke="#dcaa72" strokeWidth="10" strokeLinecap="round" fill="none" />
         <circle cx="111" cy="86" r="6" fill="#dcaa72" />

@@ -170,10 +170,9 @@ import { NumCheckPasteTarget } from './components/NumCheckImageUpload';
 import Step2 from './components/Step2';
 import Step3 from './components/Step3';
 import Step4 from './components/Step4';
-// claude 수정 (2026-12-10): 의뢰서 작성 도우미 '포피바라' 연결
-import Popybara, { PopybaraErrorEvent, PopybaraRecallButton } from '../../components/Popybara/Popybara';
+// claude 수정 (2026-12-10): 포피바라가 앱 전역으로 옮겨져 이 화면은 의뢰서 정보만 등록한다
+import { PopybaraErrorEvent, usePopybaraControl, usePopybaraRequest } from '../../components/Popybara/PopybaraProvider';
 import { useRoutePreview } from '../../components/Popybara/useRoutePreview';
-import { usePopybaraHidden } from '../../components/Popybara/usePopybaraHidden';
 
 // bb 행의 bb_name(Ref.PART ID)을 "[라인] 제품" 형식으로 만든다(라인 없으면 제품만).
 const formatBbName = (location: string, product: string): string =>
@@ -488,8 +487,8 @@ export default function RequestPage(): React.ReactElement {
 
   // C가문(only_prodc=YES) 추가 후결자 — 상신 모달에서 PL 중 지정(고정 후결자 1명은 서버가 항상 포함)
   const [postApprovers, setPostApprovers] = useState<{ loginid: string; name: string }[]>([]);
-  // claude 수정 (2026-12-10): 포피바라 — 숨김 상태(브라우저 기억)와 검증 오류 알림. 가이드 투어 미리보기에서는 띄우지 않는다.
-  const [popyHidden, setPopyHidden] = usePopybaraHidden();
+  // claude 수정 (2026-12-10): 포피바라 — 숨김 상태(전역, 브라우저 기억)와 검증 오류 알림. 가이드 투어 미리보기에서는 등록하지 않는다.
+  const { hidden: popyHidden } = usePopybaraControl();
   const [popyErrorEvent, setPopyErrorEvent] = useState<PopybaraErrorEvent | null>(null);
   const [postApproverSearch, setPostApproverSearch] = useState('');
   const [postApproverDropdownOpen, setPostApproverDropdownOpen] = useState(false);
@@ -5947,11 +5946,23 @@ export default function RequestPage(): React.ReactElement {
     t('request.ovl_li'),
     t('request.bb_li'),
   ];
+  // claude 수정 (2026-12-10): 포피바라(앱 전역)에 이 화면의 단계·결재 경로·오류를 등록한다 — 화면을 떠나면 자동으로 지워진다
+  usePopybaraRequest(isTourMode ? null : {
+    step,
+    lastStep,
+    stepLabels,
+    requestPurpose: detail.request_purpose,
+    missingRequired: popyMissingRequired,
+    expectedPurpose: popyExpectedPurpose,
+    route: popyRoute,
+    errorEvent: popyErrorEvent,
+    errorTargetSelector: ERROR_SCROLL_TARGET_SELECTOR,
+    onOpenFeatureGuide: toggleSlidePanel,
+  });
 
   // ===== Main Render =====
   return (
-    // claude 수정 (2026-12-10): 포피바라가 보일 때 오른쪽 기둥 자리를 비우고(popy-on), 포커스를 따라갈 범위를 표시한다(data-popy-scope)
-    <div className={`container page${popyEnabled ? ' popy-on' : ''}`} data-popy-scope="">
+    <div className="container page">
       <div className="page-header">
         {/* claude 수정 (2026-11-23): 중단(PAUSE) 문서 편집은 '수정 후 재개' 제목·안내로 — 반려 재상신 문구가 나와 오해 소지. 하드코딩 문구는 i18n 키로 */}
         <h1>{isResumeMode ? t('request.resume_edit_title') : (isPeerReviewMode || isEditMode) ? t('request.edit_title') : t('request.title')}</h1>
@@ -7305,26 +7316,6 @@ export default function RequestPage(): React.ReactElement {
         onRestoreBase={stepTour.restoreBase}
         onClose={stepTour.close}
       />
-
-      {/* claude 수정 (2026-12-10): 의뢰서 작성 도우미 포피바라 — 모든 사용자에게 기본으로 보이고 숨길 수 있다(가이드 투어 미리보기 제외) */}
-      {!isTourMode && (popyHidden ? (
-        <PopybaraRecallButton onShow={() => setPopyHidden(false)} />
-      ) : (
-        <Popybara
-          step={step}
-          lastStep={lastStep}
-          stepLabels={stepLabels}
-          requestPurpose={detail.request_purpose}
-          missingRequired={popyMissingRequired}
-          expectedPurpose={popyExpectedPurpose}
-          route={popyRoute}
-          errorEvent={popyErrorEvent}
-          errorTargetSelector={ERROR_SCROLL_TARGET_SELECTOR}
-          scopeSelector="[data-popy-scope]"
-          onOpenFeatureGuide={toggleSlidePanel}
-          onHide={() => setPopyHidden(true)}
-        />
-      ))}
 
       <GuideSlidePanel
         featureKey={slidePanel.featureKey}

@@ -1,4 +1,4 @@
-// claude 수정 (2026-12-10): 포피바라(의뢰서 작성 도우미) 상수 — 매직 스트링·숫자를 한곳에 모은다
+// claude 수정 (2026-12-10): 포피바라 상수 — 전역 표시(화면 키)·드래그 값을 더하고, 칸 따라가기용 값(넓은 화면 기준·머리 기준점·오류 칸 찾기 지연)은 뺐다
 
 /** 숨김 여부를 기억하는 localStorage 키(브라우저별). 값이 '1' 이면 숨김. */
 export const POPYBARA_HIDDEN_STORAGE_KEY = 'popybara_hidden';
@@ -8,15 +8,33 @@ export const POPYBARA_HIDDEN_VALUE = '1';
 export const ROUTE_PREVIEW_DEBOUNCE_MS = 500;
 /** 말풍선 '입력 중' 점 표시 시간. */
 export const TYPING_DELAY_MS = 350;
-/** 오류 칸을 찾기 전 기다리는 시간 — 의뢰서 화면의 scrollToFirstError(60ms 지연)가 끝난 뒤에 찾는다. */
-export const ERROR_TARGET_LOOKUP_DELAY_MS = 150;
 /** 웃는 표정을 유지하는 시간. */
 export const CHEER_DURATION_MS = 1600;
 
-/** 캐릭터가 오른쪽 기둥에 서는 넓은 화면 기준(이보다 좁으면 오른쪽 아래에 떠 있다). */
-export const POPYBARA_WIDE_QUERY = '(min-width: 1280px)';
-/** 캐릭터 머리 기준점 — 가리키는 칸의 세로 중앙에 캐릭터의 이 높이를 맞춘다. */
-export const CHARACTER_ANCHOR_PX = 48;
+/** 이만큼 넘게 끌어야 드래그로 본다(그보다 짧으면 클릭 — 말풍선 펼치기). */
+export const DRAG_THRESHOLD_PX = 4;
+/** 옮긴 포피바라가 화면 가장자리에서 떨어지는 최소 간격. */
+export const VIEWPORT_MARGIN_PX = 8;
+
+/** 화면별 인사말 키(i18n request.popy.page_intro_<키>)이자 질문 API 에 보내는 화면 이름(nav.<키>). */
+export const POPYBARA_PAGE_KEYS = [
+  'home', 'request', 'approval', 'change_status', 'history', 'voc', 'permissions', 'guide', 'address_book',
+] as const;
+export type PopybaraPageKey = (typeof POPYBARA_PAGE_KEYS)[number];
+
+/** 경로 → 화면 키. 목록에 없는 경로는 홈으로 본다. */
+export const POPYBARA_PAGE_BY_PATH: Record<string, PopybaraPageKey> = {
+  '/': 'home',
+  '/request': 'request',
+  '/approval': 'approval',
+  '/change-status': 'change_status',
+  '/history': 'history',
+  '/voc': 'voc',
+  '/permissions': 'permissions',
+  '/guide': 'guide',
+  '/address-book': 'address_book',
+};
+export const POPYBARA_DEFAULT_PAGE: PopybaraPageKey = 'home';
 
 /** 기능 가이드가 없는 글 가이드를 열 때 이동하는 가이드 페이지 경로. */
 export const GUIDE_PAGE_PATH = '/guide';

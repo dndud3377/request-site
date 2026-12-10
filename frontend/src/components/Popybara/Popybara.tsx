@@ -1,26 +1,22 @@
 // claude 수정 (2026-12-10): 의뢰서 작성 도우미 '포피바라' 신설 — 단계 안내·결재 경로 미리보기·요청 목적 변경 예고·오류 칸 가리키기·가이드 질문
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router-dom';
 import { popybaraAPI } from '../../api/client';
 import { GuideFeatureKey } from '../../types';
 import PopybaraCharacter from './PopybaraCharacter';
-import { RoutePreviewState } from './useRoutePreview';
+import { PopybaraRequestContext, usePopybaraControl, usePopybaraRequestState } from './PopybaraProvider';
+import { usePopybaraDrag } from './usePopybaraDrag';
 import {
-  CHARACTER_ANCHOR_PX,
   CHEER_DURATION_MS,
-  ERROR_TARGET_LOOKUP_DELAY_MS,
   GUIDE_PAGE_PATH,
-  POPYBARA_WIDE_QUERY,
+  POPYBARA_DEFAULT_PAGE,
+  POPYBARA_PAGE_BY_PATH,
   PopybaraMood,
+  PopybaraPageKey,
   PopybaraTone,
   TYPING_DELAY_MS,
 } from './constants';
-
-/** '다음'·상신 검증에서 오류가 났다는 알림 — id 가 바뀔 때마다 한 번 반응한다. */
-export interface PopybaraErrorEvent {
-  id: number;
-  messages: string[];
-}
 
 interface PopyAction {
   label: string;
@@ -46,111 +42,58 @@ interface PopyMessage {
 
 type NewMessage = Omit<PopyMessage, 'id'>;
 
+// claude 수정 (2026-12-10): 앱 전역 위젯으로 바꿈 — 지금 화면(pageKey)과, 의뢰서 화면일 때만 들어오는 의뢰서 정보(request)를 받는다
 interface Props {
-  step: number;
-  lastStep: number;
-  /** 단계 이름(1단계부터 순서대로). */
-  stepLabels: string[];
-  requestPurpose: string;
-  /** STEP1 필수 칸 중 비어 있는 칸의 이름. */
-  missingRequired: string[];
-  /** J/O-ayer 요청 기준으로 계산한 요청 목적(판정 불가면 ''). */
-  expectedPurpose: string;
-  route: RoutePreviewState;
-  errorEvent: PopybaraErrorEvent | null;
-  /** 오류 칸을 찾는 선택자(의뢰서 화면의 scrollToFirstError 와 같은 값). */
-  errorTargetSelector: string;
-  /** 작성 중인 칸을 따라가는 범위(이 선택자 안에서 포커스가 생길 때만 따라간다). */
-  scopeSelector: string;
-  onOpenFeatureGuide: (featureKey: GuideFeatureKey, title: string) => void;
+  pageKey: PopybaraPageKey;
+  /** 의뢰서 작성 화면 정보. 다른 화면에서는 null(단계 안내·결재 경로 미리보기·오류 안내를 하지 않는다). */
+  request: PopybaraRequestContext | null;
   onHide: () => void;
 }
 
 const J_STEP = 3;
 const O_STEP = 4;
 const MAX_ERROR_LINES = 5;
-const FOCUS_CONTAINER_SELECTOR = '[data-error-box], .form-group, td, th';
+const ERROR_BOX_SELECTOR = '[data-error-box], .form-group';
 
-const Popybara: React.FC<Props> = ({
-  step, lastStep, stepLabels, requestPurpose, missingRequired, expectedPurpose, route,
-  errorEvent, errorTargetSelector, scopeSelector, onOpenFeatureGuide, onHide,
-}) => {
+// claude 수정 (2026-12-10): 칸 따라가기(포커스·오류 칸 높이로 오르내리기)·팔로 가리키기를 없애고, 캐릭터를 끌어 옮기게 한다. 화면이 바뀌면 화면별 인사말을 한다
+const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<PopyMessage[]>([]);
   const [history, setHistory] = useState<PopyMessage[]>([]);
   const [showHistory, setShowHistory] = useState(false);
-  const [collapsed, setCollapsed] = useState(() => !window.matchMedia?.(POPYBARA_WIDE_QUERY).matches);
+  const [collapsed, setCollapsed] = useState(true);
   const [typing, setTyping] = useState(false);
   const [mood, setMood] = useState<PopybaraMood>('idle');
-  const [pointing, setPointing] = useState(false);
   const [waving, setWaving] = useState(false);
   const [question, setQuestion] = useState('');
-  const [offsetY, setOffsetY] = useState(0);
 
-  const colRef = useRef<HTMLElement>(null);
-  const buddyRef = useRef<HTMLDivElement>(null);
+  const buddyRef = useRef<HTMLElement>(null);
   const msgsRef = useRef<HTMLDivElement>(null);
-  const targetRef = useRef<Element | null>(null);
   const turnRef = useRef(0);
   const seqRef = useRef(0);
+  const step = request?.step ?? 0;
+  const lastStep = request?.lastStep ?? 0;
+  const stepLabels = request?.stepLabels ?? [];
+  const requestPurpose = request?.requestPurpose ?? '';
+  const missingRequired = request?.missingRequired ?? [];
+  const missingCount = missingRequired.length;
+  const expectedPurpose = request?.expectedPurpose ?? '';
+  const errorEvent = request?.errorEvent ?? null;
   const prevStepRef = useRef(step);
-  const prevMissingRef = useRef(missingRequired.length);
+  const prevMissingRef = useRef(missingCount);
   const announcedPurposeRef = useRef('');
 
-  // ----- 위치: 가리키는 칸 높이로 기둥을 따라 움직인다(좁은 화면은 CSS 가 오른쪽 아래에 고정) -----
-  const place = useCallback(() => {
-    const col = colRef.current;
-    const buddy = buddyRef.current;
-    if (!col || !buddy || !window.matchMedia?.(POPYBARA_WIDE_QUERY).matches) {
-      setOffsetY(0);
-      return;
-    }
-    const colRect = col.getBoundingClientRect();
-    let y = 0;
-    const target = targetRef.current;
-    if (target && document.body.contains(target)) {
-      const r = target.getBoundingClientRect();
-      y = r.top + r.height / 2 - colRect.top - CHARACTER_ANCHOR_PX;
-    }
-    const maxY = Math.max(0, colRect.height - buddy.offsetHeight);
-    setOffsetY(Math.round(Math.max(0, Math.min(y, maxY))));
-  }, []);
+  const drag = usePopybaraDrag(buddyRef);
+  const { keepInView } = drag;
 
-  const aim = useCallback((el: Element | null, point: boolean) => {
-    targetRef.current = el;
-    setPointing(point && !!el);
-    place();
-  }, [place]);
-
-  useEffect(() => {
-    window.addEventListener('scroll', place, { passive: true });
-    window.addEventListener('resize', place);
-    return () => {
-      window.removeEventListener('scroll', place);
-      window.removeEventListener('resize', place);
-    };
-  }, [place]);
-
+  // 말풍선을 펼치거나 말이 늘어 커졌을 때, 옮겨 둔 자리에서 화면 밖으로 나가지 않게 한다.
   useLayoutEffect(() => {
-    place();
-  }, [messages, collapsed, showHistory, place]);
+    keepInView();
+  }, [messages, typing, collapsed, showHistory, request?.route, keepInView]);
 
   useEffect(() => {
     if (msgsRef.current) msgsRef.current.scrollTop = msgsRef.current.scrollHeight;
   }, [messages, typing, showHistory]);
-
-  // 작성 중인 칸(포커스)을 따라간다 — 포피바라 자신 안의 포커스는 무시한다.
-  useEffect(() => {
-    const onFocus = (e: FocusEvent) => {
-      const el = e.target as Element | null;
-      if (!el || !(el instanceof Element)) return;
-      if (colRef.current?.contains(el) || !el.closest(scopeSelector)) return;
-      aim(el.closest(FOCUS_CONTAINER_SELECTOR) ?? el, false);
-      setMood((m) => (m === 'warn' ? m : 'look'));
-    };
-    document.addEventListener('focusin', onFocus);
-    return () => document.removeEventListener('focusin', onFocus);
-  }, [aim, scopeSelector]);
 
   // ----- 말하기 -----
   const cheer = useCallback(() => {
@@ -186,10 +129,18 @@ const Popybara: React.FC<Props> = ({
     }, TYPING_DELAY_MS);
   }, [cheer]);
 
-  // ----- (a) 단계 안내: 단계·요청 목적이 바뀌면 새로 안내한다 -----
+  // ----- 화면별 인사말: 의뢰서 화면이 아닌 곳으로 옮기면 그 화면에서 할 수 있는 일을 알려 준다 -----
   useEffect(() => {
-    const movedForward = step > prevStepRef.current;
+    if (pageKey === 'request') return;
+    say([{ tone: 'info', text: t(`request.popy.page_intro_${pageKey}` as never) as string }], { newTurn: true });
+  }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ----- (a) 단계 안내: 의뢰서 화면에서 단계·요청 목적이 바뀌면 새로 안내한다 -----
+  useEffect(() => {
+    const prev = prevStepRef.current;
     prevStepRef.current = step;
+    if (!step) return;
+    const movedForward = prev > 0 && step > prev;
     const items: NewMessage[] = [{ tone: 'info', text: t(`request.popy.step_intro_${step}` as never) as string }];
     if (requestPurpose) {
       items.push({
@@ -203,18 +154,17 @@ const Popybara: React.FC<Props> = ({
       items.push({ tone: 'warn', text: t('request.popy.missing_required', { fields: missingRequired.join(', ') }) });
     }
     if (step === J_STEP || step === O_STEP) announcedPurposeRef.current = '';
-    aim(null, false);
     say(items, { newTurn: true, mood: movedForward ? 'happy' : 'idle' });
   }, [step, lastStep, requestPurpose]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // STEP1 필수 칸을 다 채운 순간 한 번 알려 준다.
   useEffect(() => {
     const before = prevMissingRef.current;
-    prevMissingRef.current = missingRequired.length;
-    if (step === 1 && before > 0 && missingRequired.length === 0) {
+    prevMissingRef.current = missingCount;
+    if (step === 1 && before > 0 && missingCount === 0) {
       say([{ tone: 'ok', text: t('request.popy.required_done') }], { mood: 'happy' });
     }
-  }, [missingRequired.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [missingCount]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- (d) 요청 목적 변경 예고: J/O 표의 요청 기준으로 계산한 목적이 지금 목적과 달라지면 미리 알린다 -----
   useEffect(() => {
@@ -234,19 +184,19 @@ const Popybara: React.FC<Props> = ({
     }
   }, [expectedPurpose, requestPurpose, step]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ----- (e) 오류 칸 가리키기: 의뢰서 화면이 첫 오류 칸으로 스크롤한 뒤 그 칸 높이로 가서 가리킨다 -----
+  // ----- (e) 오류 안내: 말풍선을 펼쳐 오류 목록을 보여 주고, 버튼으로 첫 오류 칸까지 스크롤한다 -----
   useEffect(() => {
-    if (!errorEvent) return;
+    if (!errorEvent || !request) return;
     setCollapsed(false);
+    const { errorTargetSelector } = request;
     const shown = errorEvent.messages.slice(0, MAX_ERROR_LINES);
     const rest = errorEvent.messages.length - shown.length;
     const lines = shown.map((m, i) => `${i + 1}. ${m}`).join('\n');
     const goToError = () => {
       const el = document.querySelector(errorTargetSelector);
-      const box = el?.closest('[data-error-box], .form-group') ?? el;
+      const box = el?.closest(ERROR_BOX_SELECTOR) ?? el;
       if (!box) return;
       box.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      aim(box, true);
       setMood('warn');
     };
     say([{
@@ -255,11 +205,6 @@ const Popybara: React.FC<Props> = ({
         + (rest > 0 ? `\n${t('request.popy.errors_more', { count: rest })}` : ''),
       actions: [{ label: t('request.popy.go_to_error'), onClick: goToError }],
     }], { newTurn: true, mood: 'warn' });
-    const timer = window.setTimeout(() => {
-      const el = document.querySelector(errorTargetSelector);
-      aim(el?.closest('[data-error-box], .form-group') ?? el, true);
-    }, ERROR_TARGET_LOOKUP_DELAY_MS);
-    return () => window.clearTimeout(timer);
   }, [errorEvent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- (g) 자유 질문: 가이드 글을 근거로 사내 LLM 이 답한다. LLM 미설정·실패면 찾은 가이드 목록만 보여 준다 -----
@@ -281,7 +226,9 @@ const Popybara: React.FC<Props> = ({
     let reply: NewMessage;
     try {
       const res = await popybaraAPI.ask({
-        question: q, step_label: stepLabels[step - 1] ?? '', request_purpose: requestPurpose,
+        question: q,
+        step_label: request ? (stepLabels[step - 1] ?? '') : (t(`nav.${pageKey}` as never) as string),
+        request_purpose: requestPurpose,
       });
       const hits: GuideHit[] = res.data.guides.map((g) => ({
         id: g.id, title: g.title, snippet: g.snippet, featureKey: g.feature_key,
@@ -306,11 +253,13 @@ const Popybara: React.FC<Props> = ({
   };
 
   const onCharacterClick = () => {
+    // 끌어서 옮긴 직후의 클릭은 무시한다(옮기려던 것이지 펼치려던 게 아니다).
+    if (drag.consumeDrag()) return;
     if (collapsed) setCollapsed(false);
     else cheer();
   };
 
-  const renderRoute = () => {
+  const renderRoute = (route: PopybaraRequestContext['route']) => {
     if (!requestPurpose) return <span className="popy-route-hint">{t('request.popy.route_pick_purpose')}</span>;
     if (route.error) return <span className="popy-route-hint">{t('request.popy.route_error')}</span>;
     if (!route.zones) return <span className="popy-route-hint">{t('common.loading')}</span>;
@@ -335,70 +284,86 @@ const Popybara: React.FC<Props> = ({
 
   const list = showHistory ? history : messages;
 
+  const positionStyle: React.CSSProperties | undefined = drag.position
+    ? { left: drag.position.x, top: drag.position.y, right: 'auto', bottom: 'auto' }
+    : undefined;
+
   return (
-    <aside ref={colRef} className={`popy-col${collapsed ? ' mini' : ''}`} aria-label={t('request.popy.name')}>
-      <div ref={buddyRef} className="popy-buddy" style={{ transform: `translateY(${offsetY}px)` }}>
-        <button type="button" className="popy-char" onClick={onCharacterClick} aria-label={t('request.popy.toggle_bubble')}>
-          <PopybaraCharacter mood={mood} pointing={pointing} talking={typing} waving={waving} />
-          <span className="popy-name">{t('request.popy.name')}</span>
-        </button>
-        <div className="popy-bubble">
-          <div className="popy-head">
-            <span className="popy-sp" />
-            <button type="button" onClick={() => setShowHistory((v) => !v)}>
-              {showHistory ? t('request.popy.now') : t('request.popy.history')}
-            </button>
-            <button type="button" onClick={() => setCollapsed(true)}>{t('request.popy.collapse')}</button>
-            <button type="button" onClick={onHide}>{t('request.popy.hide')}</button>
-          </div>
+    <aside
+      ref={buddyRef}
+      className={`popy-buddy${collapsed ? ' mini' : ''}${drag.dragging ? ' dragging' : ''}`}
+      style={positionStyle}
+      aria-label={t('request.popy.name')}
+    >
+      <button
+        type="button"
+        className="popy-char"
+        onClick={onCharacterClick}
+        {...drag.handlers}
+        aria-label={t('request.popy.toggle_bubble')}
+        title={t('request.popy.drag_hint')}
+      >
+        <PopybaraCharacter mood={mood} talking={typing} waving={waving} />
+        <span className="popy-name">{t('request.popy.name')}</span>
+      </button>
+      <div className="popy-bubble">
+        <div className="popy-head">
+          <span className="popy-sp" />
+          <button type="button" onClick={() => setShowHistory((v) => !v)}>
+            {showHistory ? t('request.popy.now') : t('request.popy.history')}
+          </button>
+          <button type="button" onClick={() => setCollapsed(true)}>{t('request.popy.collapse')}</button>
+          <button type="button" onClick={onHide}>{t('request.popy.hide')}</button>
+        </div>
+        {request && (
           <div className="popy-route">
             <span className="popy-route-title">{t('request.popy.route_title')}</span>
-            {renderRoute()}
+            {renderRoute(request.route)}
           </div>
-          <div ref={msgsRef} className={`popy-msgs${showHistory ? ' hist' : ''}`} aria-live="polite">
-            {list.map((m) => (
-              <div key={m.id} className={`popy-mb ${m.tone}`}>
-                {m.ai && <span className="popy-ai-tag">{t('request.popy.ai_answer')}</span>}
-                {m.text}
-                {m.ai && m.guides && m.guides.length > 0 && <div className="popy-sources">{t('request.popy.sources')}</div>}
-                {m.guides && (
-                  <ul className="popy-guides">
-                    {m.guides.map((g) => (
-                      <li key={g.id}>
-                        <b>{g.title}</b>
-                        {g.snippet && !m.ai && <span className="popy-snippet">{g.snippet}</span>}
-                        {g.featureKey ? (
-                          <button type="button" onClick={() => onOpenFeatureGuide(g.featureKey as GuideFeatureKey, g.title)}>
-                            {t('request.popy.open_guide')}
-                          </button>
-                        ) : (
-                          <a href={GUIDE_PAGE_PATH} target="_blank" rel="noopener noreferrer">{t('request.popy.open_guide_page')}</a>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-                {m.actions && !showHistory && (
-                  <div className="popy-acts">
-                    {m.actions.map((a) => <button key={a.label} type="button" onClick={a.onClick}>{a.label}</button>)}
-                  </div>
-                )}
-              </div>
-            ))}
-            {typing && !showHistory && <div className="popy-mb info"><span className="popy-dots"><i /><i /><i /></span></div>}
-            {list.length === 0 && !typing && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
-          </div>
-          <form className="popy-ask" onSubmit={ask}>
-            <input
-              value={question}
-              onChange={(e) => setQuestion(e.target.value)}
-              placeholder={t('request.popy.ask_placeholder')}
-              aria-label={t('request.popy.ask_placeholder')}
-              autoComplete="off"
-            />
-            <button type="submit" className="btn btn-primary" aria-label={t('request.popy.ask_send')}>↑</button>
-          </form>
+        )}
+        <div ref={msgsRef} className={`popy-msgs${showHistory ? ' hist' : ''}`} aria-live="polite">
+          {list.map((m) => (
+            <div key={m.id} className={`popy-mb ${m.tone}`}>
+              {m.ai && <span className="popy-ai-tag">{t('request.popy.ai_answer')}</span>}
+              {m.text}
+              {m.ai && m.guides && m.guides.length > 0 && <div className="popy-sources">{t('request.popy.sources')}</div>}
+              {m.guides && (
+                <ul className="popy-guides">
+                  {m.guides.map((g) => (
+                    <li key={g.id}>
+                      <b>{g.title}</b>
+                      {g.snippet && !m.ai && <span className="popy-snippet">{g.snippet}</span>}
+                      {g.featureKey && request ? (
+                        <button type="button" onClick={() => request.onOpenFeatureGuide(g.featureKey as GuideFeatureKey, g.title)}>
+                          {t('request.popy.open_guide')}
+                        </button>
+                      ) : (
+                        <a href={GUIDE_PAGE_PATH} target="_blank" rel="noopener noreferrer">{t('request.popy.open_guide_page')}</a>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {m.actions && !showHistory && (
+                <div className="popy-acts">
+                  {m.actions.map((a) => <button key={a.label} type="button" onClick={a.onClick}>{a.label}</button>)}
+                </div>
+              )}
+            </div>
+          ))}
+          {typing && !showHistory && <div className="popy-mb info"><span className="popy-dots"><i /><i /><i /></span></div>}
+          {list.length === 0 && !typing && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
         </div>
+        <form className="popy-ask" onSubmit={ask}>
+          <input
+            value={question}
+            onChange={(e) => setQuestion(e.target.value)}
+            placeholder={t('request.popy.ask_placeholder')}
+            aria-label={t('request.popy.ask_placeholder')}
+            autoComplete="off"
+          />
+          <button type="submit" className="btn btn-primary" aria-label={t('request.popy.ask_send')}>↑</button>
+        </form>
       </div>
     </aside>
   );
@@ -414,4 +379,14 @@ export const PopybaraRecallButton: React.FC<{ onShow: () => void }> = ({ onShow 
       {t('request.popy.show')}
     </button>
   );
+};
+
+// claude 수정 (2026-12-10): 앱 전역에 한 번 두는 포피바라 자리 — 지금 경로로 화면을 정하고, 숨겼으면 부르기 버튼을 보인다
+export const PopybaraHost: React.FC = () => {
+  const { pathname } = useLocation();
+  const { hidden, setHidden } = usePopybaraControl();
+  const request = usePopybaraRequestState();
+  const pageKey = POPYBARA_PAGE_BY_PATH[pathname] ?? POPYBARA_DEFAULT_PAGE;
+  if (hidden) return <PopybaraRecallButton onShow={() => setHidden(false)} />;
+  return <Popybara pageKey={pageKey} request={pageKey === 'request' ? request : null} onHide={() => setHidden(true)} />;
 };

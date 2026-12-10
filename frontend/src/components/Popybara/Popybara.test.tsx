@@ -1,12 +1,15 @@
 /**
- * claude 수정 (2026-12-10): 포피바라(의뢰서 작성 도우미) 테스트 신설 —
+ * claude 수정 (2026-12-10): 포피바라 테스트 — 앱 전역 위젯으로 바뀌어 의뢰서 정보(request)를 따로 넘기고,
+ * 화면별 인사말·의뢰서 밖에서 경로 미리보기 숨김·드래그·전역 등록(Provider/Host) 테스트를 더했다.
  * 단계 안내·결재 경로 미리보기 표시·요청 목적 변경 예고·오류 안내·가이드 질문·숨기기.
  *
  * ⚠️ CRA jest 설정은 resetMocks: true 라 jest.mock 은 평범한 함수 + mockState 로 쓴다.
  */
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
-import Popybara, { PopybaraErrorEvent } from './Popybara';
+import { MemoryRouter, Link } from 'react-router-dom';
+import Popybara, { PopybaraHost } from './Popybara';
+import { PopybaraErrorEvent, PopybaraProvider, PopybaraRequestContext, usePopybaraRequest } from './PopybaraProvider';
 import { RoutePreviewState } from './useRoutePreview';
 import i18n from '../../i18n';
 
@@ -32,29 +35,47 @@ jest.mock('../../api/client', () => ({
 const STEPS = ['의뢰 상세', 'MAP 정보', 'J-ayer 정보', 'O-ayer 정보', '뼈찜 정보'];
 const ROUTE: RoutePreviewState = { zones: [['PL'], [], ['P', 'O', 'RA']], loading: false, error: false };
 
-type Overrides = Partial<React.ComponentProps<typeof Popybara>>;
+type Overrides = Partial<PopybaraRequestContext> & { onHide?: () => void };
 
+const makeRequest = (o: Partial<PopybaraRequestContext> = {}): PopybaraRequestContext => ({
+  step: 1,
+  lastStep: 5,
+  stepLabels: STEPS,
+  requestPurpose: '',
+  missingRequired: [],
+  expectedPurpose: '',
+  route: { zones: null, loading: false, error: false },
+  errorEvent: null,
+  errorTargetSelector: '.form-error',
+  onOpenFeatureGuide: () => undefined,
+  ...o,
+});
+
+/** 의뢰서 화면에 떠 있는 포피바라. rerenderWith 로 의뢰서 정보 일부를 바꿔 다시 그린다. */
 const renderPopy = (o: Overrides = {}) => {
-  const props: React.ComponentProps<typeof Popybara> = {
-    step: 1,
-    lastStep: 5,
-    stepLabels: STEPS,
-    requestPurpose: '',
-    missingRequired: [],
-    expectedPurpose: '',
-    route: { zones: null, loading: false, error: false },
-    errorEvent: null,
-    errorTargetSelector: '.form-error',
-    scopeSelector: '[data-popy-scope]',
-    onOpenFeatureGuide: () => undefined,
-    onHide: () => undefined,
-    ...o,
-  };
-  const view = render(<Popybara {...props} />);
-  return { ...view, props };
+  const { onHide = () => undefined, ...req } = o;
+  const request = makeRequest(req);
+  const view = render(<Popybara pageKey="request" request={request} onHide={onHide} />);
+  const rerenderWith = (next: Partial<PopybaraRequestContext>) => view.rerender(
+    <Popybara pageKey="request" request={{ ...request, ...next }} onHide={onHide} />,
+  );
+  return { ...view, rerenderWith };
 };
 
+// jsdom 에는 PointerEvent 가 없어 fireEvent.pointer* 의 좌표·pointerId 가 버려진다 — 테스트에서만 MouseEvent 로 흉내 낸다.
+class TestPointerEvent extends MouseEvent {
+  pointerId: number;
+
+  constructor(type: string, init: PointerEventInit = {}) {
+    super(type, init);
+    this.pointerId = init.pointerId ?? 0;
+  }
+}
+
 beforeAll(async () => {
+  if (!window.PointerEvent) {
+    (window as unknown as { PointerEvent: typeof TestPointerEvent }).PointerEvent = TestPointerEvent;
+  }
   await i18n.changeLanguage('ko');
 });
 
@@ -71,6 +92,8 @@ afterEach(() => {
 });
 
 const flush = () => act(() => { jest.runOnlyPendingTimers(); });
+const popyBox = () => screen.getByRole('complementary', { name: '포피바라' });
+const charButton = () => screen.getByRole('button', { name: /말풍선 열고 닫기/ });
 
 test('STEP1 안내와 빈 필수 칸을 말한다', () => {
   renderPopy({ missingRequired: ['라인', '조리법'] });
@@ -99,22 +122,25 @@ test('짧은 경로 목적은 마지막 작성 단계를 알려 준다', () => {
 });
 
 test('J-ayer 단계에서 요청 기준으로 계산한 목적이 다르면 변경을 예고한다', () => {
-  const { rerender, props } = renderPopy({ step: 3, requestPurpose: '신규', expectedPurpose: '신규' });
+  const { rerenderWith } = renderPopy({ step: 3, requestPurpose: '신규', expectedPurpose: '신규' });
   flush();
-  rerender(<Popybara {...props} expectedPurpose="차용" />);
+  rerenderWith({ expectedPurpose: '차용' });
   flush();
   expect(screen.getByText(/"신규" → "차용"/)).toBeTruthy();
 });
 
 test('검증 오류를 받으면 건수·내용과 이동 버튼을 보여 준다', () => {
   const ev: PopybaraErrorEvent = { id: 1, messages: ['라인이 비어 있어요.', '조리법이 비어 있어요.'] };
-  const { rerender, props } = renderPopy();
+  const { rerenderWith } = renderPopy();
   flush();
-  rerender(<Popybara {...props} errorEvent={ev} />);
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  rerenderWith({ errorEvent: ev });
   flush();
   expect(screen.getByText(/2건을 고쳐 주세요/)).toBeTruthy();
   expect(screen.getByText(/1\. 라인이 비어 있어요\./)).toBeTruthy();
-  expect(screen.getByRole('button', { name: '가리키는 칸으로 이동' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '첫 오류 칸으로 이동' })).toBeTruthy();
+  // 접혀 있던 말풍선이 오류와 함께 펼쳐진다.
+  expect(popyBox().classList.contains('mini')).toBe(false);
 });
 
 const GUIDE = { id: 3, title: '숫자 확인 필수', feature_key: 'step2_num_check', snippet: '기준값 이상이면 사진 2장' };
@@ -171,4 +197,100 @@ test('숨기기 버튼은 onHide 를 부른다', () => {
   renderPopy({ onHide: () => { hidden = true; } });
   fireEvent.click(screen.getByRole('button', { name: '숨기기' }));
   expect(hidden).toBe(true);
+});
+
+// ----- 앱 전역 표시(2026-12-10) -----
+
+test('의뢰서 밖 화면에서는 화면별 인사말을 하고 결재 경로 미리보기는 보이지 않는다', () => {
+  render(<Popybara pageKey="history" request={null} onHide={() => undefined} />);
+  flush();
+  expect(screen.getByText(/이력 조회예요/)).toBeTruthy();
+  expect(screen.queryByText('결재 경로 미리보기')).toBeNull();
+});
+
+test('의뢰서 밖에서 질문하면 단계 대신 화면 이름을 보내고, 기능 가이드는 가이드 페이지 링크로 연다', async () => {
+  mockState.guides = [GUIDE];
+  render(<Popybara pageKey="approval" request={null} onHide={() => undefined} />);
+  flush();
+  askQuestion('숫자 확인');
+  expect(await screen.findByText('숫자 확인 필수')).toBeTruthy();
+  expect(mockState.params).toEqual({ question: '숫자 확인', step_label: '결재 현황', request_purpose: '' });
+  expect(screen.queryByRole('button', { name: '가이드 열기' })).toBeNull();
+  expect(screen.getByRole('link', { name: '가이드 페이지에서 보기' }).getAttribute('href')).toBe('/guide');
+});
+
+
+test('캐릭터를 끌면 그 자리로 옮겨지고, 끈 직후의 클릭으로는 말풍선이 펼쳐지지 않는다', () => {
+  render(<Popybara pageKey="home" request={null} onHide={() => undefined} />);
+  const box = popyBox();
+  expect(box.style.left).toBe('');
+  fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: 150, clientY: 130 });
+  fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: 150, clientY: 130 });
+  fireEvent.click(charButton());
+  expect(box.style.left).toBe('50px');
+  expect(box.style.top).toBe('30px');
+  expect(box.classList.contains('mini')).toBe(true);
+});
+
+test('조금만 움직인 클릭은 드래그가 아니라 말풍선을 펼친다', () => {
+  render(<Popybara pageKey="home" request={null} onHide={() => undefined} />);
+  const box = popyBox();
+  fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: 102, clientY: 101 });
+  fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: 102, clientY: 101 });
+  fireEvent.click(charButton());
+  expect(box.style.left).toBe('');
+  expect(box.classList.contains('mini')).toBe(false);
+});
+
+test('화면 밖으로 끌어도 화면 안에 붙잡힌다', () => {
+  render(<Popybara pageKey="home" request={null} onHide={() => undefined} />);
+  const box = popyBox();
+  fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: -500, clientY: 99999 });
+  fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: -500, clientY: 99999 });
+  expect(box.style.left).toBe('8px');
+  expect(box.style.top).toBe(`${window.innerHeight - 8}px`);
+});
+
+/** 의뢰서 화면 흉내 — 단계 정보를 등록만 한다. */
+const FakeRequestPage: React.FC = () => {
+  usePopybaraRequest(makeRequest({ step: 2 }));
+  return <Link to="/history">go-history</Link>;
+};
+
+test('전역 Host: 의뢰서 화면이 등록한 단계를 안내하고, 다른 화면으로 가면 경로 미리보기를 걷고 그 화면 인사말을 한다', () => {
+  render(
+    <MemoryRouter initialEntries={['/request']}>
+      <PopybaraProvider>
+        <FakeRequestPage />
+        <PopybaraHost />
+      </PopybaraProvider>
+    </MemoryRouter>,
+  );
+  flush();
+  expect(screen.getByText(/MAP 정보 단계예요/)).toBeTruthy();
+  expect(screen.getByText('결재 경로 미리보기')).toBeTruthy();
+  fireEvent.click(screen.getByText('go-history'));
+  flush();
+  expect(screen.getByText(/이력 조회예요/)).toBeTruthy();
+  expect(screen.queryByText('결재 경로 미리보기')).toBeNull();
+});
+
+test('전역 Host: 숨기면 부르기 버튼만 남고, 누르면 다시 나타난다', () => {
+  localStorage.removeItem('popybara_hidden');
+  render(
+    <MemoryRouter initialEntries={['/']}>
+      <PopybaraProvider>
+        <PopybaraHost />
+      </PopybaraProvider>
+    </MemoryRouter>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: '숨기기' }));
+  expect(screen.queryByRole('button', { name: /말풍선 열고 닫기/ })).toBeNull();
+  expect(localStorage.getItem('popybara_hidden')).toBe('1');
+  fireEvent.click(screen.getByRole('button', { name: /포피바라 부르기/ }));
+  expect(charButton()).toBeTruthy();
+  expect(localStorage.getItem('popybara_hidden')).toBeNull();
 });
