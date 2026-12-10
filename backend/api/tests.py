@@ -16602,3 +16602,86 @@ class AppliedMapOptionSnapshotTest(TestCase):
         self.assertEqual(self._api_doc(self._doc_with_snapshots(stored))['applied_map_option_snapshots']['1']['options'], [9])
         self.assertEqual(self._api_doc(self._doc_with_snapshots({}))['applied_map_option_snapshots'], {})
         self.assertIsNone(rematch_snapshots(None))
+
+
+# claude 수정 (2026-12-10): 포피바라 결재 경로 미리보기(route-preview) 테스트 신설
+@override_settings(POST_APPROVER_LOGINID='fixed_ra')
+class RoutePreviewTest(TestCase):
+    """`POST /api/documents/route-preview/` — 작성 중 내용으로 구역 구성을 계산하고 저장하지 않는다."""
+
+    URL = '/api/documents/route-preview/'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='writer', mail='writer@c.com', role='NONE')
+        self.client.force_authenticate(user=self.user)
+
+    def _zones(self, detail, jayer_rows=None, post_approver_count=0):
+        r = self.client.post(self.URL, {
+            'detail': detail, 'jayerRows': jayer_rows or [], 'post_approver_count': post_approver_count,
+        }, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()['zones']
+
+    def test_general_route(self):
+        self.assertEqual(self._zones({'request_purpose': '신규'}), [
+            ['PL'], ['R', 'RS'], ['P', 'J', 'O', 'RA'],
+        ])
+
+    def test_general_route_with_sa_e_pa(self):
+        zones = self._zones(
+            {'request_purpose': '신규', 'ea_change': RequestDocument.EA_HAS_CHANGE, 'ea_value': '250'},
+            jayer_rows=[{'st': 'O', 'pp': 'ABC-plel-1'}],
+            post_approver_count=1,
+        )
+        self.assertEqual(zones, [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA', 'PA']])
+
+    def test_inactive_row_keyword_does_not_add_e(self):
+        zones = self._zones({'request_purpose': '신규'}, jayer_rows=[{'st': 'X', 'pp': 'plel'}])
+        self.assertNotIn('E', zones[2])
+
+    def test_lab_product_requires_pa(self):
+        zones = self._zones({'request_purpose': '신규', 'other_purpose': [RequestDocument.OTHER_PURPOSE_LAB]})
+        self.assertIn('PA', zones[2])
+
+    def test_overlay_only_existing_skips_r_and_j(self):
+        zones = self._zones({
+            'request_purpose': '신규', 'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+            'map_type': RequestDocument.MAP_TYPE_EXISTING,
+        })
+        self.assertEqual(zones, [['PL'], [], ['P', 'O', 'RA']])
+
+    def test_overlay_only_new_keeps_r_skips_j(self):
+        zones = self._zones({
+            'request_purpose': '신규', 'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY], 'map_type': 'NEW',
+        })
+        self.assertEqual(zones, [['PL'], ['R', 'RS'], ['P', 'O', 'RA']])
+
+    def test_only_map_route(self):
+        self.assertEqual(self._zones({'request_purpose': RequestDocument.ONLY_MAP_PURPOSE}), [
+            ['PL'], ['R', 'RS'], ['RA'],
+        ])
+
+    def test_map_delete_route(self):
+        self.assertEqual(self._zones({'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE}), [
+            ['PL'], ['P', 'J', 'O'], ['R'],
+        ])
+
+    def test_adi_cd_route(self):
+        self.assertEqual(self._zones({'request_purpose': RequestDocument.ADI_CD_CHANGE_PURPOSE}), [
+            ['PL'], ['P', 'J'],
+        ])
+
+    def test_does_not_save_document(self):
+        self._zones({'request_purpose': '신규'})
+        self.assertFalse(RequestDocument.objects.exists())
+
+    def test_missing_detail_is_400(self):
+        r = self.client.post(self.URL, {}, format='json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_requires_login(self):
+        from rest_framework.test import APIClient
+        r = APIClient().post(self.URL, {'detail': {}}, format='json')
+        self.assertIn(r.status_code, (401, 403))
