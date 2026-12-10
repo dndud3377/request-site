@@ -33,6 +33,8 @@ import {
   DuplicateCheckResponse,
   RoutePreviewParams,
   RoutePreviewResponse,
+  PopybaraAskParams,
+  PopybaraAskResponse,
   UserGroup,
   AvailableGroupMember,
   UserRole,
@@ -978,6 +980,16 @@ const updateGuide = async (id: number, input: Partial<CreateGuideInput>) => {
 const deleteGuide = async (id: number) => {
   await request(`/guides/${id}/`, { method: 'DELETE' });
   return { data: null };
+};
+
+// claude 수정 (2026-12-10): 포피바라 질문 답변 — 가이드 글을 근거로 사내 LLM 이 답한다(미설정·실패면 가이드 목록만)
+const askPopybara = async (params: PopybaraAskParams) => {
+  const data = await post<PopybaraAskResponse>('/popybara/ask/', params);
+  return { data };
+};
+
+export const popybaraAPI = {
+  ask: askPopybara,
 };
 
 export const guidesAPI = {
