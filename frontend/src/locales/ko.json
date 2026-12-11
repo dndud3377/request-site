@@ -801,8 +801,6 @@
       "route_error": "결재 경로를 계산하지 못했어요. 잠시 뒤 다시 시도해요.",
       "zone_label": "{{n}}구역",
       "zone_none": "없음",
-      "history": "대화 기록",
-      "now": "지금 대화",
       "history_empty": "아직 나눈 대화가 없어요.",
       "collapse": "접기",
       "hide": "숨기기",
@@ -834,7 +832,6 @@
       "new_chat_started": "새 채팅을 시작했어요. 궁금한 걸 물어보세요.",
       "chat_trimmed": "대화가 길어져 앞부분은 기억하지 못해요. 새 채팅을 열어 주세요.",
       "agent_analyzing": "포피바라가 문서를 살펴보며 분석하고 있어요… ({{seconds}}초)",
-      "agent_switch_to_llm": "그만 기다리고 LLM으로 바로 답 받기",
       "agent_fallback": "X 분석으로 답을 만들지 못해서 LLM으로 다시 물어볼게요.",
       "sources": "근거 가이드",
       "drag_hint": "눌러서 말풍선 열기 · 끌어서 옮기기",
@@ -847,7 +844,15 @@
       "page_intro_voc": "VOC예요. 불편한 점이나 바라는 점을 등록하고 처리 상황을 볼 수 있어요.",
       "page_intro_permissions": "권한 관리예요. 역할별로 사용자를 추가하거나 뺄 수 있어요.",
       "page_intro_guide": "가이드예요. 의뢰서 작성 가이드를 보고 등록·관리할 수 있어요. 제가 질문에 답할 때도 이 가이드를 근거로 써요.",
-      "page_intro_address_book": "주소록 관리예요. 통보처로 자주 쓰는 사람들을 저장해 두면 상신할 때 불러올 수 있어요."
+      "page_intro_address_book": "주소록 관리예요. 통보처로 자주 쓰는 사람들을 저장해 두면 상신할 때 불러올 수 있어요.",
+      "mode_label": "답변 방식",
+      "mode_agent": "X 분석",
+      "mode_llm": "LLM",
+      "mode_agent_desc": "X 분석: 문서를 살펴보며 자세히 분석해요. 시간이 걸릴 수 있어요.",
+      "mode_llm_desc": "LLM: 빠르게 답해요.",
+      "mode_agent_unavailable": "지금은 X 분석을 쓸 수 없어요.",
+      "slow_sorry": "오래 걸려서 죄송해요. 금방 찾아드릴게요",
+      "resize": "끌어서 채팅창 크기 바꾸기"
     }
   },
   "approval": {
