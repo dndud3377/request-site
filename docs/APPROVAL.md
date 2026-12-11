@@ -2981,7 +2981,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 | 현재 회차의 P(`PV` 포함)·J·O 단계가 전부 합의(`approved`) (2026-10-02) | **배지만** 표시, 자동 반려하지 않음(상태 무관). 문서에 없는 단계는 제외하고 E/EV·R/RV·RA 는 보지 않음 |
 | `submitted` / `approved` / `rejected` / `draft` | 대상 아님 |
 
-- **3구역 진입 판정** (2026-10-04, `layer_drift.is_in_zone3`): 현재 회차에 3구역 단계(`P`/`PV`/`J`/`O`/`E`/`EV`/`RA`)가
+- **3구역 진입 판정** (2026-10-04, `layer_drift.is_in_zone3`): 현재 회차에 3구역 단계(`P`/`PV`/`J`/`O`/`E`/`EV`/`RA`/`PA` — `PA` 는 2026-12-01 후결자 분리로 추가)가
   하나라도 생성돼 있으면 진입. 문서 유형별 진입 시점 — 일반: R(+RV) 합의 후 / R 생략 재상신: PL 합의 직후 /
   ADI CD 변경: PL·SA 합의 직후(P·J, XXXXXX 만 비교).
 - **Only MAP · MAP 삭제는 변경 감지 대상이 아니다** (2026-09, `compute_document_layer_drift` 가 빈 diff 반환) —
