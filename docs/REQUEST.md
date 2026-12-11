@@ -7152,6 +7152,47 @@ O"/"초기화"가 걸러낼 대상이 하나도 남지 않는 자기모순이 �
      그 STEP 만 보이고 `…XYZ` 행은 없다 → 다음 주기 '반려', 반려 의견에도 그 STEP 만]
   4. [O-layer 에서 같은 절차 반복] → [기대 결과: 1~3과 동일]
 
+### 기능 개선 (2026-12-11 — '변경 감지' 자동 반려 제외 키워드: 걸리는 행은 배지만, 반려 안 함)
+
+- **요청(의도)**: 마스터 DB 변경 감지 자동 반려 가운데, 운영자가 `.env` 에 칸별로 정해 둔 값이 들어 있는 행의 변경은
+  '변경 감지' 배지는 그대로 두고 **자동 반려만 하지 않는다**. 값은 운영자가 나중에 정한다.
+- **2026-10-22 'XYZ 로 끝나는 stepseq 제외'와의 차이**: 그쪽은 감지 자체에서 빼(배지·diff 에도 안 보임) 코드 상수로 관리하고,
+  이번 것은 **배지·diff 는 남기고 반려만** 빼며 `.env` 로 칸별 관리한다. 두 규칙은 독립이며 XYZ 규칙은 그대로다.
+- **설정(.env, 쉼표 구분, 비우면 기능 꺼짐 = 기존 동작, 변경 후 backend 재시작 필요)** → `settings.LAYER_DRIFT_NO_REJECT_KEYWORDS`
+
+  | 변수 | 검사하는 칸 |
+  |---|---|
+  | `LAYER_DRIFT_NO_REJECT_SD_KEYWORDS` | 설명(descript, J/O 표의 SD) |
+  | `LAYER_DRIFT_NO_REJECT_STEPSEQ_KEYWORDS` | stepseq(SP) |
+  | `LAYER_DRIFT_NO_REJECT_RECIPEID_KEYWORDS` | recipeid(PP) |
+  | `LAYER_DRIFT_NO_REJECT_LAYERID_KEYWORDS` | layerid(Layer) |
+
+- **규칙** (`layer_drift._is_no_reject_entry` → `_critical_changes`):
+  - 칸별 키워드가 그 칸 값에 **포함**되면 해당(대소문자 무관·부분 일치). 칸마다 자기 키워드만 본다(설명 키워드는 stepseq 에 안 씀).
+    4개 칸 중 **하나라도** 걸리면 그 행은 제외.
+  - J-layer / O-layer / XXXXXX 공통.
+  - 변경 전 값(저장값·XXXXXX 는 상신 시점 스냅샷)과 변경 후 값(마스터) **어느 쪽이든** 걸리면 제외 —
+    값 변경은 옛 값·새 값, 삭제된 행은 옛 값, 추가된 행은 새 값으로 판정한다.
+  - 한 문서에 제외 행과 일반 행이 섞이면 **일반 행 변경만으로** '같은 변경 2번 연속'을 판정해 반려하고, 반려 의견
+    (`[자동반려] …`)에도 일반 행만 적힌다. 배지 모달·반려 이력의 diff 에는 제외 행도 그대로 보인다.
+  - 스케줄러 판정과 철회 취소 직후 즉시 판정(`auto_reject_if_confirmed`)이 모두 `_critical_changes` 를 거치므로 같은 규칙을 따른다.
+- **적용 시점**: 키워드를 넣고 backend 재시작 후 다음 스케줄러 주기부터. 이미 자동 반려된 문서·반려 이력은 그대로다.
+- **프론트·i18n·모델·마이그레이션 변경 없음.** 화면에 새 항목이 없어 가이드 기능 키도 해당 없음.
+- **영향 파일**: `backend/config/settings/base.py`, `backend/api/layer_drift.py`, `backend/api/tests.py`, `.env.example`, `.env.dev.example`.
+- **테스트**: `LayerDriftAutoRejectTest` 8건 추가 — 설명 키워드(대소문자·부분 일치) / 칸별 키워드(stepseq·recipeid·layerid, 다른 칸 키워드는
+  무관) / 옛 값·새 값 어느 쪽 매칭 / 삭제·추가 행 / XXXXXX / 섞인 경우 나머지로 반려·사유·이력 diff / 빈 키워드는 기존 동작 /
+  철회 취소 즉시 판정. 수정 전 `layer_drift.py` 로 돌리면 대조군(빈 키워드·다른 칸 키워드)을 뺀 10개 항목이 실패함을 확인했다.
+  클래스는 `@override_settings(LAYER_DRIFT_NO_REJECT_KEYWORDS={})` 로 실제 `.env` 값과 분리했다.
+- **수동 검증 시나리오** (개발환경 — `run_scheduler` 가동 또는 Django shell 에서 `layer_drift.recompute_all_in_progress()` 반복 호출):
+  1. [`.env.dev` 에 `LAYER_DRIFT_NO_REJECT_SD_KEYWORDS=<J-layer 한 행의 SD 일부 문구>` 설정 → backend 재시작] →
+     [그 행이 있는 조리법으로 의뢰서 상신 → 3구역까지 진행 → 마스터 DB `api_photosteps{N}` 에서 그 행의 `recipeid` 변경 → 3주기 이상] →
+     [결재 현황] → [기대 결과: 제목 옆 '변경 감지' 배지가 뜨고, 클릭하면 모달에 그 행 변경이 보인다. 문서는 '결재 중' 그대로.
+     실패 신호: 상태 '반려' 또는 이력 조회 '반려' 탭에 `[자동반려]` 행]
+  2. [같은 문서에서 키워드가 없는 다른 행의 `recipeid` 도 변경 → 2주기] → [기대 결과: '반려'. 상세 → '결재 경로' 탭 반려 의견
+     `[자동반려] …` 에 두 번째 행 STEP 만 나오고 1번 행 STEP 은 없다. 이력 조회 '반려' 탭 배지 모달에는 두 행 모두 보인다]
+  3. [STEPSEQ / RECIPEID / LAYERID 변수로 각각 1과 같은 절차, 대소문자를 바꾼 키워드로도 확인] → [기대 결과: 1과 동일]
+  4. [키워드를 모두 비우고 backend 재시작 → 1과 같은 변경] → [기대 결과: 2주기 뒤 반려(기존 동작)]
+
 ### 기능 개선 (2026-09-21 — Step1 제품이름 ↔ 조리법 상호 좁힘: 조합법만으로 조리법 broad 조회 + 조리법 먼저 선택 지원)
 
 - **요청**: 기존에는 라인 → 조합법 → 제품이름 → 조리법 순서로만 진행됐다(제품이름을 골라야
