@@ -124,6 +124,10 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   /** 답을 POPYBARA_SLOW_NOTICE_MS 넘게 기다리는 중 — 사과 안내를 띄운다. */
   const [slow, setSlow] = useState(false);
   const [answerMode, setAnswerMode] = useState<AnswerMode>('agent');
+  // claude 수정 (2026-12-11): 한 채팅에는 답변 방식 하나만 — 첫 질문을 보내면 고정되고 [새 채팅]에서 풀린다
+  /** 이번 채팅의 답변 방식이 고정됐는지(첫 질문을 보냈는지). */
+  const [modeLocked, setModeLocked] = useState(false);
+  const modeLockedRef = useRef(false);
   /** 서버에 X 가 설정돼 있는지. null 이면 아직 모르거나 확인 실패 — X 를 고를 수 있게 둔다(서버가 LLM 으로 넘긴다). */
   const [agentAvailable, setAgentAvailable] = useState<boolean | null>(null);
   const [mood, setMood] = useState<PopybaraMood>('idle');
@@ -183,7 +187,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
         const res = await popybaraAPI.config();
         if (!alive) return;
         setAgentAvailable(res.data.agent_available);
-        if (!res.data.agent_available) setAnswerMode('llm');
+        // 이미 질문해 방식이 고정된 채팅이면 바꾸지 않는다.
+        if (!res.data.agent_available && !modeLockedRef.current) setAnswerMode('llm');
       } catch {
         // 확인하지 못하면 X 를 고를 수 있게 둔다 — X 가 없으면 서버가 LLM 으로 답한다.
       }
@@ -381,24 +386,9 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       : { tone: 'info', text: t('request.popy.guide_not_found') };
   };
 
-  /** X 를 건너뛰고 사내 LLM 으로 묻는다. */
-  const askLlm = async (turn: number, params: PopybaraAskParams) => {
-    setMood('think');
-    let reply: NewMessage;
-    let trimmed = false;
-    try {
-      const res = await popybaraAPI.ask({ ...params, skip_agent: true });
-      reply = llmReply(res.data);
-      trimmed = res.data.mode === 'llm' && res.data.history_trimmed;
-    } catch {
-      reply = { tone: 'err', text: t('request.popy.guide_error') };
-    }
-    appendReply(turn, reply);
-    if (trimmed) appendReply(turn, { tone: 'event', text: t('request.popy.chat_trimmed') }, false);
-  };
-
-  /** X 작업 결과를 POPYBARA_JOB_POLL_MS 마다 확인한다. 조회가 실패하면 X 가 응답하지 않는 것으로 보고 LLM 으로 넘긴다. */
-  const pollAgent = (turn: number, job: string, params: PopybaraAskParams, startedAt: number) => {
+  // claude 수정 (2026-12-11): AI 분석(X)으로 고정한 채팅에서는 X 가 실패해도 LLM 으로 넘기지 않고, [새 채팅]에서 LLM 을 고르라고 알린다
+  /** X 작업 결과를 POPYBARA_JOB_POLL_MS 마다 확인한다. 실패·조회 오류면 답하지 못했다고 알린다. */
+  const pollAgent = (turn: number, job: string, startedAt: number) => {
     pollTimerRef.current = window.setTimeout(async () => {
       if (jobRef.current !== job) return;
       if (turn !== turnRef.current) {
@@ -420,7 +410,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       }
       if (next.status === 'running') {
         setAgentWaitSec(Math.floor((Date.now() - startedAt) / MS_PER_SECOND));
-        pollAgent(turn, job, params, startedAt);
+        pollAgent(turn, job, startedAt);
         return;
       }
       // done·fallback 이면 서버가 이미 X 세션을 정리했다. 조회 자체가 실패했을 때만 중단을 알린다.
@@ -429,8 +419,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
         appendReply(turn, { tone: 'info', text: next.answer, source: 'agent' });
         return;
       }
-      appendReply(turn, { tone: 'event', text: t('request.popy.agent_fallback') }, false);
-      await askLlm(turn, params);
+      appendReply(turn, { tone: 'err', text: t('request.popy.agent_failed') });
     }, POPYBARA_JOB_POLL_MS);
   };
 
@@ -459,6 +448,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       ...(answerMode === 'llm' ? { skip_agent: true } : {}),
     };
     chatRef.current.push({ role: 'user', content: q });
+    modeLockedRef.current = true;
+    setModeLocked(true);
     try {
       const res = await popybaraAPI.ask(params);
       if (res.data.mode === 'agent') {
@@ -468,7 +459,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
         }
         jobRef.current = res.data.job;
         setAgentWaitSec(0);
-        pollAgent(turn, res.data.job, params, Date.now());
+        pollAgent(turn, res.data.job, Date.now());
         return;
       }
       appendReply(turn, llmReply(res.data));
@@ -484,6 +475,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     finishWaiting();
     turnRef.current += 1;
     chatEpochRef.current += 1;
+    modeLockedRef.current = false;
+    setModeLocked(false);
     chatRef.current = [];
     seqRef.current += 1;
     const notice: PopyMessage = { id: seqRef.current, tone: 'event', text: t('request.popy.new_chat_started') };
@@ -532,6 +525,9 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     ? { height: resize.size.height, maxHeight: 'none' }
     : undefined;
   const agentDisabled = agentAvailable === false;
+  // claude 수정 (2026-12-11): 방식이 고정되면 고르지 않은 쪽을 끈다
+  const agentButtonDisabled = agentDisabled || (modeLocked && answerMode !== 'agent');
+  const llmButtonDisabled = modeLocked && answerMode !== 'llm';
 
   return (
     <aside
@@ -617,13 +613,13 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
           {waiting && slow && <div className="popy-mb event popy-slow" role="status">{t('request.popy.slow_sorry')}</div>}
           {messages.length === 0 && !typing && !waiting && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
         </div>
-        {/* claude 수정 (2026-12-11): 답변 방식 고르기 — X 분석(기본) / LLM. 서버에 X 가 없으면 X 를 끈다 */}
+        {/* claude 수정 (2026-12-11): 답변 방식 고르기 — AI 분석(X, 기본) / LLM. 서버에 X 가 없으면 AI 분석을 끈다. 첫 질문 뒤에는 [새 채팅] 전까지 고정 */}
         <div className="popy-mode" role="group" aria-label={t('request.popy.mode_label')}>
           <button
             type="button"
             className={answerMode === 'agent' ? 'on' : ''}
             aria-pressed={answerMode === 'agent'}
-            disabled={agentDisabled}
+            disabled={agentButtonDisabled}
             title={agentDisabled ? t('request.popy.mode_agent_unavailable') : t('request.popy.mode_agent_desc')}
             onClick={() => setAnswerMode('agent')}
           >
@@ -633,6 +629,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
             type="button"
             className={answerMode === 'llm' ? 'on' : ''}
             aria-pressed={answerMode === 'llm'}
+            disabled={llmButtonDisabled}
             title={t('request.popy.mode_llm_desc')}
             onClick={() => setAnswerMode('llm')}
           >
@@ -642,6 +639,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
         <div className="popy-mode-desc">
           {agentDisabled && <span className="popy-mode-off">{t('request.popy.mode_agent_unavailable')} </span>}
           {t(answerMode === 'agent' ? 'request.popy.mode_agent_desc' : 'request.popy.mode_llm_desc')}
+          {modeLocked && <span className="popy-mode-lock"> {t('request.popy.mode_locked')}</span>}
         </div>
         <form className="popy-ask" onSubmit={ask}>
           <input
