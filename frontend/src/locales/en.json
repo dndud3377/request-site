@@ -838,6 +838,8 @@
       "agent_fallback": "X could not produce an answer, so I'll ask the LLM instead.",
       "sources": "Source guides",
       "drag_hint": "Click to open the bubble · drag to move",
+      "home_greeting": "Hi {{name}}! I'm Popybara. Ask me anything you're unsure about.",
+      "home_greeting_no_name": "Hi there! I'm Popybara. Ask me anything you're unsure about.",
       "page_intro_home": "This is Home. You can see your requests split into Submitted, To approve and Shared, and start a new request from here. Ask me anything below.",
       "page_intro_approval": "This is Approval Status. Check how each request is progressing, and click a request to see its approval route and contents.",
       "page_intro_change_status": "This is Change Status. It lists changes detected while the STEP tables were synchronized.",
