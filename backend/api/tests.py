@@ -11790,6 +11790,8 @@ class GuideSearchTest(TestCase):
         Guide.objects.create(guide_type='feature', title='사과 기능가이드', content='x')
         self.assertEqual(self._titles({'search': '사과', 'guide_type': 'info'}), ['바나나 가이드', '사과 가이드'])
 
+# claude 수정 (2026-12-11): .env 의 '자동 반려 제외' 키워드와 분리 — 키워드 테스트는 메서드별로 override 한다
+@override_settings(LAYER_DRIFT_NO_REJECT_KEYWORDS={})
 class LayerDriftAutoRejectTest(TestCase):
     """마스터 DB 변경 감지 자동 반려 — stepseq·recipeid·layerid 변경이 같은 변경으로 2번 연속 감지되면
     기존 반려와 같은 경로(단계 반려·이력 스냅샷·반려 메일)로 반려되는지 검증한다."""
@@ -12033,6 +12035,120 @@ class LayerDriftAutoRejectTest(TestCase):
         self._cycle()
         doc.refresh_from_db()
         self.assertEqual(doc.status, 'rejected')
+
+    # ----- '자동 반려 제외' 키워드(.env, 2026-12-11) — 걸리는 행은 배지만 -----
+
+    def _no_reject(self, **keywords):
+        """칸별 키워드 설정(descript/stepseq/recipeid/layerid). 주지 않은 칸은 빈 목록."""
+        base = {'descript': [], 'stepseq': [], 'recipeid': [], 'layerid': []}
+        base.update(keywords)
+        return override_settings(LAYER_DRIFT_NO_REJECT_KEYWORDS=base)
+
+    def _assert_badge_only(self, doc, cycles=3):
+        self._cycle(cycles)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertTrue(doc.layer_drift_detected, '배지(변경 감지)는 그대로 떠야 한다')
+        self.assertTrue(doc.layer_drift_detail)
+
+    def test_no_reject_keyword_in_descript_shows_badge_only(self):
+        """설명에 키워드가 들어 있는 행의 recipeid 변경 — 대소문자 무관·부분 일치로 배지만 뜬다."""
+        self._master(recipeid='RNEW', descript='xx dummy step')
+        doc = self._doc([self._saved(pp='ROLD', sd='xx dummy step')])
+        with self._no_reject(descript=['DUMMY']):
+            self._assert_badge_only(doc)
+
+    def test_no_reject_keyword_per_field(self):
+        """stepseq·recipeid·layerid 칸도 각각의 키워드로 제외된다 — 다른 칸의 키워드는 영향이 없다."""
+        cases = (
+            ({'stepseq': ['S1']}, True),
+            ({'recipeid': ['NEW']}, True),
+            ({'layerid': ['L1']}, True),
+            ({'descript': ['S1']}, False),  # 설명 칸 키워드는 stepseq 값에 쓰이지 않는다
+        )
+        for keywords, excluded in cases:
+            with self.subTest(keywords=keywords):
+                RequestDocument.objects.all().delete()
+                self.PhotoStepS1.objects.all().delete()
+                self._master(recipeid='RNEW')
+                doc = self._doc([self._saved(pp='ROLD')])
+                with self._no_reject(**keywords):
+                    self._cycle(2)
+                doc.refresh_from_db()
+                self.assertEqual(doc.status, 'under_review' if excluded else 'rejected')
+                self.assertTrue(doc.layer_drift_detected or doc.status == 'rejected')
+
+    def test_no_reject_keyword_matches_old_or_new_value(self):
+        """키워드가 변경 전 값(저장값)에만 있어도, 변경 후 값(마스터)에만 있어도 제외된다."""
+        for saved_sd, master_sd in (('old KEEP', 'new'), ('old', 'new keep')):
+            with self.subTest(saved_sd=saved_sd, master_sd=master_sd):
+                RequestDocument.objects.all().delete()
+                self.PhotoStepS1.objects.all().delete()
+                self._master(recipeid='RNEW', descript=master_sd)
+                doc = self._doc([self._saved(pp='ROLD', sd=saved_sd)])
+                with self._no_reject(descript=['keep']):
+                    self._assert_badge_only(doc)
+
+    def test_no_reject_keyword_on_removed_and_added_rows(self):
+        """삭제된 행은 저장값, 추가된 행은 마스터 값으로 판정한다."""
+        self._master(stepseq='S2', descript='keep add')
+        doc = self._doc([self._saved(sp='S1', sd='keep del')])
+        with self._no_reject(descript=['KEEP']):
+            self._assert_badge_only(doc)
+
+    def test_no_reject_keyword_on_xxxxxx(self):
+        """XXXXXX(CD) 행에도 같은 키워드가 적용된다."""
+        from . import layer_drift
+        from .models import PhotoStepS1Cd
+        from .scheduler import STEP_EXTRA_EQPTYPE
+        self._master()
+        doc = self._doc([self._saved()])
+        layer_drift.capture_extra_layer_snapshot(doc)
+        doc.save(update_fields=['extra_layer_snapshot'])
+        PhotoStepS1Cd.objects.create(
+            processid='P1', stepseq='C1', descript='cd', recipeid='RC_SKIP', areaname='A1',
+            eqptype=STEP_EXTRA_EQPTYPE, layerid='LC', updated='U1',
+        )
+        with self._no_reject(recipeid=['skip']):
+            self._assert_badge_only(doc)
+
+    def test_no_reject_keyword_mixed_rejects_with_remaining_changes_only(self):
+        """제외 행과 일반 행이 섞이면 일반 행 변경으로 반려하고, 반려 사유에는 일반 행만 적힌다."""
+        self._master(stepseq='S1', recipeid='RNEW1', descript='keep')
+        self._master(stepseq='S2', recipeid='RNEW2', descript='D2')
+        doc = self._doc([self._saved(sp='S1', pp='ROLD1', sd='keep'), self._saved(sp='S2', pp='ROLD2', sd='D2')])
+        with self._no_reject(descript=['keep']):
+            self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+        self.zone3_step.refresh_from_db()
+        self.assertIn('STEP S2 recipeid ROLD2→RNEW2', self.zone3_step.comment)
+        self.assertNotIn('S1', self.zone3_step.comment)
+        # 반려 이력의 diff(배지 모달)에는 제외 행도 그대로 남는다
+        snap = RejectionSnapshot.objects.get(document=doc)
+        removed = {r['stepseq'] for r in self._json.loads(snap.layer_drift_detail)['jayer']['removed']}
+        self.assertEqual(removed, {'S1', 'S2'})
+
+    def test_no_reject_keyword_empty_keeps_existing_behavior(self):
+        """키워드가 모두 비어 있으면(기능 꺼짐) 지금처럼 반려한다. 빈 문자열 키워드도 매칭하지 않는다."""
+        self._master(recipeid='RNEW')
+        doc = self._doc([self._saved(pp='ROLD')])
+        with self._no_reject(descript=[''], recipeid=[]):
+            self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+
+    def test_no_reject_keyword_applies_to_cancel_withdraw_immediate_check(self):
+        """철회 취소 직후 즉시 판정(auto_reject_if_confirmed)도 같은 제외 규칙을 따른다."""
+        from . import layer_drift
+        self._master(recipeid='RNEW', descript='keep')
+        doc = self._doc([self._saved(pp='ROLD', sd='keep')])
+        with self._no_reject(descript=['keep']):
+            self._cycle()
+            doc.refresh_from_db()
+            self.assertFalse(layer_drift.auto_reject_if_confirmed(doc))
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
 
     # ----- P·J·O 합의 완료 문서는 배지만 -----
 
