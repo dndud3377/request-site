@@ -11,6 +11,7 @@ import { AdminNotice, NoticeTemplate, ReleaseCategory, ReleaseItem } from '../ty
 import { useAuth } from '../contexts/AuthContext';
 import { shouldShowNotice, markNoticeSeen } from '../utils/noticeStorage';
 import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
+import { POPYBARA_HOME_ANCHOR } from '../components/Popybara/constants';
 
 const CATEGORY_ICON: Record<ReleaseCategory, string> = {
   new: '🆕',
@@ -579,7 +580,8 @@ export default function HomePage(): React.ReactElement {
           <div className="hero-content">
             <div className="hero-badge">Product Introduction Map System</div>
             <h1>
-              <span className="highlight">{t('home.hero_title')}</span>
+              {/* claude 수정 (2026-12-11): 홈 첫 인사 때 포피바라가 이 제목 오른쪽에 나타나도록 기준점 표시 */}
+              <span className="highlight" data-popy-anchor={POPYBARA_HOME_ANCHOR}>{t('home.hero_title')}</span>
             </h1>
             <p className="hero-subtitle">{t('home.hero_subtitle')}</p>
             <p className="hero-desc">{t('home.hero_desc')}</p>

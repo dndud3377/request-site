@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { popybaraAPI } from '../../api/client';
+import { useAuth } from '../../contexts/AuthContext';
 import { GuideFeatureKey, PopybaraAskParams, PopybaraAskResponse, PopybaraChatTurn, PopybaraJobStatus } from '../../types';
 import PopybaraCharacter from './PopybaraCharacter';
 import {
@@ -16,6 +17,9 @@ import {
   CHEER_DURATION_MS,
   GUIDE_PAGE_PATH,
   MS_PER_SECOND,
+  POPYBARA_GREETED_STORAGE_KEY_PREFIX,
+  POPYBARA_HOME_ANCHOR_GAP_PX,
+  POPYBARA_HOME_ANCHOR_SELECTOR,
   POPYBARA_JOB_POLL_MS,
   POPYBARA_DEFAULT_PAGE,
   POPYBARA_PAGE_BY_PATH,
@@ -59,15 +63,51 @@ interface Props {
   /** 결재 현황에서 열어 둔 의뢰서 id. 없으면 null. */
   approvalDocId: number | null;
   onHide: () => void;
+  // claude 수정 (2026-12-11): 홈 첫 인사에 쓸 로그인 사용자 — 없으면 인사하지 않는다(화면 소개만 한다)
+  /** 홈에서 하루 한 번 이름을 불러 인사할 사용자. 없으면 인사하지 않는다. */
+  greetUser?: PopybaraGreetUser;
+}
+
+/** 홈 인사에 쓰는 로그인 사용자 정보. */
+export interface PopybaraGreetUser {
+  id: number;
+  name: string;
 }
 
 const J_STEP = 3;
 const O_STEP = 4;
 const MAX_ERROR_LINES = 5;
 const ERROR_BOX_SELECTOR = '[data-error-box], .form-group';
+const DATE_PART_LENGTH = 2;
+
+// claude 수정 (2026-12-11): 홈 첫 인사 — 오늘(브라우저 기준 날짜) 이 사용자에게 인사했는지 localStorage 로 기억한다
+/** 브라우저 기준 오늘 날짜(YYYY-MM-DD). */
+function todayKey(): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(DATE_PART_LENGTH, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** 오늘 이미 인사했는지. 저장소를 읽을 수 없으면 인사하지 않은 것으로 본다. */
+function greetedToday(userId: number): boolean {
+  try {
+    return localStorage.getItem(`${POPYBARA_GREETED_STORAGE_KEY_PREFIX}${userId}`) === todayKey();
+  } catch {
+    return false;
+  }
+}
+
+/** 오늘 인사했다고 기록한다. 저장소를 쓸 수 없는 환경에서는 기록하지 않는다. */
+function markGreeted(userId: number): void {
+  try {
+    localStorage.setItem(`${POPYBARA_GREETED_STORAGE_KEY_PREFIX}${userId}`, todayKey());
+  } catch {
+    // 사생활 보호 모드 등 — 기록하지 못해도 인사 자체에는 지장이 없다.
+  }
+}
 
 // claude 수정 (2026-12-10): 칸 따라가기(포커스·오류 칸 높이로 오르내리기)·팔로 가리키기를 없애고, 캐릭터를 끌어 옮기게 한다. 화면이 바뀌면 화면별 인사말을 한다
-const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide }) => {
+const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, greetUser }) => {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<PopyMessage[]>([]);
   const [history, setHistory] = useState<PopyMessage[]>([]);
@@ -101,9 +141,11 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide }) 
   const prevStepRef = useRef(step);
   const prevMissingRef = useRef(missingCount);
   const announcedPurposeRef = useRef('');
+  /** 이번 홈 방문에 인사하기로 했는지. 홈을 떠나면 false 로 돌린다. */
+  const greetingHomeRef = useRef(false);
 
   const drag = usePopybaraDrag(buddyRef);
-  const { keepInView } = drag;
+  const { keepInView, placeAt } = drag;
 
   // 말풍선을 펼치거나 말이 늘어 커졌을 때, 옮겨 둔 자리에서 화면 밖으로 나가지 않게 한다.
   useLayoutEffect(() => {
@@ -149,9 +191,26 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide }) 
   }, [cheer]);
 
   // ----- 화면별 인사말: 의뢰서 화면이 아닌 곳으로 옮기면 그 화면에서 할 수 있는 일을 알려 준다 -----
+  // claude 수정 (2026-12-11): 그날 처음 홈에 오면 '제품 소개 지도' 제목 오른쪽에 나타나 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)만 한다 — 하루 한 번.
+  // 홈 소개는 인사하는 날에는 말하지 않는다. 제목을 못 찾으면 원래 자리(오른쪽 아래)에서 인사한다.
+  // 이번 홈 방문에 인사하기로 한 것을 ref 로 기억해, 개발 모드(StrictMode)에서 effect 가 두 번 돌아도 인사가 소개로 덮이지 않게 한다
   useEffect(() => {
+    if (pageKey !== 'home') greetingHomeRef.current = false;
     if (pageKey === 'request') return;
-    say([{ tone: 'info', text: t(`request.popy.page_intro_${pageKey}` as never) as string }], { newTurn: true });
+    const intro: NewMessage = { tone: 'info', text: t(`request.popy.page_intro_${pageKey}` as never) as string };
+    if (pageKey === 'home' && greetUser && (greetingHomeRef.current || !greetedToday(greetUser.id))) {
+      greetingHomeRef.current = true;
+      markGreeted(greetUser.id);
+      setCollapsed(false);
+      const anchor = document.querySelector(POPYBARA_HOME_ANCHOR_SELECTOR)?.getBoundingClientRect();
+      if (anchor) placeAt(anchor.right + POPYBARA_HOME_ANCHOR_GAP_PX, anchor.top);
+      const greeting = greetUser.name
+        ? t('request.popy.home_greeting', { name: greetUser.name })
+        : t('request.popy.home_greeting_no_name');
+      say([{ tone: 'info', text: greeting }], { newTurn: true, mood: 'happy' });
+      return;
+    }
+    say([intro], { newTurn: true });
   }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- (a) 단계 안내: 의뢰서 화면에서 단계·요청 목적이 바뀌면 새로 안내한다 -----
@@ -535,9 +594,10 @@ export const PopybaraRecallButton: React.FC<{ onShow: () => void }> = ({ onShow 
   );
 };
 
-// claude 수정 (2026-12-11): 앱 전역에 한 번 두는 포피바라 자리 — 지금 경로로 화면을 정하고, 숨겼으면 부르기 버튼을 보인다. 결재 현황에서 열어 둔 의뢰서 id 도 넘긴다
+// claude 수정 (2026-12-11): 앱 전역에 한 번 두는 포피바라 자리 — 지금 경로로 화면을 정하고, 숨겼으면 부르기 버튼을 보인다. 결재 현황에서 열어 둔 의뢰서 id 와 홈 인사용 로그인 사용자도 넘긴다
 export const PopybaraHost: React.FC = () => {
   const { pathname } = useLocation();
+  const { currentUser } = useAuth();
   const { hidden, setHidden } = usePopybaraControl();
   const request = usePopybaraRequestState();
   const approvalDocId = usePopybaraApprovalDocState();
@@ -549,6 +609,7 @@ export const PopybaraHost: React.FC = () => {
       request={pageKey === 'request' ? request : null}
       approvalDocId={approvalDocId}
       onHide={() => setHidden(true)}
+      greetUser={{ id: currentUser.id, name: currentUser.name }}
     />
   );
 };

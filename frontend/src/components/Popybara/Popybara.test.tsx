@@ -48,6 +48,14 @@ const mockState: {
   agentJob: null, jobStatuses: [], jobFail: false, jobPolls: 0, cancelled: [], trimmed: false,
 };
 
+// claude 수정 (2026-12-11): 홈 첫 인사 — 전역 Host 가 useAuth 로 로그인 사용자 이름을 읽는다
+const mockAuth: { user: { id: number; name: string } } = { user: { id: 7, name: '김의뢰' } };
+const GREETED_KEY = `popybara_greeted_${mockAuth.user.id}`;
+
+jest.mock('../../contexts/AuthContext', () => ({
+  useAuth: () => ({ currentUser: mockAuth.user }),
+}));
+
 jest.mock('../../api/client', () => ({
   popybaraAPI: {
     ask: (params: AskParams) => {
@@ -137,6 +145,8 @@ beforeEach(() => {
   mockState.jobPolls = 0;
   mockState.cancelled = [];
   mockState.trimmed = false;
+  mockAuth.user = { id: 7, name: '김의뢰' };
+  localStorage.removeItem(GREETED_KEY);
 });
 
 afterEach(() => {
@@ -579,4 +589,158 @@ test('전역 Host: 숨기면 부르기 버튼만 남고, 누르면 다시 나타
   fireEvent.click(screen.getByRole('button', { name: /포피바라 부르기/ }));
   expect(charButton()).toBeTruthy();
   expect(localStorage.getItem('popybara_hidden')).toBeNull();
+});
+
+// ----- 홈 첫 인사(2026-12-11) -----
+
+const renderHostAt = (path: string) => render(
+  <MemoryRouter initialEntries={[path]}>
+    <PopybaraProvider>
+      <PopybaraHost />
+    </PopybaraProvider>
+  </MemoryRouter>,
+);
+
+const GREETING = /안녕하세요 김의뢰님! 저는 포피바라예요\. 모르는게 있으면 질문해주세요/;
+
+// claude 수정 (2026-12-11): 인사하는 날에는 홈 소개를 하지 않는다(인사말만)
+test('홈 첫 인사: 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사만 하고(홈 소개 없음), 손을 흔든다', () => {
+  localStorage.removeItem('popybara_hidden');
+  jest.setSystemTime(new Date(2026, 11, 11, 9, 0, 0));
+  const { container } = renderHostAt('/');
+  expect(popyBox().classList.contains('mini')).toBe(false);
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(screen.queryByText(/홈이에요/)).toBeNull();
+  expect(container.querySelector('.popy-svg.wave')).not.toBeNull();
+  expect(localStorage.getItem(GREETED_KEY)).toBe('2026-12-11');
+});
+
+test('홈 첫 인사: 같은 날 다시 홈에 오면 인사하지 않고 말풍선도 접힌 채로 둔다', () => {
+  localStorage.removeItem('popybara_hidden');
+  jest.setSystemTime(new Date(2026, 11, 11, 9, 0, 0));
+  localStorage.setItem(GREETED_KEY, '2026-12-11');
+  renderHostAt('/');
+  flush();
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  expect(screen.queryByText(GREETING)).toBeNull();
+});
+
+test('홈 첫 인사: 날짜가 바뀌면 다시 인사한다', () => {
+  localStorage.removeItem('popybara_hidden');
+  jest.setSystemTime(new Date(2026, 11, 11, 23, 0, 0));
+  const first = renderHostAt('/');
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  first.unmount();
+
+  jest.setSystemTime(new Date(2026, 11, 12, 8, 0, 0));
+  renderHostAt('/');
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(localStorage.getItem(GREETED_KEY)).toBe('2026-12-12');
+});
+
+test('홈 첫 인사: 홈이 아닌 화면에서는 인사하지 않고, 인사한 날로 기록하지도 않는다', () => {
+  localStorage.removeItem('popybara_hidden');
+  renderHostAt('/history');
+  flush();
+  expect(screen.queryByText(GREETING)).toBeNull();
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  expect(localStorage.getItem(GREETED_KEY)).toBeNull();
+});
+
+test('홈 첫 인사: 숨겨 둔 동안은 인사하지 않고, 다시 부르면 그때 인사한다', () => {
+  localStorage.setItem('popybara_hidden', '1');
+  renderHostAt('/');
+  flush();
+  expect(localStorage.getItem(GREETED_KEY)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /포피바라 부르기/ }));
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  localStorage.removeItem('popybara_hidden');
+});
+
+test('홈 첫 인사: 이름이 비어 있으면 이름 없이 인사한다', () => {
+  localStorage.removeItem('popybara_hidden');
+  mockAuth.user = { id: 7, name: '' };
+  renderHostAt('/');
+  flush();
+  expect(screen.getByText(/^안녕하세요! 저는 포피바라예요/)).toBeTruthy();
+});
+
+test('홈 첫 인사: StrictMode 로 effect 가 두 번 돌아도 인사가 사라지지 않는다', () => {
+  localStorage.removeItem('popybara_hidden');
+  render(
+    <React.StrictMode>
+      <MemoryRouter initialEntries={['/']}>
+        <PopybaraProvider>
+          <PopybaraHost />
+        </PopybaraProvider>
+      </MemoryRouter>
+    </React.StrictMode>,
+  );
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(screen.queryByText(/홈이에요/)).toBeNull();
+});
+
+// ----- 홈 첫 인사 자리(2026-12-11): '제품 소개 지도' 제목 오른쪽에 나타난다 -----
+
+/** 홈 흉내 — 제목 글자에 기준점을 달고, 그 자리(getBoundingClientRect)를 정해 둔다. */
+const FakeHomeTitle: React.FC = () => (
+  <>
+    <span
+      data-popy-anchor="home-title"
+      ref={(el) => {
+        if (el) el.getBoundingClientRect = () => ({ left: 300, right: 500, top: 120, bottom: 180, width: 200, height: 60, x: 300, y: 120, toJSON: () => ({}) });
+      }}
+    >
+      제품 소개 지도
+    </span>
+    <Link to="/history">go-history</Link>
+  </>
+);
+
+const renderHomeWithTitle = () => render(
+  <MemoryRouter initialEntries={['/']}>
+    <PopybaraProvider>
+      <FakeHomeTitle />
+      <PopybaraHost />
+    </PopybaraProvider>
+  </MemoryRouter>,
+);
+
+test('홈 첫 인사 자리: 인사할 때 제목 오른쪽 끝 + 간격, 제목 높이에 나타나고, 다른 화면으로 가도 그 자리에 있다', () => {
+  localStorage.removeItem('popybara_hidden');
+  renderHomeWithTitle();
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(popyBox().style.left).toBe('524px');
+  expect(popyBox().style.top).toBe('120px');
+  fireEvent.click(screen.getByText('go-history'));
+  flush();
+  expect(popyBox().style.left).toBe('524px');
+  expect(popyBox().style.top).toBe('120px');
+});
+
+test('홈 첫 인사 자리: 같은 날 다시 오면(인사 안 함) 원래 자리(오른쪽 아래)에 있다', () => {
+  localStorage.removeItem('popybara_hidden');
+  localStorage.setItem(GREETED_KEY, (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })());
+  renderHomeWithTitle();
+  flush();
+  expect(screen.queryByText(GREETING)).toBeNull();
+  expect(popyBox().style.left).toBe('');
+  expect(popyBox().style.top).toBe('');
+});
+
+test('홈 첫 인사 자리: 제목을 찾지 못하면 원래 자리(오른쪽 아래)에서 인사한다', () => {
+  localStorage.removeItem('popybara_hidden');
+  renderHostAt('/');
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(popyBox().style.left).toBe('');
 });
