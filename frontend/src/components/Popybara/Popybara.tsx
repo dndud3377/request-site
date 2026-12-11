@@ -18,6 +18,8 @@ import {
   GUIDE_PAGE_PATH,
   MS_PER_SECOND,
   POPYBARA_GREETED_STORAGE_KEY_PREFIX,
+  POPYBARA_HOME_ANCHOR_GAP_PX,
+  POPYBARA_HOME_ANCHOR_SELECTOR,
   POPYBARA_JOB_POLL_MS,
   POPYBARA_DEFAULT_PAGE,
   POPYBARA_PAGE_BY_PATH,
@@ -143,7 +145,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   const greetingHomeRef = useRef(false);
 
   const drag = usePopybaraDrag(buddyRef);
-  const { keepInView } = drag;
+  const { keepInView, placeAt } = drag;
 
   // 말풍선을 펼치거나 말이 늘어 커졌을 때, 옮겨 둔 자리에서 화면 밖으로 나가지 않게 한다.
   useLayoutEffect(() => {
@@ -189,7 +191,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   }, [cheer]);
 
   // ----- 화면별 인사말: 의뢰서 화면이 아닌 곳으로 옮기면 그 화면에서 할 수 있는 일을 알려 준다 -----
-  // claude 수정 (2026-12-11): 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)한 뒤 홈 소개를 잇는다 — 하루 한 번.
+  // claude 수정 (2026-12-11): 그날 처음 홈에 오면 '제품 소개 지도' 제목 오른쪽에 나타나 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)만 한다 — 하루 한 번.
+  // 홈 소개는 인사하는 날에는 말하지 않는다. 제목을 못 찾으면 원래 자리(오른쪽 아래)에서 인사한다.
   // 이번 홈 방문에 인사하기로 한 것을 ref 로 기억해, 개발 모드(StrictMode)에서 effect 가 두 번 돌아도 인사가 소개로 덮이지 않게 한다
   useEffect(() => {
     if (pageKey !== 'home') greetingHomeRef.current = false;
@@ -199,10 +202,12 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       greetingHomeRef.current = true;
       markGreeted(greetUser.id);
       setCollapsed(false);
+      const anchor = document.querySelector(POPYBARA_HOME_ANCHOR_SELECTOR)?.getBoundingClientRect();
+      if (anchor) placeAt(anchor.right + POPYBARA_HOME_ANCHOR_GAP_PX, anchor.top);
       const greeting = greetUser.name
         ? t('request.popy.home_greeting', { name: greetUser.name })
         : t('request.popy.home_greeting_no_name');
-      say([{ tone: 'info', text: greeting }, intro], { newTurn: true, mood: 'happy' });
+      say([{ tone: 'info', text: greeting }], { newTurn: true, mood: 'happy' });
       return;
     }
     say([intro], { newTurn: true });
