@@ -5598,6 +5598,16 @@ def _popybara_llm_messages(question, history, knowledge, guides, situation_lines
     )
 
 
+# claude 수정 (2026-12-11): 포피바라 채팅창의 X/LLM 선택 — 서버에 X 가 설정돼 있는지 화면에 알려 X 선택지를 켜고 끈다
+@api_view(['GET'])
+def popybara_config(request):
+    """포피바라 화면 설정 — `{agent_available}`: X 에이전트(X_BASE_URL·X_PROJECT_DIR)가 설정돼 있는가.
+
+    X 주소·경로 같은 설정값 자체는 내보내지 않는다.
+    """
+    return Response({'agent_available': x_agent_client.is_configured()})
+
+
 @api_view(['POST'])
 def popybara_ask(request):
     """포피바라 질문 답변 — X 에이전트가 설정돼 있으면 X 에 접수하고, 아니면 설명서·가이드·지금 상황을 근거로 LLM 이 답한다.
