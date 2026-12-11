@@ -30,6 +30,9 @@ interface Result {
   consumeDrag: () => boolean;
   /** 크기가 바뀐 뒤(말풍선 펼침 등) 화면 밖으로 나갔으면 안으로 밀어 넣는다. */
   keepInView: () => void;
+  // claude 수정 (2026-12-11): 홈 첫 인사 때 제목 옆으로 옮기려고, 끌어 옮긴 것과 같은 방식으로 자리를 정하는 함수를 더했다
+  /** 위젯 왼쪽 위를 (x, y) 로 옮긴다. 끌어 옮긴 것과 같아서 화면 안으로 붙잡히고, 다른 화면으로 가도 그 자리에 있다. */
+  placeAt: (x: number, y: number) => void;
 }
 
 function clamp(value: number, max: number): number {
@@ -105,6 +108,10 @@ export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
     });
   }, [fit]);
 
+  const placeAt = useCallback((x: number, y: number) => {
+    setPosition(fit(x, y));
+  }, [fit]);
+
   useEffect(() => {
     window.addEventListener('resize', keepInView);
     return () => window.removeEventListener('resize', keepInView);
@@ -116,5 +123,6 @@ export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
     handlers: { onPointerDown, onPointerMove, onPointerUp: end, onPointerCancel: end },
     consumeDrag,
     keepInView,
+    placeAt,
   };
 }
