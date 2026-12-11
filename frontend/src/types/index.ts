@@ -178,6 +178,12 @@ export interface PopybaraCancelResponse {
   interrupted: boolean;
 }
 
+// claude 수정 (2026-12-11): 채팅창 X/LLM 선택 — 서버에 X 에이전트가 설정돼 있는지
+/** GET /popybara/config/ 응답 */
+export interface PopybaraConfig {
+  agent_available: boolean;
+}
+
 export interface DuplicateCheckParams {
   line: string;
   partid_selection: string;
