@@ -139,6 +139,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   const prevStepRef = useRef(step);
   const prevMissingRef = useRef(missingCount);
   const announcedPurposeRef = useRef('');
+  /** 이번 홈 방문에 인사하기로 했는지. 홈을 떠나면 false 로 돌린다. */
+  const greetingHomeRef = useRef(false);
 
   const drag = usePopybaraDrag(buddyRef);
   const { keepInView } = drag;
@@ -187,11 +189,14 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   }, [cheer]);
 
   // ----- 화면별 인사말: 의뢰서 화면이 아닌 곳으로 옮기면 그 화면에서 할 수 있는 일을 알려 준다 -----
-  // claude 수정 (2026-12-11): 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)한 뒤 홈 소개를 잇는다 — 하루 한 번
+  // claude 수정 (2026-12-11): 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)한 뒤 홈 소개를 잇는다 — 하루 한 번.
+  // 이번 홈 방문에 인사하기로 한 것을 ref 로 기억해, 개발 모드(StrictMode)에서 effect 가 두 번 돌아도 인사가 소개로 덮이지 않게 한다
   useEffect(() => {
+    if (pageKey !== 'home') greetingHomeRef.current = false;
     if (pageKey === 'request') return;
     const intro: NewMessage = { tone: 'info', text: t(`request.popy.page_intro_${pageKey}` as never) as string };
-    if (pageKey === 'home' && greetUser && !greetedToday(greetUser.id)) {
+    if (pageKey === 'home' && greetUser && (greetingHomeRef.current || !greetedToday(greetUser.id))) {
+      greetingHomeRef.current = true;
       markGreeted(greetUser.id);
       setCollapsed(false);
       const greeting = greetUser.name
