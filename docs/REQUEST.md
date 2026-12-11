@@ -329,7 +329,12 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   말풍선이 접혀 있어(`collapsed` 기본 `true`) 캐릭터만 보였다.
 - **동작**(`Popybara.tsx` 화면별 인사말 effect):
   - 그날(브라우저 기준 날짜) 처음 **홈(`/`)** 에 오면 말풍선을 펼치고 "안녕하세요 OOO님! 저는 포피바라예요. 모르는게 있으면 질문해주세요"
-    (`request.popy.home_greeting`) → 이어서 기존 홈 소개(`page_intro_home`)를 말한다. 웃는 표정·손 흔들기(`cheer`) 를 함께 한다.
+    (`request.popy.home_greeting`) **만** 말한다(인사하는 날에는 홈 소개 `page_intro_home` 를 말하지 않음 — 사용자 결정). 웃는 표정·손 흔들기(`cheer`) 를 함께 한다.
+  - **나타나는 자리**: 인사할 때만 '제품 소개 지도' 제목 오른쪽에 나타난다 — 제목 글자(`HomePage.tsx` 의
+    `data-popy-anchor="home-title"`, `POPYBARA_HOME_ANCHOR`) 오른쪽 끝 + 24px(`POPYBARA_HOME_ANCHOR_GAP_PX`), 제목 위쪽 높이에
+    위젯 왼쪽 위를 맞춘다(`usePopybaraDrag` 의 `placeAt` — 끌어 옮긴 것과 같아 화면 안으로 붙잡힌다). 제목을 못 찾으면 원래 자리(오른쪽 아래).
+    인사하지 않는 날은 원래 자리. 위젯은 화면에 고정(`position: fixed`)이라 스크롤해도 그 자리에 있고,
+    **다른 화면으로 가도 그 자리에 그대로 있다**(끌어 옮긴 자리와 같은 취급 — 사용자 결정). 새로고침하면 원래 자리로 돌아간다.
   - 이름이 비어 있으면 `request.popy.home_greeting_no_name`("안녕하세요! 저는 포피바라예요. …").
   - 말풍선은 **사용자가 접을 때까지** 펼쳐 둔다(자동으로 접지 않음 — 사용자 결정).
   - 같은 날 다시 홈에 오면 기존처럼 접힌 채 홈 소개만 준비한다. 날짜가 바뀌면 다시 인사한다.
@@ -343,9 +348,9 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 - **사용자 정보 전달**: `PopybaraHost` 가 `useAuth().currentUser` 의 id·이름을 `greetUser` prop 으로 넘긴다. `greetUser` 가 없으면 인사하지 않는다.
   dev 모드에서 홈에 머문 채 사용자를 바꾸면(`switchUser`) 화면이 바뀌지 않아 바뀐 사용자에게는 다음 홈 진입 때 인사한다.
 - **가이드 기능 키**: 추가하지 않음(사용자 결정 — 입력 칸·섹션이 아닌 포피바라 동작).
-- **파일**: `components/Popybara/constants.ts`, `Popybara.tsx`, `Popybara.test.tsx`(홈 첫 인사 6건), `locales/ko.json`·`en.json`(`request.popy.home_greeting`·`home_greeting_no_name`).
-- **수동 검증**: 개발 사이트(`http://localhost:10011`) 로그인 → 홈 → 오른쪽 아래 포피바라 말풍선이 펼쳐져 이름 인사 + 홈 소개가 보이고 손을 흔들면 정상.
-  다른 메뉴로 갔다가 홈으로 돌아오면 다시 펼쳐지지 않아야 정상. 다음 날 확인하거나, 개발자도구 → Application → Local Storage 에서
+- **파일**: `components/Popybara/constants.ts`, `Popybara.tsx`, `usePopybaraDrag.ts`(`placeAt`), `pages/HomePage.tsx`(제목 기준점), `Popybara.test.tsx`(홈 첫 인사 7건 + 자리 3건), `locales/ko.json`·`en.json`(`request.popy.home_greeting`·`home_greeting_no_name`).
+- **수동 검증**: 개발 사이트(`http://localhost:10011`) 로그인 → 홈 → '제품 소개 지도' 제목 오른쪽에 포피바라가 나타나 말풍선에 이름 인사만 보이고
+  (홈 소개 없음) 손을 흔들면 정상. 다른 메뉴로 가도 그 자리에 있고, 홈으로 돌아와도 다시 인사하지 않아야 정상. 다음 날 확인하거나, 개발자도구 → Application → Local Storage 에서
   `popybara_greeted_<id>` 를 지우고 새로고침하면 다시 인사한다.
 
 ### 기능 추가 (2026-12-11 — 포피바라 5단계: 사용자용 설명서 + 지금 상황(화면 오류·열람 의뢰서 결재 상태) + 채팅 기억으로 LLM 이 자세히 답한다)
