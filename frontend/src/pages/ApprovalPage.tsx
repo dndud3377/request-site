@@ -37,6 +37,7 @@ import {
 import { OPTION_LINE, OPTION_REQUEST_PURPOSE, MAP_TYPE_CLONE, MAP_TYPE_EXISTING, MAP_TYPE_DELETE_REQ } from './RequestPage/constants';
 import { TOUR_APPROVAL_DOCS, TOUR_APPROVAL_MY_IDS, TOUR_APPROVAL_DETAIL_DOC, TOUR_APPROVAL_ASSIGN_DOC, TOUR_ASSIGN_MEMBERS, TOUR_REVIEW_ITEM_CANDIDATES, TOUR_PAUSE_REASON } from './approvalTourSeed';
 import StepGuideTour, { StepGuideGroup } from '../components/StepGuideTour';
+import { usePopybaraApprovalDocument } from '../components/Popybara/PopybaraProvider';
 
 // "그룹 지정" 하이라이트 가이드 투어 시연용 — 실제 목록(allDocs/docs)은 건드리지 않고
 // 상세 모달(selected)만 이 가짜 임시저장 문서로 띄워서 공유 버튼을 보여준다.
@@ -425,6 +426,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   useEffect(() => { setListPage(1); }, [filter, search, lineFilter, purposeFilter, mapFilter, dateFrom, dateTo]);
   const [selected, setSelected] = useState<RequestDocument | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
+  // claude 수정 (2026-12-11): 상세 창에 열어 둔 의뢰서를 포피바라에 알린다 — 질문하면 서버가 권한 확인 후 결재 상태를 요약해 LLM 에 보낸다(투어 샘플 제외)
+  usePopybaraApprovalDocument(modalOpen && selected && !isTourMode ? selected.id : null);
   const [processing, setProcessing] = useState(false);
   const [pageIdx, setPageIdx] = useState(0);
 
