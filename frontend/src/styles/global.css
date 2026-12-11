@@ -5911,16 +5911,24 @@ tr.row-auto-change-flash {
   position: absolute;
   top: 0;
   left: 0;
-  width: 16px;
-  height: 16px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 0;
   border-top-left-radius: 14px;
-  background: linear-gradient(135deg, var(--border) 0 30%, transparent 30%);
+  /* claude 수정 (2026-12-11): 손잡이를 16px → 28px 로 키우고 사선 줄무늬로 잘 보이게 했다 */
+  background:
+    repeating-linear-gradient(135deg, var(--text-muted) 0 2px, transparent 2px 5px) top left / 100% 100% no-repeat;
+  -webkit-mask: linear-gradient(135deg, #000 0 50%, transparent 50%);
+  mask: linear-gradient(135deg, #000 0 50%, transparent 50%);
+  opacity: 0.55;
   cursor: nwse-resize;
   touch-action: none;
   z-index: 1;
 }
+.popy-resize:hover, .popy-buddy.resizing .popy-resize { opacity: 1; }
+.popy-resize:hover { background-color: var(--accent-light, rgba(37, 99, 235, 0.08)); }
+.popy-mode-lock { color: var(--text-secondary); }
 .popy-buddy.resizing { user-select: none; }
 .popy-buddy.resizing, .popy-buddy.resizing * { cursor: nwse-resize; }
 .popy-ask { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-light); }
