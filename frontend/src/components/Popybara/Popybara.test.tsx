@@ -603,14 +603,15 @@ const renderHostAt = (path: string) => render(
 
 const GREETING = /안녕하세요 김의뢰님! 저는 포피바라예요\. 모르는게 있으면 질문해주세요/;
 
-test('홈 첫 인사: 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사한 뒤 홈 소개를 하고, 손을 흔든다', () => {
+// claude 수정 (2026-12-11): 인사하는 날에는 홈 소개를 하지 않는다(인사말만)
+test('홈 첫 인사: 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사만 하고(홈 소개 없음), 손을 흔든다', () => {
   localStorage.removeItem('popybara_hidden');
   jest.setSystemTime(new Date(2026, 11, 11, 9, 0, 0));
   const { container } = renderHostAt('/');
   expect(popyBox().classList.contains('mini')).toBe(false);
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
-  expect(screen.getByText(/홈이에요/)).toBeTruthy();
+  expect(screen.queryByText(/홈이에요/)).toBeNull();
   expect(container.querySelector('.popy-svg.wave')).not.toBeNull();
   expect(localStorage.getItem(GREETED_KEY)).toBe('2026-12-11');
 });
@@ -681,5 +682,65 @@ test('홈 첫 인사: StrictMode 로 effect 가 두 번 돌아도 인사가 사�
   );
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
-  expect(screen.getByText(/홈이에요/)).toBeTruthy();
+  expect(screen.queryByText(/홈이에요/)).toBeNull();
+});
+
+// ----- 홈 첫 인사 자리(2026-12-11): '제품 소개 지도' 제목 오른쪽에 나타난다 -----
+
+/** 홈 흉내 — 제목 글자에 기준점을 달고, 그 자리(getBoundingClientRect)를 정해 둔다. */
+const FakeHomeTitle: React.FC = () => (
+  <>
+    <span
+      data-popy-anchor="home-title"
+      ref={(el) => {
+        if (el) el.getBoundingClientRect = () => ({ left: 300, right: 500, top: 120, bottom: 180, width: 200, height: 60, x: 300, y: 120, toJSON: () => ({}) });
+      }}
+    >
+      제품 소개 지도
+    </span>
+    <Link to="/history">go-history</Link>
+  </>
+);
+
+const renderHomeWithTitle = () => render(
+  <MemoryRouter initialEntries={['/']}>
+    <PopybaraProvider>
+      <FakeHomeTitle />
+      <PopybaraHost />
+    </PopybaraProvider>
+  </MemoryRouter>,
+);
+
+test('홈 첫 인사 자리: 인사할 때 제목 오른쪽 끝 + 간격, 제목 높이에 나타나고, 다른 화면으로 가도 그 자리에 있다', () => {
+  localStorage.removeItem('popybara_hidden');
+  renderHomeWithTitle();
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(popyBox().style.left).toBe('524px');
+  expect(popyBox().style.top).toBe('120px');
+  fireEvent.click(screen.getByText('go-history'));
+  flush();
+  expect(popyBox().style.left).toBe('524px');
+  expect(popyBox().style.top).toBe('120px');
+});
+
+test('홈 첫 인사 자리: 같은 날 다시 오면(인사 안 함) 원래 자리(오른쪽 아래)에 있다', () => {
+  localStorage.removeItem('popybara_hidden');
+  localStorage.setItem(GREETED_KEY, (() => {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  })());
+  renderHomeWithTitle();
+  flush();
+  expect(screen.queryByText(GREETING)).toBeNull();
+  expect(popyBox().style.left).toBe('');
+  expect(popyBox().style.top).toBe('');
+});
+
+test('홈 첫 인사 자리: 제목을 찾지 못하면 원래 자리(오른쪽 아래)에서 인사한다', () => {
+  localStorage.removeItem('popybara_hidden');
+  renderHostAt('/');
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(popyBox().style.left).toBe('');
 });
