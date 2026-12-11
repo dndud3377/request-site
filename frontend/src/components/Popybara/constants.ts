@@ -4,6 +4,10 @@
 export const POPYBARA_HIDDEN_STORAGE_KEY = 'popybara_hidden';
 export const POPYBARA_HIDDEN_VALUE = '1';
 
+// claude 수정 (2026-12-11): 홈 첫 인사를 하루 한 번만 하려고 인사한 날짜를 사용자별로 기억한다
+/** 홈 인사를 한 날짜(YYYY-MM-DD, 브라우저 기준 날짜)를 기억하는 localStorage 키 앞부분. 뒤에 사용자 id 를 붙인다. */
+export const POPYBARA_GREETED_STORAGE_KEY_PREFIX = 'popybara_greeted_';
+
 /** 결재 경로 미리보기 재계산 지연(입력이 멈춘 뒤). */
 export const ROUTE_PREVIEW_DEBOUNCE_MS = 500;
 /** 말풍선 '입력 중' 점 표시 시간. */
