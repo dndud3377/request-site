@@ -124,6 +124,19 @@ export interface PopybaraAskParams {
   // claude 수정 (2026-12-11): X 에이전트를 건너뛰고 LLM 으로 바로 답받기(X 실패·사용자 중단 후)
   /** true 면 X 에이전트를 건너뛰고 사내 LLM 으로 답한다. */
   skip_agent?: boolean;
+  // claude 수정 (2026-12-11): 포피바라 5단계 — 채팅 기억·화면 오류·열람 의뢰서를 LLM 근거로 함께 보낸다
+  /** 이번 채팅의 이전 질문·답(오래된 것부터). 새 채팅이면 빈 배열. */
+  history?: PopybaraChatTurn[];
+  /** 의뢰서 화면에서 가장 최근 '다음'·상신 때 난 검증 오류 문구. */
+  error_messages?: string[];
+  /** 결재 현황에서 열어 둔 의뢰서 id(서버가 볼 권한을 확인한 뒤 결재 상태를 요약한다). */
+  document_id?: number;
+}
+
+/** 채팅 기록 한 줄 — 사용자 질문(user) 또는 포피바라 답(assistant). */
+export interface PopybaraChatTurn {
+  role: 'user' | 'assistant';
+  content: string;
 }
 
 export interface PopybaraAskGuide {
@@ -135,12 +148,15 @@ export interface PopybaraAskGuide {
 }
 
 // claude 수정 (2026-12-11): X 에이전트 접수 응답(mode 'agent')과 LLM 응답(mode 'llm')으로 나눔
-/** 사내 LLM 응답. answer 가 null 이면 LLM 미설정·실패 또는 근거 가이드 없음 — 화면은 가이드 목록만 보여 준다. */
+// claude 수정 (2026-12-11): 근거가 없어도 LLM 을 부르게 바뀜 + 채팅 기록이 길어 앞부분을 뺐는지(history_trimmed)
+/** 사내 LLM 응답. answer 가 null 이면 LLM 미설정·실패 — 화면은 가이드 목록(있으면)만 보여 준다. */
 export interface PopybaraLlmResponse {
   mode: 'llm';
   source: 'llm';
   answer: string | null;
   llm_used: boolean;
+  /** 채팅 기록이 길어 가장 오래된 대화를 빼고 보냈다. */
+  history_trimmed: boolean;
   guides: PopybaraAskGuide[];
 }
 
