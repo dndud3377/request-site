@@ -13,6 +13,7 @@ import {
   usePopybaraRequestState,
 } from './PopybaraProvider';
 import { usePopybaraDrag } from './usePopybaraDrag';
+import { usePopybaraResize } from './usePopybaraResize';
 import {
   CHEER_DURATION_MS,
   GUIDE_PAGE_PATH,
@@ -23,6 +24,7 @@ import {
   POPYBARA_JOB_POLL_MS,
   POPYBARA_DEFAULT_PAGE,
   POPYBARA_PAGE_BY_PATH,
+  POPYBARA_SLOW_NOTICE_MS,
   PopybaraMood,
   PopybaraPageKey,
   PopybaraTone,
@@ -53,6 +55,9 @@ interface PopyMessage {
 }
 
 type NewMessage = Omit<PopyMessage, 'id'>;
+
+// claude 수정 (2026-12-11): 채팅창에서 고르는 답변 방식 — X 분석(기본) / LLM
+type AnswerMode = 'agent' | 'llm';
 
 // claude 수정 (2026-12-10): 앱 전역 위젯으로 바꿈 — 지금 화면(pageKey)과, 의뢰서 화면일 때만 들어오는 의뢰서 정보(request)를 받는다
 interface Props {
@@ -109,11 +114,18 @@ function markGreeted(userId: number): void {
 // claude 수정 (2026-12-10): 칸 따라가기(포커스·오류 칸 높이로 오르내리기)·팔로 가리키기를 없애고, 캐릭터를 끌어 옮기게 한다. 화면이 바뀌면 화면별 인사말을 한다
 const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, greetUser }) => {
   const { t } = useTranslation();
+  // claude 수정 (2026-12-11): [대화 기록] 보기를 없애고 대화를 쌓아 스크롤로 본다. 질문 대기(waiting)·오래 걸림 안내(slow)·답변 방식 선택을 더했다
   const [messages, setMessages] = useState<PopyMessage[]>([]);
-  const [history, setHistory] = useState<PopyMessage[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
   const [collapsed, setCollapsed] = useState(true);
+  /** 말풍선 '입력 중' 표시(포피바라가 안내를 말하는 짧은 순간). */
   const [typing, setTyping] = useState(false);
+  /** 질문의 답을 기다리는 중. */
+  const [waiting, setWaiting] = useState(false);
+  /** 답을 POPYBARA_SLOW_NOTICE_MS 넘게 기다리는 중 — 사과 안내를 띄운다. */
+  const [slow, setSlow] = useState(false);
+  const [answerMode, setAnswerMode] = useState<AnswerMode>('agent');
+  /** 서버에 X 가 설정돼 있는지. null 이면 아직 모르거나 확인 실패 — X 를 고를 수 있게 둔다(서버가 LLM 으로 넘긴다). */
+  const [agentAvailable, setAgentAvailable] = useState<boolean | null>(null);
   const [mood, setMood] = useState<PopybaraMood>('idle');
   const [waving, setWaving] = useState(false);
   const [question, setQuestion] = useState('');
@@ -124,10 +136,13 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   const msgsRef = useRef<HTMLDivElement>(null);
   const turnRef = useRef(0);
   const seqRef = useRef(0);
-  /** 기다리는 X 작업 id 와 그 질문(LLM 으로 바꿔 물을 때 다시 쓴다)·폴링 타이머. */
+  /** 기다리는 X 작업 id·폴링 타이머. */
   const jobRef = useRef<string | null>(null);
-  const jobParamsRef = useRef<PopybaraAskParams | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  /** 오래 걸림 안내 타이머. */
+  const slowTimerRef = useRef<number | null>(null);
+  /** [새 채팅]마다 늘어난다 — 그 전에 예약된 안내는 버린다. */
+  const chatEpochRef = useRef(0);
   // claude 수정 (2026-12-11): 이번 채팅의 질문·답 기록 — 질문마다 통째로 보내 앞 대화를 이어서 답하게 한다. [새 채팅]·위젯이 사라지면 비운다
   const chatRef = useRef<PopybaraChatTurn[]>([]);
   const step = request?.step ?? 0;
@@ -141,20 +156,41 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   const prevStepRef = useRef(step);
   const prevMissingRef = useRef(missingCount);
   const announcedPurposeRef = useRef('');
-  /** 이번 홈 방문에 인사하기로 했는지. 홈을 떠나면 false 로 돌린다. */
-  const greetingHomeRef = useRef(false);
+  // claude 수정 (2026-12-11): 대화가 쌓이게 되어, 개발 모드(StrictMode)에서 effect 가 두 번 돌면 같은 안내가 두 번 쌓인다 — 마지막으로 안내한 화면·단계를 기억해 거른다
+  /** 마지막으로 화면 인사말을 한 화면. */
+  const lastIntroPageRef = useRef<PopybaraPageKey | null>(null);
+  /** 마지막으로 단계 안내를 한 단계·마지막 단계·요청 목적. */
+  const lastStepKeyRef = useRef('');
 
   const drag = usePopybaraDrag(buddyRef);
   const { keepInView, placeAt } = drag;
+  const resize = usePopybaraResize(buddyRef, msgsRef, drag.position, placeAt);
 
   // 말풍선을 펼치거나 말이 늘어 커졌을 때, 옮겨 둔 자리에서 화면 밖으로 나가지 않게 한다.
   useLayoutEffect(() => {
     keepInView();
-  }, [messages, typing, collapsed, showHistory, request?.route, agentWaitSec, keepInView]);
+  }, [messages, typing, waiting, slow, collapsed, request?.route, agentWaitSec, resize.size, keepInView]);
 
   useEffect(() => {
     if (msgsRef.current) msgsRef.current.scrollTop = msgsRef.current.scrollHeight;
-  }, [messages, typing, showHistory, agentWaitSec]);
+  }, [messages, typing, waiting, slow, agentWaitSec]);
+
+  // claude 수정 (2026-12-11): 서버에 X 가 설정돼 있는지 물어, 없으면 X 선택지를 끄고 LLM 으로 고른다. 확인에 실패하면 그대로 둔다
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const res = await popybaraAPI.config();
+        if (!alive) return;
+        setAgentAvailable(res.data.agent_available);
+        if (!res.data.agent_available) setAnswerMode('llm');
+      } catch {
+        // 확인하지 못하면 X 를 고를 수 있게 둔다 — X 가 없으면 서버가 LLM 으로 답한다.
+      }
+    };
+    load();
+    return () => { alive = false; };
+  }, []);
 
   // ----- 말하기 -----
   const cheer = useCallback(() => {
@@ -166,14 +202,10 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     }, CHEER_DURATION_MS);
   }, []);
 
-  /** 말풍선에 말을 더한다. newTurn 이면 지난 말을 지우고(기록에는 남는다) 새로 시작한다. */
-  const say = useCallback((items: NewMessage[], opts: { newTurn?: boolean; mood?: PopybaraMood } = {}) => {
-    if (opts.newTurn) {
-      turnRef.current += 1;
-      setMessages([]);
-      setShowHistory(false);
-    }
-    const turn = turnRef.current;
+  // claude 수정 (2026-12-11): 지난 말을 지우지 않고 아래에 쌓는다(스크롤로 본다). [새 채팅]을 누르면 예약된 말은 버린다
+  /** 말풍선 아래에 말을 더한다. */
+  const say = useCallback((items: NewMessage[], opts: { mood?: PopybaraMood } = {}) => {
+    const epoch = chatEpochRef.current;
     const withIds = items.map((m) => {
       seqRef.current += 1;
       return { ...m, id: seqRef.current };
@@ -181,10 +213,9 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     setTyping(true);
     setMood('think');
     window.setTimeout(() => {
-      if (turn !== turnRef.current) return;
+      if (epoch !== chatEpochRef.current) return;
       setTyping(false);
       setMessages((prev) => [...prev, ...withIds]);
-      setHistory((prev) => [...prev, ...withIds]);
       if (opts.mood === 'happy') cheer();
       else setMood(opts.mood ?? 'idle');
     }, TYPING_DELAY_MS);
@@ -193,13 +224,13 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   // ----- 화면별 인사말: 의뢰서 화면이 아닌 곳으로 옮기면 그 화면에서 할 수 있는 일을 알려 준다 -----
   // claude 수정 (2026-12-11): 그날 처음 홈에 오면 '제품 소개 지도' 제목 오른쪽에 나타나 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)만 한다 — 하루 한 번.
   // 홈 소개는 인사하는 날에는 말하지 않는다. 제목을 못 찾으면 원래 자리(오른쪽 아래)에서 인사한다.
-  // 이번 홈 방문에 인사하기로 한 것을 ref 로 기억해, 개발 모드(StrictMode)에서 effect 가 두 번 돌아도 인사가 소개로 덮이지 않게 한다
+  // 같은 화면에 대해 두 번 돌면(개발 모드 StrictMode) 두 번째는 거른다 — 인사·소개가 두 번 쌓이지 않게
   useEffect(() => {
-    if (pageKey !== 'home') greetingHomeRef.current = false;
+    if (lastIntroPageRef.current === pageKey) return;
+    lastIntroPageRef.current = pageKey;
     if (pageKey === 'request') return;
     const intro: NewMessage = { tone: 'info', text: t(`request.popy.page_intro_${pageKey}` as never) as string };
-    if (pageKey === 'home' && greetUser && (greetingHomeRef.current || !greetedToday(greetUser.id))) {
-      greetingHomeRef.current = true;
+    if (pageKey === 'home' && greetUser && !greetedToday(greetUser.id)) {
       markGreeted(greetUser.id);
       setCollapsed(false);
       const anchor = document.querySelector(POPYBARA_HOME_ANCHOR_SELECTOR)?.getBoundingClientRect();
@@ -207,10 +238,10 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       const greeting = greetUser.name
         ? t('request.popy.home_greeting', { name: greetUser.name })
         : t('request.popy.home_greeting_no_name');
-      say([{ tone: 'info', text: greeting }], { newTurn: true, mood: 'happy' });
+      say([{ tone: 'info', text: greeting }], { mood: 'happy' });
       return;
     }
-    say([intro], { newTurn: true });
+    say([intro]);
   }, [pageKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- (a) 단계 안내: 의뢰서 화면에서 단계·요청 목적이 바뀌면 새로 안내한다 -----
@@ -218,6 +249,9 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     const prev = prevStepRef.current;
     prevStepRef.current = step;
     if (!step) return;
+    const stepKey = `${step}|${lastStep}|${requestPurpose}`;
+    if (stepKey === lastStepKeyRef.current) return;
+    lastStepKeyRef.current = stepKey;
     const movedForward = prev > 0 && step > prev;
     const items: NewMessage[] = [{ tone: 'info', text: t(`request.popy.step_intro_${step}` as never) as string }];
     if (requestPurpose) {
@@ -232,7 +266,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       items.push({ tone: 'warn', text: t('request.popy.missing_required', { fields: missingRequired.join(', ') }) });
     }
     if (step === J_STEP || step === O_STEP) announcedPurposeRef.current = '';
-    say(items, { newTurn: true, mood: movedForward ? 'happy' : 'idle' });
+    say(items, { mood: movedForward ? 'happy' : 'idle' });
   }, [step, lastStep, requestPurpose]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // STEP1 필수 칸을 다 채운 순간 한 번 알려 준다.
@@ -282,25 +316,44 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       text: `${t('request.popy.errors_head', { count: errorEvent.messages.length })}\n${lines}`
         + (rest > 0 ? `\n${t('request.popy.errors_more', { count: rest })}` : ''),
       actions: [{ label: t('request.popy.go_to_error'), onClick: goToError }],
-    }], { newTurn: true, mood: 'warn' });
+    }], { mood: 'warn' });
   }, [errorEvent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ----- (g) 자유 질문: X 에이전트가 먼저 분석하고, X 가 응답하지 않거나 사용자가 그만 기다리면 사내 LLM 이 답한다 -----
-  // claude 수정 (2026-12-11): X 에이전트 접수 → 폴링(분석 중 표시·LLM 으로 바꾸기 버튼) → 실패·중단 시 LLM(skip_agent) 으로 다시 묻는다
+  // ----- (g) 자유 질문: 고른 방식이 X 면 X 에이전트가 먼저 분석하고(응답이 없으면 LLM), LLM 이면 바로 사내 LLM 이 답한다 -----
+  // claude 수정 (2026-12-11): 'LLM 으로 바로 답받기' 버튼을 없애고 채팅창에서 답변 방식을 고르게 했다. 오래 기다리면 사과 안내를 띄운다
   /** 기다리는 X 작업을 내려놓는다. cancel 이면 X 에 중단을 알린다(실패해도 화면은 신경 쓰지 않는다). */
   const stopAgentJob = (cancel: boolean) => {
     if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
     pollTimerRef.current = null;
     const job = jobRef.current;
     jobRef.current = null;
-    jobParamsRef.current = null;
     setAgentWaitSec(null);
     if (cancel && job) popybaraAPI.cancel(job).catch(() => undefined);
   };
 
-  // 위젯이 사라지면 기다리던 X 작업을 멈춘다.
+  /** 답 기다리기를 시작한다 — POPYBARA_SLOW_NOTICE_MS 가 지나도 같은 질문을 기다리면 사과 안내를 띄운다. */
+  const startWaiting = (turn: number) => {
+    if (slowTimerRef.current !== null) window.clearTimeout(slowTimerRef.current);
+    setWaiting(true);
+    setSlow(false);
+    slowTimerRef.current = window.setTimeout(() => {
+      slowTimerRef.current = null;
+      if (turn === turnRef.current) setSlow(true);
+    }, POPYBARA_SLOW_NOTICE_MS);
+  };
+
+  /** 답 기다리기를 끝낸다(사과 안내도 걷는다). */
+  const finishWaiting = () => {
+    if (slowTimerRef.current !== null) window.clearTimeout(slowTimerRef.current);
+    slowTimerRef.current = null;
+    setWaiting(false);
+    setSlow(false);
+  };
+
+  // 위젯이 사라지면 기다리던 X 작업과 안내 타이머를 멈춘다.
   useEffect(() => () => {
     if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
+    if (slowTimerRef.current !== null) window.clearTimeout(slowTimerRef.current);
     if (jobRef.current) popybaraAPI.cancel(jobRef.current).catch(() => undefined);
   }, []);
 
@@ -311,9 +364,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     const item = { ...reply, id: seqRef.current };
     // claude 수정 (2026-12-11): 질문에 대한 답(안내 tone)은 채팅 기록에 남긴다 — 오류·진행 안내는 남기지 않는다
     if (done && reply.tone === 'info') chatRef.current.push({ role: 'assistant', content: reply.text });
-    if (done) setTyping(false);
+    if (done) finishWaiting();
     setMessages((prev) => [...prev, item]);
-    setHistory((prev) => [...prev, item]);
     if (done) setMood(reply.tone === 'err' ? 'warn' : 'idle');
   };
 
@@ -331,7 +383,6 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
 
   /** X 를 건너뛰고 사내 LLM 으로 묻는다. */
   const askLlm = async (turn: number, params: PopybaraAskParams) => {
-    setTyping(true);
     setMood('think');
     let reply: NewMessage;
     let trimmed = false;
@@ -383,14 +434,6 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     }, POPYBARA_JOB_POLL_MS);
   };
 
-  /** 사용자가 그만 기다리기로 했다 — X 분석을 멈추고 LLM 으로 묻는다. */
-  const switchToLlm = () => {
-    const params = jobParamsRef.current;
-    if (!params) return;
-    stopAgentJob(true);
-    askLlm(turnRef.current, params).catch(() => undefined);
-  };
-
   const ask = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = question.trim();
@@ -401,10 +444,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     const turn = turnRef.current;
     seqRef.current += 1;
     const mine: PopyMessage = { id: seqRef.current, tone: 'me', text: q };
-    setShowHistory(false);
-    setMessages([mine]);
-    setHistory((prev) => [...prev, mine]);
-    setTyping(true);
+    setMessages((prev) => [...prev, mine]);
+    startWaiting(turn);
     setMood('think');
     // claude 수정 (2026-12-11): 이번 채팅 기록·의뢰서 화면 최근 오류·열어 둔 의뢰서를 함께 보내고, 질문을 채팅 기록에 남긴다
     const errorMessages = request?.errorEvent?.messages ?? [];
@@ -415,6 +456,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       history: [...chatRef.current],
       ...(errorMessages.length > 0 ? { error_messages: errorMessages } : {}),
       ...(approvalDocId !== null ? { document_id: approvalDocId } : {}),
+      ...(answerMode === 'llm' ? { skip_agent: true } : {}),
     };
     chatRef.current.push({ role: 'user', content: q });
     try {
@@ -424,9 +466,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
           popybaraAPI.cancel(res.data.job).catch(() => undefined);
           return;
         }
-        setTyping(false);
         jobRef.current = res.data.job;
-        jobParamsRef.current = params;
         setAgentWaitSec(0);
         pollAgent(turn, res.data.job, params, Date.now());
         return;
@@ -441,15 +481,15 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   // claude 수정 (2026-12-11): [새 채팅] — 기다리던 답·채팅 기록·말풍선 기록을 모두 지우고 처음부터 시작한다
   const startNewChat = () => {
     stopAgentJob(true);
+    finishWaiting();
     turnRef.current += 1;
+    chatEpochRef.current += 1;
     chatRef.current = [];
     seqRef.current += 1;
     const notice: PopyMessage = { id: seqRef.current, tone: 'event', text: t('request.popy.new_chat_started') };
     setQuestion('');
     setTyping(false);
-    setShowHistory(false);
     setMessages([notice]);
-    setHistory([notice]);
     setMood('idle');
   };
 
@@ -483,17 +523,21 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     );
   };
 
-  const list = showHistory ? history : messages;
-
-  const positionStyle: React.CSSProperties | undefined = drag.position
-    ? { left: drag.position.x, top: drag.position.y, right: 'auto', bottom: 'auto' }
+  // claude 수정 (2026-12-11): 키운 크기(폭·대화 영역 높이)를 위치와 함께 적용한다 — 접혀 있을 때는 폭을 넣지 않는다
+  const buddyStyle: React.CSSProperties = {
+    ...(drag.position ? { left: drag.position.x, top: drag.position.y, right: 'auto', bottom: 'auto' } : {}),
+    ...(resize.size && !collapsed ? { width: resize.size.width } : {}),
+  };
+  const msgsStyle: React.CSSProperties | undefined = resize.size
+    ? { height: resize.size.height, maxHeight: 'none' }
     : undefined;
+  const agentDisabled = agentAvailable === false;
 
   return (
     <aside
       ref={buddyRef}
-      className={`popy-buddy${collapsed ? ' mini' : ''}${drag.dragging ? ' dragging' : ''}`}
-      style={positionStyle}
+      className={`popy-buddy${collapsed ? ' mini' : ''}${drag.dragging ? ' dragging' : ''}${resize.resizing ? ' resizing' : ''}`}
+      style={buddyStyle}
       aria-label={t('request.popy.name')}
     >
       <button
@@ -508,13 +552,18 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
         <span className="popy-name">{t('request.popy.name')}</span>
       </button>
       <div className="popy-bubble">
+        {/* claude 수정 (2026-12-11): 왼쪽 위 모서리를 끌어 채팅창 크기를 바꾼다 */}
+        <button
+          type="button"
+          className="popy-resize"
+          {...resize.handlers}
+          aria-label={t('request.popy.resize')}
+          title={t('request.popy.resize')}
+        />
         <div className="popy-head">
           <span className="popy-sp" />
-          {/* claude 수정 (2026-12-11): 새 채팅 버튼 */}
+          {/* claude 수정 (2026-12-11): 새 채팅 버튼. [대화 기록] 버튼은 없앴다(대화는 스크롤로 본다) */}
           <button type="button" onClick={startNewChat}>{t('request.popy.new_chat')}</button>
-          <button type="button" onClick={() => setShowHistory((v) => !v)}>
-            {showHistory ? t('request.popy.now') : t('request.popy.history')}
-          </button>
           <button type="button" onClick={() => setCollapsed(true)}>{t('request.popy.collapse')}</button>
           <button type="button" onClick={onHide}>{t('request.popy.hide')}</button>
         </div>
@@ -524,8 +573,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
             {renderRoute(request.route)}
           </div>
         )}
-        <div ref={msgsRef} className={`popy-msgs${showHistory ? ' hist' : ''}`} aria-live="polite">
-          {list.map((m) => (
+        <div ref={msgsRef} className="popy-msgs" style={msgsStyle} aria-live="polite">
+          {messages.map((m) => (
             <div key={m.id} className={`popy-mb ${m.tone}`}>
               {m.source && <span className={`popy-ai-tag ${m.source}`}>{t(`request.popy.source_${m.source}` as never)}</span>}
               {m.text}
@@ -547,25 +596,52 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
                   ))}
                 </ul>
               )}
-              {m.actions && !showHistory && (
+              {m.actions && (
                 <div className="popy-acts">
                   {m.actions.map((a) => <button key={a.label} type="button" onClick={a.onClick}>{a.label}</button>)}
                 </div>
               )}
             </div>
           ))}
-          {typing && !showHistory && <div className="popy-mb info"><span className="popy-dots"><i /><i /><i /></span></div>}
-          {/* claude 수정 (2026-12-11): X 에이전트 분석 중 — 지난 시간과 'LLM 으로 바로 답받기' 버튼 */}
-          {agentWaitSec !== null && !showHistory && (
+          {(typing || (waiting && agentWaitSec === null)) && (
+            <div className="popy-mb info"><span className="popy-dots"><i /><i /><i /></span></div>
+          )}
+          {/* claude 수정 (2026-12-11): X 에이전트 분석 중 — 지난 시간만 보인다('LLM 으로 바로 답받기' 버튼은 없앴다) */}
+          {agentWaitSec !== null && (
             <div className="popy-mb info popy-analyzing" role="status">
               <span className="popy-dots"><i /><i /><i /></span>
               {t('request.popy.agent_analyzing', { seconds: agentWaitSec })}
-              <div className="popy-acts">
-                <button type="button" onClick={switchToLlm}>{t('request.popy.agent_switch_to_llm')}</button>
-              </div>
             </div>
           )}
-          {list.length === 0 && !typing && agentWaitSec === null && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
+          {/* claude 수정 (2026-12-11): 답을 오래 기다리면 사과 안내 — 답이 오면 사라진다 */}
+          {waiting && slow && <div className="popy-mb event popy-slow" role="status">{t('request.popy.slow_sorry')}</div>}
+          {messages.length === 0 && !typing && !waiting && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
+        </div>
+        {/* claude 수정 (2026-12-11): 답변 방식 고르기 — X 분석(기본) / LLM. 서버에 X 가 없으면 X 를 끈다 */}
+        <div className="popy-mode" role="group" aria-label={t('request.popy.mode_label')}>
+          <button
+            type="button"
+            className={answerMode === 'agent' ? 'on' : ''}
+            aria-pressed={answerMode === 'agent'}
+            disabled={agentDisabled}
+            title={agentDisabled ? t('request.popy.mode_agent_unavailable') : t('request.popy.mode_agent_desc')}
+            onClick={() => setAnswerMode('agent')}
+          >
+            {t('request.popy.mode_agent')}
+          </button>
+          <button
+            type="button"
+            className={answerMode === 'llm' ? 'on' : ''}
+            aria-pressed={answerMode === 'llm'}
+            title={t('request.popy.mode_llm_desc')}
+            onClick={() => setAnswerMode('llm')}
+          >
+            {t('request.popy.mode_llm')}
+          </button>
+        </div>
+        <div className="popy-mode-desc">
+          {agentDisabled && <span className="popy-mode-off">{t('request.popy.mode_agent_unavailable')} </span>}
+          {t(answerMode === 'agent' ? 'request.popy.mode_agent_desc' : 'request.popy.mode_llm_desc')}
         </div>
         <form className="popy-ask" onSubmit={ask}>
           <input
