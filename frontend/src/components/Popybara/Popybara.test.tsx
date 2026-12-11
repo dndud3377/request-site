@@ -667,3 +667,19 @@ test('홈 첫 인사: 이름이 비어 있으면 이름 없이 인사한다', ()
   flush();
   expect(screen.getByText(/^안녕하세요! 저는 포피바라예요/)).toBeTruthy();
 });
+
+test('홈 첫 인사: StrictMode 로 effect 가 두 번 돌아도 인사가 사라지지 않는다', () => {
+  localStorage.removeItem('popybara_hidden');
+  render(
+    <React.StrictMode>
+      <MemoryRouter initialEntries={['/']}>
+        <PopybaraProvider>
+          <PopybaraHost />
+        </PopybaraProvider>
+      </MemoryRouter>
+    </React.StrictMode>,
+  );
+  flush();
+  expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(screen.getByText(/홈이에요/)).toBeTruthy();
+});
