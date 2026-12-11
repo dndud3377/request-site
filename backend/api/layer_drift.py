@@ -18,6 +18,7 @@ XXXXXX(`PhotoStepS{1,3,4,5}Cd`, eqptype 임시값)는 Jayer/Oayer와 달리 요�
 import json
 import logging
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
@@ -317,12 +318,30 @@ def recompute_document(document, job_file_rows=None, ovl_rows=None, extra_rows=N
     return detected
 
 
+# claude 수정 (2026-12-11): .env 칸별 '자동 반려 제외' 키워드 판정 추가 — 걸리는 행은 배지만 띄우고 반려하지 않는다
+def _is_no_reject_entry(entry):
+    """diff 항목(stepseq/descript/recipeid/layerid)의 값 중 하나라도 그 칸의 '자동 반려 제외' 키워드를
+    포함하는가(대소문자 무관·부분 일치). 키워드는 settings.LAYER_DRIFT_NO_REJECT_KEYWORDS — 비어 있으면 늘 False.
+    """
+    if not entry:
+        return False
+    keywords_by_field = getattr(settings, 'LAYER_DRIFT_NO_REJECT_KEYWORDS', None) or {}
+    for field, keywords in keywords_by_field.items():
+        value = str(entry.get(field) or '').upper()
+        if value and any(keyword and keyword.upper() in value for keyword in keywords or ()):
+            return True
+    return False
+
+
 def _critical_changes(diff):
     """diff 에서 자동 반려 대상인 변경만 뽑아 정렬된 튜플 리스트로 돌려준다.
 
     대상: stepseq 행 삭제·신규 추가, 같은 stepseq 의 recipeid·layerid 변경. descript(설명)만 바뀐
     경우는 배지만 띄우고 자동 반려하지 않으므로 여기서 제외된다. 값 변경은 diff 에서 옛 값
     removed + 새 값 added 한 쌍으로 표현되므로 stepseq 로 묶어서 판정한다.
+
+    '자동 반려 제외' 키워드(`_is_no_reject_entry`)가 옛 값·새 값 어느 쪽에든 걸리는 행도 제외한다
+    (2026-12-11) — 배지·diff 는 그대로 남고, 나머지 변경만으로 2연속 판정·반려 사유를 만든다.
 
     튜플: (layer, stepseq, kind, 옛 recipeid, 옛 layerid, 새 recipeid, 새 layerid) — kind 는
     'removed'/'added'/'changed'. '같은 변경이 연속 감지됐는지' 비교에도 그대로 쓴다.
@@ -335,6 +354,8 @@ def _critical_changes(diff):
         for stepseq in set(removed) | set(added):
             old = removed.get(stepseq)
             new = added.get(stepseq)
+            if _is_no_reject_entry(old) or _is_no_reject_entry(new):
+                continue
             if old is not None and new is not None:
                 if (old.get('recipeid', ''), old.get('layerid', '')) != (new.get('recipeid', ''), new.get('layerid', '')):
                     changes.append((layer, stepseq, 'changed', old.get('recipeid', ''), old.get('layerid', ''),
