@@ -5853,7 +5853,6 @@ tr.row-auto-change-flash {
 }
 .popy-pill.none { border-style: dashed; font-weight: 400; color: var(--text-muted); }
 .popy-msgs { display: flex; flex-direction: column; gap: 6px; max-height: min(44vh, 360px); overflow-y: auto; }
-.popy-msgs.hist .popy-mb { opacity: 0.75; }
 .popy-mb { font-size: 13.5px; white-space: pre-wrap; overflow-wrap: anywhere; border-radius: 9px; color: var(--text-primary); }
 .popy-mb.ok, .popy-mb.warn, .popy-mb.err { padding: 6px 8px; }
 .popy-mb.ok { background: var(--success-light); }
@@ -5890,6 +5889,40 @@ tr.row-auto-change-flash {
 .popy-ai-tag.agent { background: var(--success-light); color: var(--success); }
 .popy-analyzing .popy-dots { margin-right: 6px; vertical-align: middle; }
 .popy-guides a { font-size: 12.5px; color: var(--accent); }
+/* claude 수정 (2026-12-11): 채팅창 답변 방식 토글(X 분석/LLM)·설명, 오래 걸림 안내, 크기 조절 손잡이 */
+.popy-mode { display: flex; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.popy-mode button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 0;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.popy-mode button + button { border-left: 1px solid var(--border); }
+.popy-mode button.on { background: var(--accent); color: #fff; }
+.popy-mode button:disabled { cursor: not-allowed; opacity: 0.5; }
+.popy-mode-desc { margin-top: 4px; font-size: 11px; color: var(--text-muted); }
+.popy-mode-off { color: var(--warning, #d97706); }
+.popy-slow { font-style: normal; }
+.popy-resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-top-left-radius: 14px;
+  background: linear-gradient(135deg, var(--border) 0 30%, transparent 30%);
+  cursor: nwse-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.popy-buddy.resizing { user-select: none; }
+.popy-buddy.resizing, .popy-buddy.resizing * { cursor: nwse-resize; }
 .popy-ask { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-light); }
 .popy-ask input {
   flex: 1;
