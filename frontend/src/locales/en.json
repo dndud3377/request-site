@@ -801,8 +801,6 @@
       "route_error": "Couldn't calculate the approval route. Please try again shortly.",
       "zone_label": "Zone {{n}}",
       "zone_none": "None",
-      "history": "History",
-      "now": "Current",
       "history_empty": "No conversation yet.",
       "collapse": "Collapse",
       "hide": "Hide",
@@ -834,7 +832,6 @@
       "new_chat_started": "Started a new chat. Ask me anything.",
       "chat_trimmed": "This chat is getting long, so I no longer remember the earliest part. Please start a new chat.",
       "agent_analyzing": "Popybara is reading the docs and analyzing… ({{seconds}}s)",
-      "agent_switch_to_llm": "Stop waiting and get an LLM answer now",
       "agent_fallback": "X could not produce an answer, so I'll ask the LLM instead.",
       "sources": "Source guides",
       "drag_hint": "Click to open the bubble · drag to move",
@@ -847,7 +844,15 @@
       "page_intro_voc": "This is VOC. Register what bothers you or what you would like, and follow how it is handled.",
       "page_intro_permissions": "This is Permissions. Add or remove users for each role.",
       "page_intro_guide": "This is the Guide. Read, register and manage request-writing guides. I also answer your questions based on these guides.",
-      "page_intro_address_book": "This is the Address Book. Save people you often notify, and load them when you submit a request."
+      "page_intro_address_book": "This is the Address Book. Save people you often notify, and load them when you submit a request.",
+      "mode_label": "Answer mode",
+      "mode_agent": "X analysis",
+      "mode_llm": "LLM",
+      "mode_agent_desc": "X analysis: looks through the documents for a detailed answer. It may take a while.",
+      "mode_llm_desc": "LLM: answers quickly.",
+      "mode_agent_unavailable": "X analysis is not available right now.",
+      "slow_sorry": "Sorry for the wait. I'll find it for you soon.",
+      "resize": "Drag to resize the chat"
     }
   },
   "approval": {
