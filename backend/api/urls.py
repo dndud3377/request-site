@@ -6,7 +6,7 @@ from .views import (
     UserViewSet, GuideViewSet, UserGroupViewSet, AddressBookViewSet,
     ProcessDesignRuleOverrideViewSet, DocumentDesignRuleOverrideViewSet, PersonalMarkCategoryViewSet,
     PersonalFilterPresetViewSet, PersonalLayerFilterViewSet,
-    health_check, upload_image, upload_video, popybara_ask,
+    health_check, upload_image, upload_video, popybara_ask, popybara_ask_status, popybara_ask_cancel,
     form_options_process, form_options_products, form_options_process_id,
     form_options_job_file_layer, form_options_ovl_layer, form_options_extra_layer, form_options_bb_external,
     form_options_layer_ids, form_options_barcode, form_options_mapname, form_options_map_info, form_options_num_check_config, form_options_layer_np_keywords,
@@ -48,6 +48,9 @@ urlpatterns = [
     path('upload-image/', upload_image),
     path('upload-video/', upload_video),
     path('popybara/ask/', popybara_ask),  # claude 수정 (2026-12-10): 포피바라 질문 답변(가이드 근거 + 사내 LLM)
+    # claude 수정 (2026-12-11): 포피바라 X 에이전트 작업 결과 조회·중단(job 은 서명된 작업 id)
+    path('popybara/ask/<str:job>/', popybara_ask_status),
+    path('popybara/ask/<str:job>/cancel/', popybara_ask_cancel),
     path('auth/dev-login/', dev_login_view),
     path('auth/me/', me_view),
     path('auth/refresh/', refresh_token_view),
