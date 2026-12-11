@@ -323,6 +323,52 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 추가 (2026-12-11 — 포피바라 4단계: VM 의 X 에이전트가 먼저 분석하고, 응답이 없거나 사용자가 그만 기다리면 사내 LLM 이 답한다)
+
+- **배경(사용자 의도)**: "안녕" 같은 질문에도 제대로 답하지 못했다(가이드 글 검색 → LLM 방식의 한계). VM 에 떠 있는
+  X 에이전트(사내 CX 플랫폼 하네스 — 파일 읽기·검색 도구로 `docs/`·코드를 직접 근거로 삼는 읽기 전용 에이전트)가 먼저 분석해 답하게 한다.
+- **결정(사용자)**: 비동기 접수 + 폴링(nginx·gunicorn 설정 무변경) / 분석 시간 상한 없음 — 대신 화면에서 언제든 중단하고 LLM 으로 바꾼다 /
+  X 가 아예 응답하지 않으면(접수 30초 초과, 연결 거부·HTTP 오류는 즉시) LLM 으로 넘긴다 / X 에는 **금지 지시 + 질문만** 보낸다 /
+  코드·구현 내용은 절대 드러나지 않게 3중 방어(X 쪽 에이전트 설정 · backend 의 금지 지시 · backend 의 답변 검사) / 어느 쪽이 답했는지 화면에 구분 /
+  대체 LLM 은 지금 방식 그대로(가이드가 없으면 LLM 을 부르지 않는 것 포함 — 개선은 추후) / 가이드 기능 키는 추가하지 않는다.
+- **X 호출 순서**(`api/x_agent_client.py`, 자체 JSON API — OpenAI 호환 아님):
+  1. 접수: `POST {X_BASE_URL}/api/session` 본문 `{agent: X_AGENT_ID, location: {directory: X_PROJECT_DIR}}` → 작업 id `data.id`(`ses_…`),
+     이어서 `POST /api/session/{id}/prompt` 본문 `{text}`(즉시 반환). 두 호출을 합쳐 30초(`ACCEPT_TIMEOUT_SECONDS`) 안에 끝나야 한다.
+     질문 전송이 실패하면 만든 세션을 지운다.
+  2. 조회: `GET /api/session/{id}` 의 `data.outcome` — null=분석 중 / `succeeded` / `failed` / `interrupted`.
+  3. 답: `GET /api/session/{id}/message` 의 마지막 `type:"assistant"` 메시지에서 `content` 중 `type:"text"` 의 `text` 만 이어붙인다(reasoning·tool 제외).
+  4. 중단·정리: `POST /api/session/{id}/interrupt` → `DELETE /api/session/{id}`. 끝난 세션은 조회 시점에 지운다.
+  - `X_API_KEY` 가 있을 때만 `Authorization: Bearer` 를 붙인다. 접수 뒤 조회·중단·정리 한 번의 대기는 10초(`REQUEST_TIMEOUT_SECONDS`).
+  - X 가 준 세션 id 는 `[A-Za-z0-9_-]` 형식만 받는다(URL 경로에 들어가므로).
+- **API**(모두 로그인 필요):
+  - `POST /api/popybara/ask/` — 본문에 `skip_agent`(선택) 추가. X 가 설정돼 있고 `skip_agent` 가 아니면 X 에 접수하고 `{mode:'agent', job}` 를 준다.
+    `job` 은 세션 id + 사용자 id 를 Django signing 으로 서명한 값(유효 1시간, 다른 사용자·위조·만료면 조회·중단 404).
+    X 미설정·접수 실패·`skip_agent:true` 면 기존 LLM 흐름 `{mode:'llm', source:'llm', answer, llm_used, guides}`.
+  - `GET /api/popybara/ask/<job>/` — `{status:'running'}` / `{status:'done', answer, source:'agent'}` /
+    `{status:'fallback'}`(실패·중단·빈 답·조회 오류·**답변 검사 탈락**). fallback 이면 화면이 `skip_agent:true` 로 다시 묻는다.
+  - `POST /api/popybara/ask/<job>/cancel/` — X 분석 중단 + 세션 삭제 → `{interrupted}`(X 오류여도 200).
+- **X 에 보내는 것 / 보내지 않는 것**: 금지 지시(`POPYBARA_AGENT_INSTRUCTION` — 화면 동작 기준으로 답하기, 파일 수정·명령 실행 금지,
+  소스 코드·파일 경로·함수·클래스·변수·필드 이름·쿼리·설정값·내부 구현 언급 금지) + 질문만. 가이드 본문·단계 이름·요청 목적 이름·의뢰서 입력값·작성자 정보는 보내지 않는다.
+  질문·답변·토큰은 로그에 남기지 않는다(실패 종류·HTTP 코드만).
+- **답변 검사**(`POPYBARA_CODE_LEAK_PATTERNS`, `views.py`): X 답에 아래가 보이면 그 답을 버리고 LLM 으로 넘긴다 —
+  코드 블록(```` ``` ````), 소스 경로(`backend/`·`frontend/`·`src/`·`api/` 등), 소스 파일 확장자(`.py`·`.ts(x)`·`.js(x)`·`.sql`·`.json`·`.yml`·`.css`·`.html`·`.sh` 등),
+  `.env`, 코드 키워드+이름(`def x`·`class X`·`const x` 등), `obj.method(` 호출, 소문자 snake_case 식별자(`pause_zones` 등), camelCase 함수 호출(`handleSubmit(`).
+  패턴 기반이라 코드를 말로 풀어 설명하는 답까지 완벽히 막지는 못한다 — X 쪽 `popybara` 에이전트 설정이 1차 방어선이다.
+- **설정(.env, 변경 후 backend 재시작)**: `X_BASE_URL`(기본 주소, 예 `http://<host>:<port>`), `X_API_KEY`(토큰이 필요한 구성일 때만),
+  `X_AGENT_ID`(기본 `popybara`), `X_PROJECT_DIR`(X 가 읽을 VM 의 프로젝트 경로). `X_BASE_URL`·`X_PROJECT_DIR` 중 하나라도 비면 X 를 건너뛴다.
+  `.env.example`·`.env.dev.example` 에 빈 항목 추가. X 포트는 내부 인터페이스로만 열고 nginx 로 노출하지 않는다(사용자 운영 원칙).
+- **화면**(`Popybara.tsx`):
+  - X 가 접수하면 "포피바라가 문서를 살펴보며 분석하고 있어요… (N초)" 와 [그만 기다리고 LLM으로 바로 답 받기] 버튼을 보여 주고 2초(`POPYBARA_JOB_POLL_MS`)마다 결과를 확인한다.
+  - 버튼을 누르면 X 를 중단하고 LLM 으로 묻는다. fallback·조회 실패면 "X 분석으로 답을 만들지 못해서 LLM으로 다시 물어볼게요." 를 남기고 LLM 으로 묻는다.
+  - 답 머리의 배지로 답한 쪽을 구분한다: **X 분석 답변**(초록) / **LLM 답변**(기존 'AI 답변' 을 대체 — i18n `request.popy.ai_answer` 삭제, `source_agent`·`source_llm` 추가).
+  - 분석 중 새 질문을 하거나, 화면 이동·단계 이동으로 새 안내가 시작되거나, 위젯이 사라지면(숨기기·로그아웃) 기다리던 X 작업을 중단한다(기존 '새 대화가 시작되면 앞 답은 버린다' 규칙과 같다).
+- **파일**: `config/settings/base.py`, `api/x_agent_client.py`(신규), `api/views.py`(`popybara_ask`·`popybara_ask_status`·`popybara_ask_cancel`), `api/urls.py`,
+  `api/tests.py`(`PopybaraAgentTest` 17건, 기존 `PopybaraAskTest` 는 `X_BASE_URL=''` 로 분리), `.env.example`·`.env.dev.example`,
+  프론트 `components/Popybara/Popybara.tsx`·`constants.ts`·`Popybara.test.tsx`(X 흐름 6건), `api/client.ts`(`popybaraAPI.job`·`cancel`),
+  `types/index.ts`(`PopybaraLlmResponse`·`PopybaraAgentAccepted`·`PopybaraJobStatus`·`PopybaraCancelResponse`), `styles/global.css`, i18n `request.popy.agent_*`·`source_*`(ko/en).
+- **알려진 한계**: 사용자가 분석 중에 탭을 닫으면 cancel 이 가지 않아 X 세션이 X 에 남는다. 답변 검사는 패턴 기반이다.
+  `job` 은 서명만 하고 암호화하지 않아 세션 id 자체는 화면에서 읽을 수 있다(조회·중단은 본인만 가능).
+
 ### 기능 변경 (2026-12-10 — 포피바라 3단계: 모든 화면에 표시 + 드래그로 옮기기, 칸 따라가기 제거)
 
 - **배경(사용자 의도)**: 포피바라를 의뢰서 작성 전용이 아니라 사이트 전체의 도우미로 만든다 — 어느 화면에서든 질문하고,
