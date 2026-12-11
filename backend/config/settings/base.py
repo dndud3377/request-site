@@ -179,6 +179,16 @@ LAYER_NP_KEYWORDS = {
     'O': {'sd': _keyword_list('OAYER_AUTO_NP_SD_KEYWORDS'), 'pp': _keyword_list('OAYER_AUTO_NP_PP_KEYWORDS')},
 }
 
+# claude 수정 (2026-12-11): 변경 감지 '자동 반려 제외' 키워드 — 칸별 키워드가 행의 값에 포함되면(대소문자 무관·부분 일치,
+# 변경 전·후 값 어느 쪽이든) 그 행의 변경은 '변경 감지' 배지만 띄우고 자동 반려 판정에서 뺀다. J-layer/O-layer/XXXXXX 공통.
+# 쉼표 구분, 비우면 기능 꺼짐. 변경 후 backend 재시작 필요. 판정은 api/layer_drift.py, 상세는 docs/APPROVAL.md.
+LAYER_DRIFT_NO_REJECT_KEYWORDS = {
+    'descript': _keyword_list('LAYER_DRIFT_NO_REJECT_SD_KEYWORDS'),
+    'stepseq': _keyword_list('LAYER_DRIFT_NO_REJECT_STEPSEQ_KEYWORDS'),
+    'recipeid': _keyword_list('LAYER_DRIFT_NO_REJECT_RECIPEID_KEYWORDS'),
+    'layerid': _keyword_list('LAYER_DRIFT_NO_REJECT_LAYERID_KEYWORDS'),
+}
+
 # claude 수정 (2026-12-07): 상세 '공정' 탭 '적용된 Map Option' — MapName.AAA5 값('|' 구분)의 키워드 → Map Option 번호(1~11) 규칙.
 # 형식 '키워드:번호,키워드:번호'(예: XYZ:3,ABC:5). 키워드 하나에 번호 하나, 대소문자 무관·'|' 로 나눈 값과 정확히 같을 때만 매칭.
 # 해석·검증은 api/applied_map_option.py 가 한다(잘못된 항목은 경고 로그 후 무시). 비우면 매칭 없음. 변경 후 backend 재시작 필요.
