@@ -5886,6 +5886,9 @@ tr.row-auto-change-flash {
   font-weight: 700;
 }
 .popy-sources { margin-top: 6px; font-size: 12px; color: var(--text-muted); }
+/* claude 수정 (2026-12-11): 답한 쪽 배지 구분(X 에이전트 = 초록, LLM = 기존 강조색)과 X 분석 중 표시 */
+.popy-ai-tag.agent { background: var(--success-light); color: var(--success); }
+.popy-analyzing .popy-dots { margin-right: 6px; vertical-align: middle; }
 .popy-guides a { font-size: 12.5px; color: var(--accent); }
 .popy-ask { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-light); }
 .popy-ask input {
