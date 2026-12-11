@@ -4,7 +4,9 @@ import datetime
 import html as html_lib  # claude 수정 (2026-12-10): 포피바라 가이드 본문 글자 추출
 import json  # claude 수정 (2026-11-27): LayerFilterSetViewSet 일괄 적용이 모듈 수준에서 사용
 from decimal import Decimal
+from functools import lru_cache  # claude 수정 (2026-12-11): 포피바라 설명서를 한 번만 읽는다
 from html.parser import HTMLParser
+from pathlib import Path  # claude 수정 (2026-12-11): 포피바라 설명서 파일 위치
 
 from django.utils import timezone
 from django.utils.html import strip_tags  # claude 수정 (2026-12-10): 포피바라 가이드 본문 글자 추출
@@ -5285,11 +5287,51 @@ POPYBARA_SNIPPET_LENGTH = 120
 POPYBARA_QUERY_WORD_LIMIT = 8
 POPYBARA_QUERY_WORD_MIN_LENGTH = 2
 POPYBARA_TITLE_MATCH_WEIGHT = 2
+# claude 수정 (2026-12-11): 포피바라 5단계 — 근거(설명서·가이드)가 없어도 항상 LLM 을 부르고, 오류·결재 질문은 원인 → 해결 순서로 자세히 답하게 한다
 POPYBARA_SYSTEM_PROMPT = (
-    '너는 사내 의뢰서 작성 화면의 도우미 "포피바라"야. 사용자의 질문에 아래 [가이드] 내용만 근거로 한국어로 짧고 친절하게 답해. '
-    '[가이드]에 없는 내용은 추측하지 말고 "가이드에서 찾지 못했어요"라고 말한 뒤 담당자에게 문의하라고 안내해. '
-    '답의 끝에 근거로 쓴 가이드 제목을 "(출처: 제목)" 형식으로 적어. 시스템 내부 구현·코드·쿼리에 대해서는 답하지 마.'
+    '너는 사내 의뢰서 사이트의 도우미 "포피바라"야. 한국어로 친절하게 답해. '
+    '기능·오류·결재에 관한 질문은 마지막 사용자 메시지의 [설명서]·[가이드]·[지금 상황] 내용만 근거로 답하고, '
+    '근거에 없는 내용은 추측하지 말고 "자료에서 찾지 못했어요"라고 말한 뒤 담당자에게 문의하라고 안내해. '
+    '오류·반려·화면 표시처럼 "왜"를 묻는 질문은 먼저 왜 그런지(원인)를, 이어서 어떻게 하면 되는지(해결 방법)를 '
+    '사용자가 화면에서 할 동작 기준으로 자세히 설명해. [지금 상황]에 의뢰서 결재 상태나 화면 오류가 있으면 그 내용에 맞춰 설명해. '
+    '인사나 가벼운 대화는 자연스럽고 짧게 답해. 앞의 대화를 이어서 이해하고 답해. '
+    '[가이드]를 근거로 썼으면 답 끝에 "(출처: 가이드 제목)"을 적어. '
+    '시스템 내부 구현·코드·쿼리·설정값·파일 이름에 대해서는 답하지 마.'
 )
+# 설명서(사용자용 기능 설명) — `## 제목` 단위 항목, 제목 다음 줄 `키워드:` 로 검색한다.
+POPYBARA_KNOWLEDGE_PATH = Path(__file__).resolve().with_name('popybara_knowledge.md')
+POPYBARA_KNOWLEDGE_SECTION_PREFIX = '## '
+POPYBARA_KNOWLEDGE_KEYWORD_PREFIX = '키워드:'
+POPYBARA_KNOWLEDGE_LIMIT = 4
+POPYBARA_KNOWLEDGE_TEXT_MAX_LENGTH = 8000
+POPYBARA_KNOWLEDGE_KEYWORD_WEIGHT = 3
+POPYBARA_KNOWLEDGE_MIN_SCORE_RATIO = 2
+POPYBARA_KNOWLEDGE_PREVIOUS_QUESTIONS = 3
+# 채팅 기억 — 이전 질문·답을 모두 보내되, 합이 상한을 넘으면 가장 오래된 것부터 뺀다(화면에 안내).
+POPYBARA_HISTORY_MAX_CHARS = 30000
+POPYBARA_HISTORY_ITEM_MAX_LENGTH = 6000
+POPYBARA_HISTORY_MAX_ITEMS = 400
+POPYBARA_ROLE_USER = 'user'
+POPYBARA_ROLE_ASSISTANT = 'assistant'
+POPYBARA_HISTORY_ROLES = (POPYBARA_ROLE_USER, POPYBARA_ROLE_ASSISTANT)
+# 지금 상황 — 화면 검증 오류 문구, 열람 중인 의뢰서의 결재 상태(이름·라인·제품·작성자 제외, 반려 단계 의견만).
+POPYBARA_ERROR_MESSAGES_LIMIT = 20
+POPYBARA_ERROR_MESSAGE_MAX_LENGTH = 300
+POPYBARA_STEP_COMMENT_MAX_LENGTH = 500
+POPYBARA_DOC_STATUS_LABELS = {
+    'draft': '임시저장', 'submitted': '상신됨', 'under_review': '검토중',
+    'pause': 'PAUSE(중단)', 'approved': '결재완료', 'rejected': '반려됨',
+}
+POPYBARA_AGENT_LABELS = {
+    'PL': 'PL 검토(PL)', 'SA': '영업/기술지원 합의자(SA)', 'R': 'RFG(R)', 'RV': 'RFG 검토자(RV)',
+    'RS': 'System R(RS)', 'P': 'PHPSI(P)', 'PV': 'PHPSI 검토자(PV)', 'J': 'JOB(J)', 'O': 'OVL(O)',
+    'E': 'MASK(E)', 'EV': 'MASK 검토자(EV)', 'RA': 'R 후결자(RA)', 'PA': '제품 후결자(PA)',
+}
+# 같은 구역에서 함께 만들어지는 본 단계(검토자 RV·PV·EV 는 지정할 때만 생겨 '해당없음' 판정에서 뺀다).
+POPYBARA_REVIEWER_AGENTS = ('RV', 'PV', 'EV')
+POPYBARA_STEP_UNASSIGNED = '대기중'
+POPYBARA_STEP_IN_REVIEW = '검토중'
+POPYBARA_STEP_ACTION_LABELS = {'approved': '합의', 'rejected': '반려', 'skip': '건너뜀'}
 
 # claude 수정 (2026-12-11): X 에이전트 경로 — X 에는 [금지 지시 + 질문]만 보낸다(가이드·화면 이름·의뢰서 값·작성자 정보 미전송).
 # 작업 id(X 세션 id)는 사용자 id 와 함께 서명해 화면에 넘기고, 조회·중단 때 다른 사용자의 작업이면 404 로 막는다.
@@ -5377,18 +5419,201 @@ def _popybara_load_job(request, job):
     return data['s']
 
 
+# claude 수정 (2026-12-11): 포피바라 5단계 — 설명서 검색·지금 상황(화면 오류·열람 의뢰서 결재 상태)·채팅 기억
+@lru_cache(maxsize=1)
+def _popybara_knowledge_sections():
+    """설명서 파일을 `## 제목` 단위로 나눠 (제목, 키워드 목록, 본문) 튜플 목록으로 돌려준다(서버 시작 후 한 번 읽는다).
+
+    첫 `## ` 이전(머리말)은 버린다. 파일이 없거나 읽지 못하면 빈 목록이다(LLM 은 가이드·상황만으로 답한다).
+    """
+    try:
+        lines = POPYBARA_KNOWLEDGE_PATH.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        logging.getLogger(__name__).warning('[POPYBARA] 설명서 파일을 읽지 못했습니다.')
+        return ()
+    sections = []
+    title, keywords, body = None, [], []
+    for line in lines + [POPYBARA_KNOWLEDGE_SECTION_PREFIX]:
+        if line.startswith(POPYBARA_KNOWLEDGE_SECTION_PREFIX):
+            if title:
+                sections.append((title, tuple(keywords), '\n'.join(body).strip()))
+            title, keywords, body = line[len(POPYBARA_KNOWLEDGE_SECTION_PREFIX):].strip(), [], []
+        elif title is not None and not body and not keywords and line.startswith(POPYBARA_KNOWLEDGE_KEYWORD_PREFIX):
+            keywords = [k.strip().lower() for k in line[len(POPYBARA_KNOWLEDGE_KEYWORD_PREFIX):].split(',') if k.strip()]
+        elif title is not None:
+            body.append(line)
+    return tuple(sections)
+
+
+def _popybara_knowledge_score(text, words, section):
+    """설명서 항목 점수 — 키워드가 질문(공백 무시)에 들어 있으면 3점, 질문 단어가 제목에 있으면 2점·본문에 있으면 1점."""
+    title, keywords, body = section
+    compact = re.sub(r'\s+', '', text)
+    score = sum(POPYBARA_KNOWLEDGE_KEYWORD_WEIGHT for k in keywords if re.sub(r'\s+', '', k) in compact)
+    title_l, body_l = title.lower(), body.lower()
+    score += sum(POPYBARA_TITLE_MATCH_WEIGHT * (w in title_l) + (w in body_l) for w in words)
+    return score
+
+
+def _popybara_find_knowledge(query_texts):
+    """질문(+화면 오류 문구)과 맞는 설명서 항목을 점수 순으로 고른다. 하나도 없으면 다음 검색어(이전 질문)로 다시 찾는다.
+
+    query_texts: 앞에서부터 차례로 시도할 검색어 목록. 고른 항목 본문 합이 POPYBARA_KNOWLEDGE_TEXT_MAX_LENGTH 를 넘지 않게 한다.
+    """
+    sections = _popybara_knowledge_sections()
+    for text in query_texts:
+        text = (text or '').lower()
+        if not text.strip():
+            continue
+        words = _popybara_words(text)
+        scored = [(_popybara_knowledge_score(text, words, s), i, s) for i, s in enumerate(sections)]
+        scored = [x for x in scored if x[0] > 0]
+        if not scored:
+            continue
+        scored.sort(key=lambda x: (-x[0], x[1]))
+        # 1등 점수의 절반에 못 미치는 항목은 관련이 약해(본문에 단어 하나 걸린 정도) 보내지 않는다.
+        min_score = scored[0][0] / POPYBARA_KNOWLEDGE_MIN_SCORE_RATIO
+        picked, used = [], 0
+        for score, _, section in scored[:POPYBARA_KNOWLEDGE_LIMIT]:
+            if score < min_score:
+                break
+            size = len(section[0]) + len(section[2])
+            if picked and used + size > POPYBARA_KNOWLEDGE_TEXT_MAX_LENGTH:
+                break
+            picked.append(section)
+            used += size
+        return picked
+    return []
+
+
+def _popybara_clean_history(raw):
+    """화면이 보낸 채팅 기록을 [{role, content}] 로 정리하고, 글자 수 합이 상한을 넘으면 오래된 것부터 뺀다.
+
+    반환: (기록, 앞부분을 뺐는지). 형식이 틀린 항목은 버린다. 맨 앞이 답(assistant)이면 그 답도 뺀다(질문 없이 시작하지 않게).
+    """
+    if not isinstance(raw, list):
+        return [], False
+    items = []
+    for item in raw[-POPYBARA_HISTORY_MAX_ITEMS:]:
+        if not isinstance(item, dict) or item.get('role') not in POPYBARA_HISTORY_ROLES:
+            continue
+        content = str(item.get('content', '') or '').strip()[:POPYBARA_HISTORY_ITEM_MAX_LENGTH]
+        if content:
+            items.append({'role': item['role'], 'content': content})
+    trimmed = len(raw) > POPYBARA_HISTORY_MAX_ITEMS
+    total = sum(len(i['content']) for i in items)
+    while items and total > POPYBARA_HISTORY_MAX_CHARS:
+        total -= len(items.pop(0)['content'])
+        trimmed = True
+    while trimmed and items and items[0]['role'] != POPYBARA_ROLE_USER:
+        items.pop(0)
+    return items, trimmed
+
+
+def _popybara_error_messages(raw):
+    """화면 검증 오류 문구 목록을 정리한다(최대 POPYBARA_ERROR_MESSAGES_LIMIT 건, 건당 길이 제한)."""
+    if not isinstance(raw, list):
+        return []
+    messages = []
+    for m in raw:
+        text = str(m or '').strip()[:POPYBARA_ERROR_MESSAGE_MAX_LENGTH]
+        if text:
+            messages.append(text)
+        if len(messages) >= POPYBARA_ERROR_MESSAGES_LIMIT:
+            break
+    return messages
+
+
+def _popybara_step_state(step):
+    """결재 단계 상태 이름 — 대기 단계는 맡은 사람이 있으면 검토중, 없으면 대기중."""
+    if step.action == 'pending':
+        return POPYBARA_STEP_IN_REVIEW if step.assignee_id else POPYBARA_STEP_UNASSIGNED
+    return POPYBARA_STEP_ACTION_LABELS.get(step.action, step.action)
+
+
+def _popybara_document_summary(request, document_id):
+    """열람 중인 의뢰서의 결재 상태 요약 글. 볼 수 없는(권한 밖·없는) 의뢰서면 ''.
+
+    보내는 것(사용자 결정 2026-12-11): 상태·요청 목적·회차·구역별 단계 상태·반려 단계 의견·변경 감지·중단/철회 요청 여부.
+    보내지 않는 것: 결재자·처리자 이름, 반려가 아닌 단계의 의견, 라인·제품·작성자 등 의뢰서 내용.
+    조회 범위는 결재 현황 목록과 같은 규칙(RequestDocumentViewSet.get_queryset)을 쓴다.
+    """
+    try:
+        doc_id = int(document_id)
+    except (TypeError, ValueError):
+        return ''
+    viewset = RequestDocumentViewSet(request=request, format_kwarg=None, action='retrieve')
+    document = viewset.get_queryset().filter(pk=doc_id).first()
+    if document is None:
+        return ''
+    detail = document.get_detail().get('detail', {}) or {}
+    steps = list(document.approval_steps.all())
+    current_round = max((s.round for s in steps), default=0)
+    current = sorted((s for s in steps if s.round == current_round), key=lambda s: s.id)
+    lines = [
+        f'문서 상태: {POPYBARA_DOC_STATUS_LABELS.get(document.status, document.status)}',
+        f'요청 목적: {detail.get("request_purpose") or "미선택"}',
+        f'회차: {current_round or "상신 전"}',
+    ]
+    if document.layer_drift_detected:
+        lines.append("'변경 감지' 배지: 있음(마스터 DB 레이어 정보 변경이 감지됨)")
+    if any(p.state == 'requested' for p in document.pause_requests.all()):
+        lines.append('중단 요청: 확인 대기 중')
+    if any(w.state == 'requested' for w in document.withdraw_requests.all()):
+        lines.append('철회 요청: 확인 대기 중(결재 동결)')
+    for no, zone in enumerate(document.pause_zones(), start=1):
+        zone_steps = [s for s in current if s.agent in zone]
+        if not zone_steps:
+            lines.append(f'{no}구역: 이 회차에 아직 단계가 없음(앞 구역 진행 중이거나 이 경로에 없는 구역)')
+            continue
+        parts = []
+        for s in zone_steps:
+            text = f'{POPYBARA_AGENT_LABELS.get(s.agent, s.agent)} {_popybara_step_state(s)}'
+            if s.action == 'rejected' and s.comment:
+                text += f' — 반려 의견: {s.comment.strip()[:POPYBARA_STEP_COMMENT_MAX_LENGTH]}'
+            parts.append(text)
+        present = {s.agent for s in zone_steps}
+        missing = [a for a in zone if a not in present and a not in POPYBARA_REVIEWER_AGENTS]
+        if missing:
+            parts.append('해당없음: ' + ', '.join(POPYBARA_AGENT_LABELS.get(a, a) for a in missing))
+        lines.append(f'{no}구역: ' + ' / '.join(parts))
+    return '\n'.join(lines)
+
+
+def _popybara_llm_messages(question, history, knowledge, guides, situation_lines):
+    """LLM 에 보낼 메시지 — 시스템 지시, 채팅 기록, 그리고 근거 자료·지금 상황·질문을 담은 마지막 사용자 메시지."""
+    blocks = []
+    if knowledge:
+        blocks.append('\n\n'.join(f'[설명서] {title}\n{body}' for title, _, body in knowledge))
+    if guides:
+        blocks.append('\n\n'.join(f'[가이드] 제목: {g.title}\n{_popybara_guide_text(g.content)}' for g in guides))
+    if not blocks:
+        blocks.append('[설명서] 이 질문과 맞는 자료를 찾지 못했다.')
+    blocks.append('[지금 상황]\n' + '\n'.join(situation_lines))
+    blocks.append(f'질문: {question}')
+    return (
+        [{'role': 'system', 'content': POPYBARA_SYSTEM_PROMPT}]
+        + history
+        + [{'role': POPYBARA_ROLE_USER, 'content': '\n\n'.join(blocks)}]
+    )
+
+
 @api_view(['POST'])
 def popybara_ask(request):
-    """포피바라 질문 답변 — X 에이전트가 설정돼 있으면 X 에 접수하고, 아니면 가이드 글을 근거로 LLM 이 답한다.
+    """포피바라 질문 답변 — X 에이전트가 설정돼 있으면 X 에 접수하고, 아니면 설명서·가이드·지금 상황을 근거로 LLM 이 답한다.
 
     본문: `question`(필수, 최대 500자), `step_label`·`request_purpose`(선택, 화면 이름만 — 최대 50자),
-    `skip_agent`(선택 — true 면 X 를 건너뛰고 LLM 으로 답한다: X 실패 후 다시 묻거나 사용자가 기다리기를 그만둘 때).
+    `skip_agent`(선택 — true 면 X 를 건너뛰고 LLM 으로 답한다: X 실패 후 다시 묻거나 사용자가 기다리기를 그만둘 때),
+    `history`(선택, 이번 채팅의 이전 질문·답 `[{role: 'user'|'assistant', content}]`),
+    `error_messages`(선택, 의뢰서 화면의 최근 검증 오류 문구), `document_id`(선택, 결재 현황에서 열어 둔 의뢰서 id).
     X 접수 성공: `{mode: 'agent', job}` — 화면은 `GET /popybara/ask/<job>/` 로 결과를 기다린다.
     X 에는 금지 지시와 질문만 보낸다(사용자 결정 2026-12-11). 접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다.
-    LLM 에 보내는 것은 질문·가이드 글·단계 이름·요청 목적 이름뿐이다(사용자 결정 2026-12-10:
-    코드·스케줄러 쿼리 등 구현 내용은 보내지 않는다. 라인·제품·표 값·작성자 정보도 보내지 않는다).
-    LLM 응답: `{mode: 'llm', source, answer, llm_used, guides: [{id, title, feature_key, snippet}]}` — 가이드가 없거나
-    LLM 미설정·실패면 answer 는 null 이고 화면은 가이드 목록만 보여 준다. 인증은 개발 모드에서도 필요하다(LLM 비용).
+    LLM 에 보내는 것(사용자 결정 2026-12-10·12-11): 질문, 사용자용 설명서 항목, 가이드 글, 화면·단계 이름, 요청 목적 이름,
+    채팅 기록(합 3만 자 초과분은 오래된 것부터 뺌), 화면 오류 문구, 열람 의뢰서 결재 상태 요약(이름·라인·제품·작성자 제외).
+    코드·스케줄러 쿼리 등 구현 내용은 보내지 않는다.
+    LLM 응답: `{mode: 'llm', source, answer, llm_used, history_trimmed, guides: [{id, title, feature_key, snippet}]}` —
+    근거 자료가 없어도 LLM 을 부른다(2026-12-11). LLM 미설정·실패면 answer 는 null 이고 화면은 가이드 목록(있으면)만 보여 준다.
+    인증은 개발 모드에서도 필요하다(LLM 비용).
     """
     question = str(request.data.get('question', '') or '').strip()
     if not question:
@@ -5408,28 +5633,41 @@ def popybara_ask(request):
         except x_agent_client.XAgentError:
             pass
 
+    # claude 수정 (2026-12-11): 포피바라 5단계 — 설명서·지금 상황·채팅 기록을 근거로 붙이고, 근거가 없어도 LLM 을 부른다
+    history, history_trimmed = _popybara_clean_history(request.data.get('history'))
+    error_messages = _popybara_error_messages(request.data.get('error_messages'))
     guides = _popybara_find_guides(question)
     payload = {
         'mode': POPYBARA_SOURCE_LLM,
         'source': POPYBARA_SOURCE_LLM,
         'answer': None,
         'llm_used': False,
+        'history_trimmed': history_trimmed,
         'guides': [
             {'id': g.id, 'title': g.title, 'feature_key': g.feature_key,
              'snippet': _popybara_snippet(g.content)}
             for g in guides
         ],
     }
-    if not guides or not llm_client.is_configured():
+    if not llm_client.is_configured():
         return Response(payload)
 
-    context = '\n\n'.join(f'[가이드] 제목: {g.title}\n{_popybara_guide_text(g.content)}' for g in guides)
-    situation = f'지금 작성 단계: {step_label or "알 수 없음"} / 요청 목적: {purpose or "미선택"}'
+    previous_questions = [h['content'] for h in reversed(history) if h['role'] == POPYBARA_ROLE_USER]
+    knowledge = _popybara_find_knowledge(
+        [' '.join([question] + error_messages)] + previous_questions[:POPYBARA_KNOWLEDGE_PREVIOUS_QUESTIONS]
+    )
+    situation = [f'지금 화면·단계: {step_label or "알 수 없음"} / 작성 중인 요청 목적: {purpose or "미선택"}']
+    if error_messages:
+        situation.append("가장 최근 '다음'·상신 때 화면에 나온 오류(그 뒤 이미 고쳤을 수 있음):")
+        situation.extend(f'- {m}' for m in error_messages)
+    document_summary = _popybara_document_summary(request, request.data.get('document_id'))
+    if document_summary:
+        situation.append('결재 현황에서 열어 둔 의뢰서의 결재 상태:')
+        situation.append(document_summary)
     try:
-        payload['answer'] = llm_client.chat([
-            {'role': 'system', 'content': POPYBARA_SYSTEM_PROMPT},
-            {'role': 'user', 'content': f'{context}\n\n{situation}\n\n질문: {question}'},
-        ])
+        payload['answer'] = llm_client.chat(
+            _popybara_llm_messages(question, history, knowledge, guides, situation)
+        )
         payload['llm_used'] = True
     except llm_client.LLMError:
         pass

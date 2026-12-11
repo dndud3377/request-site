@@ -3,9 +3,14 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { popybaraAPI } from '../../api/client';
-import { GuideFeatureKey, PopybaraAskParams, PopybaraAskResponse, PopybaraJobStatus } from '../../types';
+import { GuideFeatureKey, PopybaraAskParams, PopybaraAskResponse, PopybaraChatTurn, PopybaraJobStatus } from '../../types';
 import PopybaraCharacter from './PopybaraCharacter';
-import { PopybaraRequestContext, usePopybaraControl, usePopybaraRequestState } from './PopybaraProvider';
+import {
+  PopybaraRequestContext,
+  usePopybaraApprovalDocState,
+  usePopybaraControl,
+  usePopybaraRequestState,
+} from './PopybaraProvider';
 import { usePopybaraDrag } from './usePopybaraDrag';
 import {
   CHEER_DURATION_MS,
@@ -50,6 +55,9 @@ interface Props {
   pageKey: PopybaraPageKey;
   /** 의뢰서 작성 화면 정보. 다른 화면에서는 null(단계 안내·결재 경로 미리보기·오류 안내를 하지 않는다). */
   request: PopybaraRequestContext | null;
+  // claude 수정 (2026-12-11): 결재 현황 상세 창에 열어 둔 의뢰서 id — 질문할 때 함께 보내 결재 상태를 근거로 답하게 한다
+  /** 결재 현황에서 열어 둔 의뢰서 id. 없으면 null. */
+  approvalDocId: number | null;
   onHide: () => void;
 }
 
@@ -59,7 +67,7 @@ const MAX_ERROR_LINES = 5;
 const ERROR_BOX_SELECTOR = '[data-error-box], .form-group';
 
 // claude 수정 (2026-12-10): 칸 따라가기(포커스·오류 칸 높이로 오르내리기)·팔로 가리키기를 없애고, 캐릭터를 끌어 옮기게 한다. 화면이 바뀌면 화면별 인사말을 한다
-const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
+const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide }) => {
   const { t } = useTranslation();
   const [messages, setMessages] = useState<PopyMessage[]>([]);
   const [history, setHistory] = useState<PopyMessage[]>([]);
@@ -80,6 +88,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
   const jobRef = useRef<string | null>(null);
   const jobParamsRef = useRef<PopybaraAskParams | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  // claude 수정 (2026-12-11): 이번 채팅의 질문·답 기록 — 질문마다 통째로 보내 앞 대화를 이어서 답하게 한다. [새 채팅]·위젯이 사라지면 비운다
+  const chatRef = useRef<PopybaraChatTurn[]>([]);
   const step = request?.step ?? 0;
   const lastStep = request?.lastStep ?? 0;
   const stepLabels = request?.stepLabels ?? [];
@@ -240,6 +250,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
     if (turn !== turnRef.current) return;
     seqRef.current += 1;
     const item = { ...reply, id: seqRef.current };
+    // claude 수정 (2026-12-11): 질문에 대한 답(안내 tone)은 채팅 기록에 남긴다 — 오류·진행 안내는 남기지 않는다
+    if (done && reply.tone === 'info') chatRef.current.push({ role: 'assistant', content: reply.text });
     if (done) setTyping(false);
     setMessages((prev) => [...prev, item]);
     setHistory((prev) => [...prev, item]);
@@ -251,7 +263,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
     const hits: GuideHit[] = data.guides.map((g) => ({
       id: g.id, title: g.title, snippet: g.snippet, featureKey: g.feature_key,
     }));
-    if (data.answer) return { tone: 'info', text: data.answer, guides: hits, source: 'llm' };
+    // claude 수정 (2026-12-11): 근거 가이드 없이도 LLM 이 답하므로, 가이드가 없으면 목록 자리를 그리지 않는다
+    if (data.answer) return { tone: 'info', text: data.answer, guides: hits.length > 0 ? hits : undefined, source: 'llm' };
     return hits.length > 0
       ? { tone: 'info', text: t('request.popy.guide_found', { count: hits.length }), guides: hits }
       : { tone: 'info', text: t('request.popy.guide_not_found') };
@@ -262,13 +275,16 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
     setTyping(true);
     setMood('think');
     let reply: NewMessage;
+    let trimmed = false;
     try {
       const res = await popybaraAPI.ask({ ...params, skip_agent: true });
       reply = llmReply(res.data);
+      trimmed = res.data.mode === 'llm' && res.data.history_trimmed;
     } catch {
       reply = { tone: 'err', text: t('request.popy.guide_error') };
     }
     appendReply(turn, reply);
+    if (trimmed) appendReply(turn, { tone: 'event', text: t('request.popy.chat_trimmed') }, false);
   };
 
   /** X 작업 결과를 POPYBARA_JOB_POLL_MS 마다 확인한다. 조회가 실패하면 X 가 응답하지 않는 것으로 보고 LLM 으로 넘긴다. */
@@ -331,11 +347,17 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
     setHistory((prev) => [...prev, mine]);
     setTyping(true);
     setMood('think');
+    // claude 수정 (2026-12-11): 이번 채팅 기록·의뢰서 화면 최근 오류·열어 둔 의뢰서를 함께 보내고, 질문을 채팅 기록에 남긴다
+    const errorMessages = request?.errorEvent?.messages ?? [];
     const params: PopybaraAskParams = {
       question: q,
       step_label: request ? (stepLabels[step - 1] ?? '') : (t(`nav.${pageKey}` as never) as string),
       request_purpose: requestPurpose,
+      history: [...chatRef.current],
+      ...(errorMessages.length > 0 ? { error_messages: errorMessages } : {}),
+      ...(approvalDocId !== null ? { document_id: approvalDocId } : {}),
     };
+    chatRef.current.push({ role: 'user', content: q });
     try {
       const res = await popybaraAPI.ask(params);
       if (res.data.mode === 'agent') {
@@ -351,9 +373,25 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
         return;
       }
       appendReply(turn, llmReply(res.data));
+      if (res.data.history_trimmed) appendReply(turn, { tone: 'event', text: t('request.popy.chat_trimmed') }, false);
     } catch {
       appendReply(turn, { tone: 'err', text: t('request.popy.guide_error') });
     }
+  };
+
+  // claude 수정 (2026-12-11): [새 채팅] — 기다리던 답·채팅 기록·말풍선 기록을 모두 지우고 처음부터 시작한다
+  const startNewChat = () => {
+    stopAgentJob(true);
+    turnRef.current += 1;
+    chatRef.current = [];
+    seqRef.current += 1;
+    const notice: PopyMessage = { id: seqRef.current, tone: 'event', text: t('request.popy.new_chat_started') };
+    setQuestion('');
+    setTyping(false);
+    setShowHistory(false);
+    setMessages([notice]);
+    setHistory([notice]);
+    setMood('idle');
   };
 
   const onCharacterClick = () => {
@@ -413,6 +451,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
       <div className="popy-bubble">
         <div className="popy-head">
           <span className="popy-sp" />
+          {/* claude 수정 (2026-12-11): 새 채팅 버튼 */}
+          <button type="button" onClick={startNewChat}>{t('request.popy.new_chat')}</button>
           <button type="button" onClick={() => setShowHistory((v) => !v)}>
             {showHistory ? t('request.popy.now') : t('request.popy.history')}
           </button>
@@ -495,12 +535,20 @@ export const PopybaraRecallButton: React.FC<{ onShow: () => void }> = ({ onShow 
   );
 };
 
-// claude 수정 (2026-12-10): 앱 전역에 한 번 두는 포피바라 자리 — 지금 경로로 화면을 정하고, 숨겼으면 부르기 버튼을 보인다
+// claude 수정 (2026-12-11): 앱 전역에 한 번 두는 포피바라 자리 — 지금 경로로 화면을 정하고, 숨겼으면 부르기 버튼을 보인다. 결재 현황에서 열어 둔 의뢰서 id 도 넘긴다
 export const PopybaraHost: React.FC = () => {
   const { pathname } = useLocation();
   const { hidden, setHidden } = usePopybaraControl();
   const request = usePopybaraRequestState();
+  const approvalDocId = usePopybaraApprovalDocState();
   const pageKey = POPYBARA_PAGE_BY_PATH[pathname] ?? POPYBARA_DEFAULT_PAGE;
   if (hidden) return <PopybaraRecallButton onShow={() => setHidden(false)} />;
-  return <Popybara pageKey={pageKey} request={pageKey === 'request' ? request : null} onHide={() => setHidden(true)} />;
+  return (
+    <Popybara
+      pageKey={pageKey}
+      request={pageKey === 'request' ? request : null}
+      approvalDocId={approvalDocId}
+      onHide={() => setHidden(true)}
+    />
+  );
 };

@@ -28,30 +28,37 @@ export interface PopybaraRequestContext {
   onOpenFeatureGuide: (featureKey: GuideFeatureKey, title: string) => void;
 }
 
+// claude 수정 (2026-12-11): 결재 현황에서 열어 둔 의뢰서 id 등록(setApprovalDocId) 추가 — 포피바라 질문에 결재 상태를 함께 보낸다
 interface ControlValue {
   hidden: boolean;
   setHidden: (hidden: boolean) => void;
   setRequest: (request: PopybaraRequestContext | null) => void;
+  setApprovalDocId: (id: number | null) => void;
 }
 
 const NOOP_CONTROL: ControlValue = {
   hidden: true,
   setHidden: () => undefined,
   setRequest: () => undefined,
+  setApprovalDocId: () => undefined,
 };
 
 // 숨김·등록 함수(자주 안 바뀜)와 의뢰서 정보(입력마다 바뀜)를 따로 둔다 —
 // 의뢰서 화면은 앞의 것만 읽으므로 자기가 보낸 정보 때문에 다시 그려지지 않는다.
 const ControlContext = createContext<ControlValue>(NOOP_CONTROL);
 const RequestContext = createContext<PopybaraRequestContext | null>(null);
+const ApprovalDocContext = createContext<number | null>(null);
 
 export const PopybaraProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [hidden, setHidden] = usePopybaraHidden();
   const [request, setRequest] = useState<PopybaraRequestContext | null>(null);
-  const control = useMemo(() => ({ hidden, setHidden, setRequest }), [hidden, setHidden]);
+  const [approvalDocId, setApprovalDocId] = useState<number | null>(null);
+  const control = useMemo(() => ({ hidden, setHidden, setRequest, setApprovalDocId }), [hidden, setHidden]);
   return (
     <ControlContext.Provider value={control}>
-      <RequestContext.Provider value={request}>{children}</RequestContext.Provider>
+      <RequestContext.Provider value={request}>
+        <ApprovalDocContext.Provider value={approvalDocId}>{children}</ApprovalDocContext.Provider>
+      </RequestContext.Provider>
     </ControlContext.Provider>
   );
 };
@@ -91,4 +98,21 @@ export function usePopybaraRequest(request: PopybaraRequestContext | null): void
   }, [key, setRequest, openGuide]);
 
   useEffect(() => () => setRequest(null), [setRequest]);
+}
+
+/** 결재 현황에서 지금 열어 둔 의뢰서 id(포피바라 위젯이 읽는다). 없으면 null. */
+export function usePopybaraApprovalDocState(): number | null {
+  return useContext(ApprovalDocContext);
+}
+
+/**
+ * 결재 현황 화면이 상세 창에 열어 둔 의뢰서 id 를 포피바라에 등록한다. 창을 닫으면(null) 지우고,
+ * 화면을 떠나면(언마운트) 지운다. 서버가 볼 권한을 다시 확인하므로 id 만 넘긴다.
+ */
+export function usePopybaraApprovalDocument(docId: number | null): void {
+  const { setApprovalDocId } = useContext(ControlContext);
+  useEffect(() => {
+    setApprovalDocId(docId);
+  }, [docId, setApprovalDocId]);
+  useEffect(() => () => setApprovalDocId(null), [setApprovalDocId]);
 }
