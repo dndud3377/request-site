@@ -10,6 +10,10 @@ export const ROUTE_PREVIEW_DEBOUNCE_MS = 500;
 export const TYPING_DELAY_MS = 350;
 /** 웃는 표정을 유지하는 시간. */
 export const CHEER_DURATION_MS = 1600;
+// claude 수정 (2026-12-11): X 에이전트 분석 결과 확인 간격(분석 중 표시의 경과 초도 이때 갱신)
+/** X 에이전트 작업 결과를 확인하는 간격. */
+export const POPYBARA_JOB_POLL_MS = 2000;
+export const MS_PER_SECOND = 1000;
 
 /** 이만큼 넘게 끌어야 드래그로 본다(그보다 짧으면 클릭 — 말풍선 펼치기). */
 export const DRAG_THRESHOLD_PX = 4;

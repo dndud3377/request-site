@@ -196,6 +196,15 @@ try:
 except ValueError:
     LLM_TIMEOUT_SECONDS = LLM_TIMEOUT_SECONDS_DEFAULT
 
+# claude 수정 (2026-12-11): 포피바라 질문을 먼저 VM 의 X 에이전트(문서·코드를 직접 읽는 읽기 전용 에이전트)가 분석한다.
+# X_BASE_URL 은 기본 주소(예: http://<host>:<port>), X_PROJECT_DIR 은 X 가 읽을 VM 의 프로젝트 경로(세션 location.directory).
+# 둘 중 하나라도 비면 X 를 건너뛰고 위 사내 LLM 으로 답한다. X_API_KEY 는 X 서버가 토큰을 요구할 때만 채운다(Bearer).
+# 분석 시간 상한은 두지 않는다(사용자가 화면에서 중단하고 LLM 으로 바꿀 수 있다). 변경 후 backend 재시작 필요.
+X_BASE_URL = os.environ.get('X_BASE_URL', '')
+X_API_KEY = os.environ.get('X_API_KEY', '')
+X_AGENT_ID = os.environ.get('X_AGENT_ID', '') or 'popybara'
+X_PROJECT_DIR = os.environ.get('X_PROJECT_DIR', '')
+
 # DXHUB 메일 API (결재 알림 발송)
 DXHUB_MAIL_URL = os.environ.get('DXHUB_MAIL_URL', '')
 DXHUB_API_KEY = os.environ.get('DXHUB_API_KEY', '')

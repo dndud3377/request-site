@@ -3,13 +3,15 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router-dom';
 import { popybaraAPI } from '../../api/client';
-import { GuideFeatureKey } from '../../types';
+import { GuideFeatureKey, PopybaraAskParams, PopybaraAskResponse, PopybaraJobStatus } from '../../types';
 import PopybaraCharacter from './PopybaraCharacter';
 import { PopybaraRequestContext, usePopybaraControl, usePopybaraRequestState } from './PopybaraProvider';
 import { usePopybaraDrag } from './usePopybaraDrag';
 import {
   CHEER_DURATION_MS,
   GUIDE_PAGE_PATH,
+  MS_PER_SECOND,
+  POPYBARA_JOB_POLL_MS,
   POPYBARA_DEFAULT_PAGE,
   POPYBARA_PAGE_BY_PATH,
   PopybaraMood,
@@ -36,8 +38,9 @@ interface PopyMessage {
   text: string;
   actions?: PopyAction[];
   guides?: GuideHit[];
-  /** 사내 LLM 이 만든 답인가('AI 답변' 표시). */
-  ai?: boolean;
+  // claude 수정 (2026-12-11): 'AI 답변' 한 가지 표시(ai) → 누가 답했는지(X 에이전트 / 사내 LLM) 구분
+  /** AI 가 만든 답이면 답한 쪽 — 'agent'(X 에이전트) / 'llm'(사내 LLM). 머리에 출처 배지를 단다. */
+  source?: 'agent' | 'llm';
 }
 
 type NewMessage = Omit<PopyMessage, 'id'>;
@@ -66,11 +69,17 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
   const [mood, setMood] = useState<PopybaraMood>('idle');
   const [waving, setWaving] = useState(false);
   const [question, setQuestion] = useState('');
+  /** X 에이전트가 분석 중일 때 지난 시간(초). null 이면 기다리는 작업이 없다. */
+  const [agentWaitSec, setAgentWaitSec] = useState<number | null>(null);
 
   const buddyRef = useRef<HTMLElement>(null);
   const msgsRef = useRef<HTMLDivElement>(null);
   const turnRef = useRef(0);
   const seqRef = useRef(0);
+  /** 기다리는 X 작업 id 와 그 질문(LLM 으로 바꿔 물을 때 다시 쓴다)·폴링 타이머. */
+  const jobRef = useRef<string | null>(null);
+  const jobParamsRef = useRef<PopybaraAskParams | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
   const step = request?.step ?? 0;
   const lastStep = request?.lastStep ?? 0;
   const stepLabels = request?.stepLabels ?? [];
@@ -89,11 +98,11 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
   // 말풍선을 펼치거나 말이 늘어 커졌을 때, 옮겨 둔 자리에서 화면 밖으로 나가지 않게 한다.
   useLayoutEffect(() => {
     keepInView();
-  }, [messages, typing, collapsed, showHistory, request?.route, keepInView]);
+  }, [messages, typing, collapsed, showHistory, request?.route, agentWaitSec, keepInView]);
 
   useEffect(() => {
     if (msgsRef.current) msgsRef.current.scrollTop = msgsRef.current.scrollHeight;
-  }, [messages, typing, showHistory]);
+  }, [messages, typing, showHistory, agentWaitSec]);
 
   // ----- 말하기 -----
   const cheer = useCallback(() => {
@@ -207,13 +216,112 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
     }], { newTurn: true, mood: 'warn' });
   }, [errorEvent?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ----- (g) 자유 질문: 가이드 글을 근거로 사내 LLM 이 답한다. LLM 미설정·실패면 찾은 가이드 목록만 보여 준다 -----
-  // claude 수정 (2026-12-10): 가이드 직접 검색(guidesAPI.list) → 백엔드 popybara/ask(가이드 근거 + LLM)로 교체
+  // ----- (g) 자유 질문: X 에이전트가 먼저 분석하고, X 가 응답하지 않거나 사용자가 그만 기다리면 사내 LLM 이 답한다 -----
+  // claude 수정 (2026-12-11): X 에이전트 접수 → 폴링(분석 중 표시·LLM 으로 바꾸기 버튼) → 실패·중단 시 LLM(skip_agent) 으로 다시 묻는다
+  /** 기다리는 X 작업을 내려놓는다. cancel 이면 X 에 중단을 알린다(실패해도 화면은 신경 쓰지 않는다). */
+  const stopAgentJob = (cancel: boolean) => {
+    if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
+    pollTimerRef.current = null;
+    const job = jobRef.current;
+    jobRef.current = null;
+    jobParamsRef.current = null;
+    setAgentWaitSec(null);
+    if (cancel && job) popybaraAPI.cancel(job).catch(() => undefined);
+  };
+
+  // 위젯이 사라지면 기다리던 X 작업을 멈춘다.
+  useEffect(() => () => {
+    if (pollTimerRef.current !== null) window.clearTimeout(pollTimerRef.current);
+    if (jobRef.current) popybaraAPI.cancel(jobRef.current).catch(() => undefined);
+  }, []);
+
+  /** 이번 질문(turn)에 대한 말을 더한다. 그새 다른 대화가 시작됐으면 버린다. */
+  const appendReply = (turn: number, reply: NewMessage, done = true) => {
+    if (turn !== turnRef.current) return;
+    seqRef.current += 1;
+    const item = { ...reply, id: seqRef.current };
+    if (done) setTyping(false);
+    setMessages((prev) => [...prev, item]);
+    setHistory((prev) => [...prev, item]);
+    if (done) setMood(reply.tone === 'err' ? 'warn' : 'idle');
+  };
+
+  const llmReply = (data: PopybaraAskResponse): NewMessage => {
+    if (data.mode === 'agent') return { tone: 'err', text: t('request.popy.guide_error') };
+    const hits: GuideHit[] = data.guides.map((g) => ({
+      id: g.id, title: g.title, snippet: g.snippet, featureKey: g.feature_key,
+    }));
+    if (data.answer) return { tone: 'info', text: data.answer, guides: hits, source: 'llm' };
+    return hits.length > 0
+      ? { tone: 'info', text: t('request.popy.guide_found', { count: hits.length }), guides: hits }
+      : { tone: 'info', text: t('request.popy.guide_not_found') };
+  };
+
+  /** X 를 건너뛰고 사내 LLM 으로 묻는다. */
+  const askLlm = async (turn: number, params: PopybaraAskParams) => {
+    setTyping(true);
+    setMood('think');
+    let reply: NewMessage;
+    try {
+      const res = await popybaraAPI.ask({ ...params, skip_agent: true });
+      reply = llmReply(res.data);
+    } catch {
+      reply = { tone: 'err', text: t('request.popy.guide_error') };
+    }
+    appendReply(turn, reply);
+  };
+
+  /** X 작업 결과를 POPYBARA_JOB_POLL_MS 마다 확인한다. 조회가 실패하면 X 가 응답하지 않는 것으로 보고 LLM 으로 넘긴다. */
+  const pollAgent = (turn: number, job: string, params: PopybaraAskParams, startedAt: number) => {
+    pollTimerRef.current = window.setTimeout(async () => {
+      if (jobRef.current !== job) return;
+      if (turn !== turnRef.current) {
+        stopAgentJob(true);
+        return;
+      }
+      let next: PopybaraJobStatus;
+      let failed = false;
+      try {
+        next = (await popybaraAPI.job(job)).data;
+      } catch {
+        next = { status: 'fallback' };
+        failed = true;
+      }
+      if (jobRef.current !== job) return;
+      if (turn !== turnRef.current) {
+        stopAgentJob(true);
+        return;
+      }
+      if (next.status === 'running') {
+        setAgentWaitSec(Math.floor((Date.now() - startedAt) / MS_PER_SECOND));
+        pollAgent(turn, job, params, startedAt);
+        return;
+      }
+      // done·fallback 이면 서버가 이미 X 세션을 정리했다. 조회 자체가 실패했을 때만 중단을 알린다.
+      stopAgentJob(failed);
+      if (next.status === 'done') {
+        appendReply(turn, { tone: 'info', text: next.answer, source: 'agent' });
+        return;
+      }
+      appendReply(turn, { tone: 'event', text: t('request.popy.agent_fallback') }, false);
+      await askLlm(turn, params);
+    }, POPYBARA_JOB_POLL_MS);
+  };
+
+  /** 사용자가 그만 기다리기로 했다 — X 분석을 멈추고 LLM 으로 묻는다. */
+  const switchToLlm = () => {
+    const params = jobParamsRef.current;
+    if (!params) return;
+    stopAgentJob(true);
+    askLlm(turnRef.current, params).catch(() => undefined);
+  };
+
   const ask = async (e: React.FormEvent) => {
     e.preventDefault();
     const q = question.trim();
     if (!q) return;
     setQuestion('');
+    stopAgentJob(true);
     turnRef.current += 1;
     const turn = turnRef.current;
     seqRef.current += 1;
@@ -223,33 +331,29 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
     setHistory((prev) => [...prev, mine]);
     setTyping(true);
     setMood('think');
-    let reply: NewMessage;
+    const params: PopybaraAskParams = {
+      question: q,
+      step_label: request ? (stepLabels[step - 1] ?? '') : (t(`nav.${pageKey}` as never) as string),
+      request_purpose: requestPurpose,
+    };
     try {
-      const res = await popybaraAPI.ask({
-        question: q,
-        step_label: request ? (stepLabels[step - 1] ?? '') : (t(`nav.${pageKey}` as never) as string),
-        request_purpose: requestPurpose,
-      });
-      const hits: GuideHit[] = res.data.guides.map((g) => ({
-        id: g.id, title: g.title, snippet: g.snippet, featureKey: g.feature_key,
-      }));
-      if (res.data.answer) {
-        reply = { tone: 'info', text: res.data.answer, guides: hits, ai: true };
-      } else {
-        reply = hits.length > 0
-          ? { tone: 'info', text: t('request.popy.guide_found', { count: hits.length }), guides: hits }
-          : { tone: 'info', text: t('request.popy.guide_not_found') };
+      const res = await popybaraAPI.ask(params);
+      if (res.data.mode === 'agent') {
+        if (turn !== turnRef.current) {
+          popybaraAPI.cancel(res.data.job).catch(() => undefined);
+          return;
+        }
+        setTyping(false);
+        jobRef.current = res.data.job;
+        jobParamsRef.current = params;
+        setAgentWaitSec(0);
+        pollAgent(turn, res.data.job, params, Date.now());
+        return;
       }
+      appendReply(turn, llmReply(res.data));
     } catch {
-      reply = { tone: 'err', text: t('request.popy.guide_error') };
+      appendReply(turn, { tone: 'err', text: t('request.popy.guide_error') });
     }
-    if (turn !== turnRef.current) return;
-    seqRef.current += 1;
-    const answer = { ...reply, id: seqRef.current };
-    setTyping(false);
-    setMessages((prev) => [...prev, answer]);
-    setHistory((prev) => [...prev, answer]);
-    setMood(reply.tone === 'err' ? 'warn' : 'idle');
   };
 
   const onCharacterClick = () => {
@@ -324,15 +428,15 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
         <div ref={msgsRef} className={`popy-msgs${showHistory ? ' hist' : ''}`} aria-live="polite">
           {list.map((m) => (
             <div key={m.id} className={`popy-mb ${m.tone}`}>
-              {m.ai && <span className="popy-ai-tag">{t('request.popy.ai_answer')}</span>}
+              {m.source && <span className={`popy-ai-tag ${m.source}`}>{t(`request.popy.source_${m.source}` as never)}</span>}
               {m.text}
-              {m.ai && m.guides && m.guides.length > 0 && <div className="popy-sources">{t('request.popy.sources')}</div>}
+              {m.source && m.guides && m.guides.length > 0 && <div className="popy-sources">{t('request.popy.sources')}</div>}
               {m.guides && (
                 <ul className="popy-guides">
                   {m.guides.map((g) => (
                     <li key={g.id}>
                       <b>{g.title}</b>
-                      {g.snippet && !m.ai && <span className="popy-snippet">{g.snippet}</span>}
+                      {g.snippet && !m.source && <span className="popy-snippet">{g.snippet}</span>}
                       {g.featureKey && request ? (
                         <button type="button" onClick={() => request.onOpenFeatureGuide(g.featureKey as GuideFeatureKey, g.title)}>
                           {t('request.popy.open_guide')}
@@ -352,7 +456,17 @@ const Popybara: React.FC<Props> = ({ pageKey, request, onHide }) => {
             </div>
           ))}
           {typing && !showHistory && <div className="popy-mb info"><span className="popy-dots"><i /><i /><i /></span></div>}
-          {list.length === 0 && !typing && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
+          {/* claude 수정 (2026-12-11): X 에이전트 분석 중 — 지난 시간과 'LLM 으로 바로 답받기' 버튼 */}
+          {agentWaitSec !== null && !showHistory && (
+            <div className="popy-mb info popy-analyzing" role="status">
+              <span className="popy-dots"><i /><i /><i /></span>
+              {t('request.popy.agent_analyzing', { seconds: agentWaitSec })}
+              <div className="popy-acts">
+                <button type="button" onClick={switchToLlm}>{t('request.popy.agent_switch_to_llm')}</button>
+              </div>
+            </div>
+          )}
+          {list.length === 0 && !typing && agentWaitSec === null && <div className="popy-mb event">{t('request.popy.history_empty')}</div>}
         </div>
         <form className="popy-ask" onSubmit={ask}>
           <input

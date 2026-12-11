@@ -15,6 +15,7 @@ from django.db import connections
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 from django.core.exceptions import ImproperlyConfigured, SuspiciousFileOperation
+from django.core import signing  # claude 수정 (2026-12-11): 포피바라 X 작업 id 서명(다른 사용자 작업 조회 차단)
 from django.utils._os import safe_join
 from PIL import Image, UnidentifiedImageError
 from rest_framework import viewsets, status, filters, mixins
@@ -44,6 +45,7 @@ from .utils import LINE_TO_LINEID_MAP, resolve_employee_by_loginid, compute_map_
 from .search_filters import AdiCdTargetSearchFilter
 from . import mailer
 from . import llm_client  # claude 수정 (2026-12-10): 포피바라 질문 답변
+from . import x_agent_client  # claude 수정 (2026-12-11): 포피바라 질문을 VM 의 X 에이전트가 먼저 분석
 from . import doc_permissions
 from . import design_rule_stats
 from . import review_items as review_items_sync
@@ -5289,6 +5291,34 @@ POPYBARA_SYSTEM_PROMPT = (
     '답의 끝에 근거로 쓴 가이드 제목을 "(출처: 제목)" 형식으로 적어. 시스템 내부 구현·코드·쿼리에 대해서는 답하지 마.'
 )
 
+# claude 수정 (2026-12-11): X 에이전트 경로 — X 에는 [금지 지시 + 질문]만 보낸다(가이드·화면 이름·의뢰서 값·작성자 정보 미전송).
+# 작업 id(X 세션 id)는 사용자 id 와 함께 서명해 화면에 넘기고, 조회·중단 때 다른 사용자의 작업이면 404 로 막는다.
+POPYBARA_AGENT_INSTRUCTION = (
+    '너는 사내 의뢰서 사이트의 도우미 "포피바라"야. 아래 질문에 사이트 사용자가 화면에서 하는 동작 기준으로 '
+    '한국어로 짧고 친절하게 답해. 파일을 수정하거나 명령을 실행하지 마. '
+    '소스 코드, 파일 경로·파일 이름, 함수·클래스·변수·필드 이름, 쿼리, 설정값, 내부 구현은 절대 언급하거나 인용하지 마. '
+    '모르는 내용은 추측하지 말고 담당자에게 문의하라고 안내해.'
+)
+POPYBARA_JOB_SALT = 'popybara-agent-job'
+POPYBARA_JOB_MAX_AGE_SECONDS = 60 * 60
+POPYBARA_STATUS_RUNNING = 'running'
+POPYBARA_STATUS_DONE = 'done'
+POPYBARA_STATUS_FALLBACK = 'fallback'
+POPYBARA_SOURCE_AGENT = 'agent'
+POPYBARA_SOURCE_LLM = 'llm'
+POPYBARA_TRUTHY = ('true', '1')
+# X 답변에 코드·구현 내용이 드러나면 그 답을 버리고 LLM 으로 넘긴다(패턴 기반 — X 쪽 에이전트 설정이 1차 방어선).
+POPYBARA_CODE_LEAK_PATTERNS = [re.compile(p) for p in (
+    r'```',                                                                      # 코드 블록
+    r'(?i)\b(backend|frontend|src|api|scripts|config|migrations|components|pages|locales|settings)/',  # 소스 경로
+    r'(?i)[\w-]\.(py|pyc|tsx?|jsx?|sql|json|ya?ml|css|scss|html|sh|ini|cfg|toml)\b',  # 소스 파일 확장자
+    r'(?i)(^|\s)\.env\b',                                                        # 설정 파일
+    r'\b(def|class|function|import|const|let|var|return|async|await)\s+[A-Za-z_]\w*',  # 코드 키워드
+    r'\b[A-Za-z_]\w*\.[A-Za-z_]\w*\s*\(',                                        # 메서드 호출 obj.method(
+    r'\b[a-z][a-z0-9]*_[a-z0-9_]+\b',                                            # snake_case 식별자(함수·필드 이름)
+    r'\b[a-z]+[A-Z]\w*\s*\(',                                                    # camelCase 함수 호출
+)]
+
 
 def _popybara_words(question):
     """질문을 검색 단어로 나눈다(2글자 이상, 앞에서부터 최대 POPYBARA_QUERY_WORD_LIMIT 개, 중복 제거)."""
@@ -5331,15 +5361,34 @@ def _popybara_find_guides(question):
     return [g for _, _, g in scored[:POPYBARA_GUIDE_LIMIT]]
 
 
+def _popybara_leaks_code(answer):
+    """X 답변에 코드·파일 경로·함수·필드 이름 같은 구현 내용이 보이는가."""
+    return any(p.search(answer) for p in POPYBARA_CODE_LEAK_PATTERNS)
+
+
+def _popybara_load_job(request, job):
+    """서명된 작업 id 를 풀어 X 세션 id 를 돌려준다. 위조·만료·다른 사용자의 작업이면 None."""
+    try:
+        data = signing.loads(job, salt=POPYBARA_JOB_SALT, max_age=POPYBARA_JOB_MAX_AGE_SECONDS)
+    except signing.BadSignature:
+        return None
+    if not isinstance(data, dict) or data.get('u') != request.user.pk or not isinstance(data.get('s'), str):
+        return None
+    return data['s']
+
+
 @api_view(['POST'])
 def popybara_ask(request):
-    """포피바라 질문 답변 — 가이드 글을 찾아 근거로 삼고, LLM 이 설정돼 있으면 그 글로 답을 만든다.
+    """포피바라 질문 답변 — X 에이전트가 설정돼 있으면 X 에 접수하고, 아니면 가이드 글을 근거로 LLM 이 답한다.
 
-    본문: `question`(필수, 최대 500자), `step_label`·`request_purpose`(선택, 화면 이름만 — 최대 50자).
+    본문: `question`(필수, 최대 500자), `step_label`·`request_purpose`(선택, 화면 이름만 — 최대 50자),
+    `skip_agent`(선택 — true 면 X 를 건너뛰고 LLM 으로 답한다: X 실패 후 다시 묻거나 사용자가 기다리기를 그만둘 때).
+    X 접수 성공: `{mode: 'agent', job}` — 화면은 `GET /popybara/ask/<job>/` 로 결과를 기다린다.
+    X 에는 금지 지시와 질문만 보낸다(사용자 결정 2026-12-11). 접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다.
     LLM 에 보내는 것은 질문·가이드 글·단계 이름·요청 목적 이름뿐이다(사용자 결정 2026-12-10:
     코드·스케줄러 쿼리 등 구현 내용은 보내지 않는다. 라인·제품·표 값·작성자 정보도 보내지 않는다).
-    응답: `{answer, llm_used, guides: [{id, title, feature_key, snippet}]}` — 가이드가 없거나 LLM 미설정·실패면
-    answer 는 null 이고 화면은 가이드 목록만 보여 준다. 인증은 개발 모드에서도 필요하다(LLM 비용).
+    LLM 응답: `{mode: 'llm', source, answer, llm_used, guides: [{id, title, feature_key, snippet}]}` — 가이드가 없거나
+    LLM 미설정·실패면 answer 는 null 이고 화면은 가이드 목록만 보여 준다. 인증은 개발 모드에서도 필요하다(LLM 비용).
     """
     question = str(request.data.get('question', '') or '').strip()
     if not question:
@@ -5349,9 +5398,20 @@ def popybara_ask(request):
                         status=status.HTTP_400_BAD_REQUEST)
     step_label = str(request.data.get('step_label', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
     purpose = str(request.data.get('request_purpose', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
+    skip_agent = str(request.data.get('skip_agent', '')).strip().lower() in POPYBARA_TRUTHY
+
+    if not skip_agent and x_agent_client.is_configured():
+        try:
+            session_id = x_agent_client.start(f'{POPYBARA_AGENT_INSTRUCTION}\n\n질문: {question}')
+            job = signing.dumps({'s': session_id, 'u': request.user.pk}, salt=POPYBARA_JOB_SALT)
+            return Response({'mode': POPYBARA_SOURCE_AGENT, 'job': job})
+        except x_agent_client.XAgentError:
+            pass
 
     guides = _popybara_find_guides(question)
     payload = {
+        'mode': POPYBARA_SOURCE_LLM,
+        'source': POPYBARA_SOURCE_LLM,
         'answer': None,
         'llm_used': False,
         'guides': [
@@ -5374,6 +5434,49 @@ def popybara_ask(request):
     except llm_client.LLMError:
         pass
     return Response(payload)
+
+
+# claude 수정 (2026-12-11): 포피바라 X 작업 결과 조회 — 진행 중이면 running, 끝났으면 답, 실패·빈 답·구현 노출이면 fallback
+@api_view(['GET'])
+def popybara_ask_status(request, job):
+    """X 에 접수한 질문의 결과를 돌려준다.
+
+    응답 `status`: `running`(분석 중) / `done`(`answer`, `source: 'agent'`) / `fallback`(실패·중단·빈 답·조회 오류·
+    답변에 코드·구현 내용이 보임 — 화면이 `skip_agent` 로 LLM 에 다시 묻는다). 끝난 세션은 X 에서 지운다.
+    서명이 틀리거나 만료됐거나 다른 사용자의 작업이면 404.
+    """
+    session_id = _popybara_load_job(request, job)
+    if session_id is None:
+        return Response({'error': '작업을 찾을 수 없습니다.'}, status=status.HTTP_404_NOT_FOUND)
+    fallback = Response({'status': POPYBARA_STATUS_FALLBACK})
+    try:
+        outcome = x_agent_client.get_outcome(session_id)
+    except x_agent_client.XAgentError:
+        x_agent_client.discard(session_id, interrupt=True)
+        return fallback
+    if outcome is None:
+        return Response({'status': POPYBARA_STATUS_RUNNING})
+    if outcome != x_agent_client.OUTCOME_SUCCEEDED:
+        x_agent_client.discard(session_id)
+        return fallback
+    try:
+        answer = x_agent_client.get_answer(session_id)
+    except x_agent_client.XAgentError:
+        answer = ''
+    x_agent_client.discard(session_id)
+    if not answer or _popybara_leaks_code(answer):
+        return fallback
+    return Response({'status': POPYBARA_STATUS_DONE, 'answer': answer, 'source': POPYBARA_SOURCE_AGENT})
+
+
+# claude 수정 (2026-12-11): 포피바라 X 작업 중단 — 사용자가 기다리기를 그만두거나 새 질문·화면 이탈 시
+@api_view(['POST'])
+def popybara_ask_cancel(request, job):
+    """X 분석을 멈추고 세션을 지운다. 응답 `{interrupted}` — 이미 끝난 작업이면 false. 남의·위조 작업이면 404."""
+    session_id = _popybara_load_job(request, job)
+    if session_id is None:
+        return Response({'error': '작업을 찾을 수 없습니다.'}, status=status.HTTP_404_NOT_FOUND)
+    return Response({'interrupted': x_agent_client.discard(session_id, interrupt=True)})
 
 
 @api_view(['POST'])

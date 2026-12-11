@@ -121,6 +121,9 @@ export interface PopybaraAskParams {
   step_label: string;
   /** 요청 목적 이름(화면 이름만). */
   request_purpose: string;
+  // claude 수정 (2026-12-11): X 에이전트를 건너뛰고 LLM 으로 바로 답받기(X 실패·사용자 중단 후)
+  /** true 면 X 에이전트를 건너뛰고 사내 LLM 으로 답한다. */
+  skip_agent?: boolean;
 }
 
 export interface PopybaraAskGuide {
@@ -131,11 +134,32 @@ export interface PopybaraAskGuide {
   snippet: string;
 }
 
-/** answer 가 null 이면 LLM 미설정·실패 또는 근거 가이드 없음 — 화면은 가이드 목록만 보여 준다. */
-export interface PopybaraAskResponse {
+// claude 수정 (2026-12-11): X 에이전트 접수 응답(mode 'agent')과 LLM 응답(mode 'llm')으로 나눔
+/** 사내 LLM 응답. answer 가 null 이면 LLM 미설정·실패 또는 근거 가이드 없음 — 화면은 가이드 목록만 보여 준다. */
+export interface PopybaraLlmResponse {
+  mode: 'llm';
+  source: 'llm';
   answer: string | null;
   llm_used: boolean;
   guides: PopybaraAskGuide[];
+}
+
+/** X 에이전트가 질문을 접수했다 — job 으로 결과를 조회한다. */
+export interface PopybaraAgentAccepted {
+  mode: 'agent';
+  job: string;
+}
+
+export type PopybaraAskResponse = PopybaraLlmResponse | PopybaraAgentAccepted;
+
+/** X 작업 조회 결과 — running: 분석 중 / done: 답 / fallback: 실패·빈 답·구현 노출(LLM 으로 다시 묻는다). */
+export type PopybaraJobStatus =
+  | { status: 'running' }
+  | { status: 'done'; answer: string; source: 'agent' }
+  | { status: 'fallback' };
+
+export interface PopybaraCancelResponse {
+  interrupted: boolean;
 }
 
 export interface DuplicateCheckParams {

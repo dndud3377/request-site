@@ -34,6 +34,8 @@ import {
   RoutePreviewParams,
   RoutePreviewResponse,
   PopybaraAskParams,
+  PopybaraCancelResponse,
+  PopybaraJobStatus,
   PopybaraAskResponse,
   UserGroup,
   AvailableGroupMember,
@@ -988,8 +990,21 @@ const askPopybara = async (params: PopybaraAskParams) => {
   return { data };
 };
 
+// claude 수정 (2026-12-11): X 에이전트 작업 결과 조회·중단(job 은 서명된 작업 id)
+const getPopybaraJob = async (job: string) => {
+  const data = await get<PopybaraJobStatus>(`/popybara/ask/${encodeURIComponent(job)}/`);
+  return { data };
+};
+
+const cancelPopybaraJob = async (job: string) => {
+  const data = await post<PopybaraCancelResponse>(`/popybara/ask/${encodeURIComponent(job)}/cancel/`);
+  return { data };
+};
+
 export const popybaraAPI = {
   ask: askPopybara,
+  job: getPopybaraJob,
+  cancel: cancelPopybaraJob,
 };
 
 export const guidesAPI = {

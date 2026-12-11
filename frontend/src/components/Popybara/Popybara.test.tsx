@@ -13,21 +13,47 @@ import { PopybaraErrorEvent, PopybaraProvider, PopybaraRequestContext, usePopyba
 import { RoutePreviewState } from './useRoutePreview';
 import i18n from '../../i18n';
 
-// claude 수정 (2026-12-10): 질문이 가이드 직접 검색 → popybaraAPI.ask(가이드 근거 + LLM)로 바뀌어 목을 교체
+// claude 수정 (2026-12-11): X 에이전트 경로 추가 — agentJob 이 있으면 첫 질문(skip_agent 없음)은 접수 응답을 주고,
+// job 조회는 jobStatuses 를 차례로 돌려준다. skip_agent 질문은 항상 LLM 응답(기존 목)을 준다.
+type AskParams = { question: string; step_label: string; request_purpose: string; skip_agent?: boolean };
 const mockState: {
-  params: { question: string; step_label: string; request_purpose: string } | null;
+  params: AskParams | null;
+  calls: AskParams[];
   answer: string | null;
   guides: unknown[];
   fail: boolean;
-} = { params: null, answer: null, guides: [], fail: false };
+  agentJob: string | null;
+  jobStatuses: unknown[];
+  jobFail: boolean;
+  jobPolls: number;
+  cancelled: string[];
+} = {
+  params: null, calls: [], answer: null, guides: [], fail: false,
+  agentJob: null, jobStatuses: [], jobFail: false, jobPolls: 0, cancelled: [],
+};
 
 jest.mock('../../api/client', () => ({
   popybaraAPI: {
-    ask: (params: { question: string; step_label: string; request_purpose: string }) => {
+    ask: (params: AskParams) => {
       mockState.params = params;
-      return mockState.fail
-        ? Promise.reject(new Error('x'))
-        : Promise.resolve({ data: { answer: mockState.answer, llm_used: !!mockState.answer, guides: mockState.guides } });
+      mockState.calls.push(params);
+      if (mockState.fail) return Promise.reject(new Error('x'));
+      if (mockState.agentJob && !params.skip_agent) {
+        return Promise.resolve({ data: { mode: 'agent', job: mockState.agentJob } });
+      }
+      return Promise.resolve({
+        data: { mode: 'llm', source: 'llm', answer: mockState.answer, llm_used: !!mockState.answer, guides: mockState.guides },
+      });
+    },
+    job: () => {
+      mockState.jobPolls += 1;
+      if (mockState.jobFail) return Promise.reject(new Error('x'));
+      const next = mockState.jobStatuses.length > 1 ? mockState.jobStatuses.shift() : mockState.jobStatuses[0];
+      return Promise.resolve({ data: next ?? { status: 'running' } });
+    },
+    cancel: (job: string) => {
+      mockState.cancelled.push(job);
+      return Promise.resolve({ data: { interrupted: true } });
     },
   },
 }));
@@ -82,9 +108,15 @@ beforeAll(async () => {
 beforeEach(() => {
   jest.useFakeTimers();
   mockState.params = null;
+  mockState.calls = [];
   mockState.answer = null;
   mockState.guides = [];
   mockState.fail = false;
+  mockState.agentJob = null;
+  mockState.jobStatuses = [];
+  mockState.jobFail = false;
+  mockState.jobPolls = 0;
+  mockState.cancelled = [];
 });
 
 afterEach(() => {
@@ -150,13 +182,13 @@ const askQuestion = (q: string) => {
   fireEvent.submit(screen.getByLabelText(/포피바라에게 묻기/).closest('form') as HTMLFormElement);
 };
 
-test('LLM 답변이 오면 AI 답변 표시와 근거 가이드를 보여 주고, 단계·요청 목적 이름만 보낸다', async () => {
+test('LLM 답변이 오면 LLM 답변 표시와 근거 가이드를 보여 주고, 단계·요청 목적 이름만 보낸다', async () => {
   mockState.answer = '기준값 이상이면 사진을 2장 이상 붙여요. (출처: 숫자 확인 필수)';
   mockState.guides = [GUIDE];
   renderPopy({ step: 2, requestPurpose: '신규' });
   flush();
   askQuestion('숫자 확인은 뭐예요?');
-  await waitFor(() => expect(screen.getByText('AI 답변')).toBeTruthy());
+  await waitFor(() => expect(screen.getByText('LLM 답변')).toBeTruthy());
   expect(screen.getByText(/사진을 2장 이상 붙여요/)).toBeTruthy();
   expect(screen.getByText('근거 가이드')).toBeTruthy();
   expect(screen.getByText('숫자 확인 필수')).toBeTruthy();
@@ -171,7 +203,7 @@ test('LLM 답이 없으면 가이드 제목·미리보기와 기능 가이드 �
   flush();
   askQuestion('숫자 확인');
   await waitFor(() => expect(screen.getByText('숫자 확인 필수')).toBeTruthy());
-  expect(screen.queryByText('AI 답변')).toBeNull();
+  expect(screen.queryByText('LLM 답변')).toBeNull();
   expect(screen.getByText('기준값 이상이면 사진 2장')).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: '가이드 열기' }));
   expect(opened).toEqual(['step2_num_check']);
@@ -190,6 +222,96 @@ test('질문 API 가 실패하면 오류 문구를 보여 준다', async () => {
   flush();
   askQuestion('MAP 목적');
   await waitFor(() => expect(screen.getByText(/가이드를 불러오지 못했어요/)).toBeTruthy());
+});
+
+// ----- X 에이전트 분석(2026-12-11) -----
+
+/** 폴링 타이머를 한 번 돌리고 그 안의 비동기 조회가 끝나기를 기다린다. */
+const pollOnce = async () => {
+  await act(async () => { jest.advanceTimersByTime(2000); });
+};
+
+test('X 가 접수하면 분석 중 표시를 하고, 끝나면 X 분석 답변 배지로 답을 보여 준다', async () => {
+  mockState.agentJob = 'job-1';
+  mockState.jobStatuses = [{ status: 'running' }, { status: 'done', answer: '다음 버튼을 누르면 돼요.', source: 'agent' }];
+  renderPopy();
+  flush();
+  askQuestion('안녕');
+  expect(await screen.findByText(/분석하고 있어요… \(0초\)/)).toBeTruthy();
+  await pollOnce();
+  expect(screen.getByText(/분석하고 있어요… \(2초\)/)).toBeTruthy();
+  await pollOnce();
+  expect(await screen.findByText('다음 버튼을 누르면 돼요.')).toBeTruthy();
+  expect(screen.getByText('X 분석 답변')).toBeTruthy();
+  expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
+  expect(mockState.calls).toHaveLength(1);
+  expect(mockState.calls[0].skip_agent).toBeUndefined();
+  expect(mockState.cancelled).toEqual([]);
+});
+
+test('X 가 fallback 을 주면 알리고 skip_agent 로 LLM 에 다시 물어 LLM 답변으로 보여 준다', async () => {
+  mockState.agentJob = 'job-2';
+  mockState.jobStatuses = [{ status: 'fallback' }];
+  mockState.answer = '사진 2장이 필요해요.';
+  mockState.guides = [GUIDE];
+  renderPopy({ step: 2, requestPurpose: '신규' });
+  flush();
+  askQuestion('숫자 확인');
+  await screen.findByText(/분석하고 있어요/);
+  await pollOnce();
+  expect(await screen.findByText('사진 2장이 필요해요.')).toBeTruthy();
+  expect(screen.getByText(/LLM으로 다시 물어볼게요/)).toBeTruthy();
+  expect(screen.getByText('LLM 답변')).toBeTruthy();
+  expect(mockState.calls[1]).toEqual({ question: '숫자 확인', step_label: 'MAP 정보', request_purpose: '신규', skip_agent: true });
+});
+
+test('사용자가 그만 기다리기를 누르면 X 를 중단하고 LLM 으로 답한다', async () => {
+  mockState.agentJob = 'job-3';
+  mockState.answer = 'LLM 이 답했어요.';
+  mockState.guides = [GUIDE];
+  renderPopy();
+  flush();
+  askQuestion('숫자 확인');
+  fireEvent.click(await screen.findByRole('button', { name: /LLM으로 바로 답 받기/ }));
+  expect(mockState.cancelled).toEqual(['job-3']);
+  expect(await screen.findByText('LLM 이 답했어요.')).toBeTruthy();
+  expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
+  await pollOnce();
+  expect(mockState.jobPolls).toBe(0);  // 중단한 작업은 더 조회하지 않는다
+});
+
+test('X 결과 조회가 실패하면 중단을 알리고 LLM 으로 넘긴다', async () => {
+  mockState.agentJob = 'job-4';
+  mockState.jobFail = true;
+  mockState.answer = '대신 답해요.';
+  mockState.guides = [GUIDE];
+  renderPopy();
+  flush();
+  askQuestion('숫자 확인');
+  await screen.findByText(/분석하고 있어요/);
+  await pollOnce();
+  expect(await screen.findByText('대신 답해요.')).toBeTruthy();
+  expect(mockState.cancelled).toEqual(['job-4']);
+});
+
+test('분석 중에 새 질문을 하면 앞 작업을 중단한다', async () => {
+  mockState.agentJob = 'job-5';
+  renderPopy();
+  flush();
+  askQuestion('첫 질문');
+  await screen.findByText(/분석하고 있어요/);
+  askQuestion('둘째 질문');
+  await waitFor(() => expect(mockState.cancelled).toEqual(['job-5']));
+});
+
+test('분석 중에 위젯이 사라지면 X 작업을 중단한다', async () => {
+  mockState.agentJob = 'job-6';
+  const { unmount } = renderPopy();
+  flush();
+  askQuestion('질문');
+  await screen.findByText(/분석하고 있어요/);
+  unmount();
+  expect(mockState.cancelled).toEqual(['job-6']);
 });
 
 test('숨기기 버튼은 onHide 를 부른다', () => {
