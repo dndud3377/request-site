@@ -338,6 +338,8 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 - **"하루 한 번" 기록**: localStorage `popybara_greeted_<사용자 id>` = `YYYY-MM-DD`(`POPYBARA_GREETED_STORAGE_KEY_PREFIX`, `constants.ts`).
   브라우저별 기록이라 **다른 PC·브라우저에서는 같은 날에도 한 번 더 인사한다**(서버·DB 변경 없음). 저장소를 쓸 수 없는 환경에서는
   기록이 남지 않아 홈에 올 때마다 인사할 수 있다.
+- **개발 모드(StrictMode) 대응**: effect 가 두 번 돌면 두 번째 실행이 "오늘 인사함"으로 보고 홈 소개로 덮어 인사가 사라졌다
+  (실제 화면 스크린샷으로 발견, 재현 테스트로 확인). 이번 홈 방문에 인사하기로 한 것을 `greetingHomeRef` 로 기억해 고쳤다. 홈을 떠나면 초기화.
 - **사용자 정보 전달**: `PopybaraHost` 가 `useAuth().currentUser` 의 id·이름을 `greetUser` prop 으로 넘긴다. `greetUser` 가 없으면 인사하지 않는다.
   dev 모드에서 홈에 머문 채 사용자를 바꾸면(`switchUser`) 화면이 바뀌지 않아 바뀐 사용자에게는 다음 홈 진입 때 인사한다.
 - **가이드 기능 키**: 추가하지 않음(사용자 결정 — 입력 칸·섹션이 아닌 포피바라 동작).
