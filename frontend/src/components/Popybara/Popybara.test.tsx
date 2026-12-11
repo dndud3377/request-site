@@ -285,7 +285,7 @@ const pollOnce = async () => {
   await act(async () => { jest.advanceTimersByTime(2000); });
 };
 
-test('X 가 접수하면 분석 중 표시를 하고, 끝나면 X 분석 답변 배지로 답을 보여 준다', async () => {
+test('X 가 접수하면 분석 중 표시를 하고, 끝나면 AI 분석 답변 배지로 답을 보여 준다', async () => {
   mockState.agentJob = 'job-1';
   mockState.jobStatuses = [{ status: 'running' }, { status: 'done', answer: '다음 버튼을 누르면 돼요.', source: 'agent' }];
   renderPopy();
@@ -296,29 +296,27 @@ test('X 가 접수하면 분석 중 표시를 하고, 끝나면 X 분석 답변 
   expect(screen.getByText(/분석하고 있어요… \(2초\)/)).toBeTruthy();
   await pollOnce();
   expect(await screen.findByText('다음 버튼을 누르면 돼요.')).toBeTruthy();
-  expect(screen.getByText('X 분석 답변')).toBeTruthy();
+  expect(screen.getByText('AI 분석 답변')).toBeTruthy();
   expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
   expect(mockState.calls).toHaveLength(1);
   expect(mockState.calls[0].skip_agent).toBeUndefined();
   expect(mockState.cancelled).toEqual([]);
 });
 
-test('X 가 fallback 을 주면 알리고 skip_agent 로 LLM 에 다시 물어 LLM 답변으로 보여 준다', async () => {
+// claude 수정 (2026-12-11): AI 분석(X)으로 고정한 채팅에서는 X 가 실패해도 LLM 으로 넘기지 않는다 — [새 채팅]에서 LLM 을 고르라고 알린다
+test('X 가 fallback 을 주면 LLM 에 다시 묻지 않고, 새 채팅에서 LLM 을 고르라고 알린다', async () => {
   mockState.agentJob = 'job-2';
   mockState.jobStatuses = [{ status: 'fallback' }];
   mockState.answer = '사진 2장이 필요해요.';
-  mockState.guides = [GUIDE];
   renderPopy({ step: 2, requestPurpose: '신규' });
   flush();
   askQuestion('숫자 확인');
   await screen.findByText(/분석하고 있어요/);
   await pollOnce();
-  expect(await screen.findByText('사진 2장이 필요해요.')).toBeTruthy();
-  expect(screen.getByText(/LLM으로 다시 물어볼게요/)).toBeTruthy();
-  expect(screen.getByText('LLM 답변')).toBeTruthy();
-  expect(mockState.calls[1]).toEqual({
-    question: '숫자 확인', step_label: 'MAP 정보', request_purpose: '신규', history: [], skip_agent: true,
-  });
+  expect(await screen.findByText('AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요.')).toBeTruthy();
+  expect(screen.queryByText('사진 2장이 필요해요.')).toBeNull();
+  expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
+  expect(mockState.calls).toHaveLength(1);
 });
 
 // claude 수정 (2026-12-11): 'LLM 으로 바로 답 받기' 버튼을 없앴다 — 분석 중에는 경과 시간만 보인다
@@ -331,17 +329,18 @@ test('X 분석 중에는 경과 시간만 보이고 LLM 으로 바로 답받기 
   expect(screen.queryByRole('button', { name: /LLM으로 바로 답 받기/ })).toBeNull();
 });
 
-test('X 결과 조회가 실패하면 중단을 알리고 LLM 으로 넘긴다', async () => {
+test('X 결과 조회가 실패하면 중단을 알리고, LLM 에 다시 묻지 않고 답하지 못했다고 알린다', async () => {
   mockState.agentJob = 'job-4';
   mockState.jobFail = true;
   mockState.answer = '대신 답해요.';
-  mockState.guides = [GUIDE];
   renderPopy();
   flush();
   askQuestion('숫자 확인');
   await screen.findByText(/분석하고 있어요/);
   await pollOnce();
-  expect(await screen.findByText('대신 답해요.')).toBeTruthy();
+  expect(await screen.findByText(/AI 분석이 답하지 못했어요/)).toBeTruthy();
+  expect(screen.queryByText('대신 답해요.')).toBeNull();
+  expect(mockState.calls).toHaveLength(1);
   expect(mockState.cancelled).toEqual(['job-4']);
 });
 
@@ -508,7 +507,7 @@ test('전역 Host: 상세 창을 닫으면(null) 의뢰서 id 를 보내지 않�
 test('숨기기 버튼은 onHide 를 부른다', () => {
   let hidden = false;
   renderPopy({ onHide: () => { hidden = true; } });
-  fireEvent.click(screen.getByRole('button', { name: '숨기기' }));
+  fireEvent.click(screen.getByRole('button', { name: '포피바라 숨기기' }));
   expect(hidden).toBe(true);
 });
 
@@ -600,7 +599,7 @@ test('전역 Host: 숨기면 부르기 버튼만 남고, 누르면 다시 나타
       </PopybaraProvider>
     </MemoryRouter>,
   );
-  fireEvent.click(screen.getByRole('button', { name: '숨기기' }));
+  fireEvent.click(screen.getByRole('button', { name: '포피바라 숨기기' }));
   expect(screen.queryByRole('button', { name: /말풍선 열고 닫기/ })).toBeNull();
   expect(localStorage.getItem('popybara_hidden')).toBe('1');
   fireEvent.click(screen.getByRole('button', { name: /포피바라 부르기/ }));
@@ -629,6 +628,8 @@ test('홈 첫 인사: 그날 처음 홈에 오면 말풍선을 펼치고 이름�
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
   expect(screen.queryByText(/홈이에요/)).toBeNull();
+  // 손 흔들기는 SVG 의 CSS 클래스로만 드러나 DOM 으로 확인한다.
+  // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
   expect(container.querySelector('.popy-svg.wave')).not.toBeNull();
   expect(localStorage.getItem(GREETED_KEY)).toBe('2026-12-11');
 });
@@ -646,10 +647,10 @@ test('홈 첫 인사: 같은 날 다시 홈에 오면 인사하지 않고 말풍
 test('홈 첫 인사: 날짜가 바뀌면 다시 인사한다', () => {
   localStorage.removeItem('popybara_hidden');
   jest.setSystemTime(new Date(2026, 11, 11, 23, 0, 0));
-  const first = renderHostAt('/');
+  const view = renderHostAt('/');
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
-  first.unmount();
+  view.unmount();
 
   jest.setSystemTime(new Date(2026, 11, 12, 8, 0, 0));
   renderHostAt('/');
@@ -765,14 +766,17 @@ test('홈 첫 인사 자리: 제목을 찾지 못하면 원래 자리(오른쪽 
 // ----- 채팅창 다듬기(2026-12-11): X/LLM 선택·대화 쌓기·오래 걸림 안내·크기 조절 -----
 
 const modeButton = (name: string) => screen.getByRole('button', { name });
+/** 대화 영역 — 키운 높이(inline style)를 확인하려고 DOM 으로 찾는다. */
+// eslint-disable-next-line testing-library/no-node-access
+const msgsBox = () => document.querySelector('.popy-msgs') as HTMLElement;
 
-test('답변 방식: 기본은 X 분석이 골라져 있고 설명이 보이며, X 로 물으면 skip_agent 없이 보낸다', async () => {
+test('답변 방식: 기본은 AI 분석이 골라져 있고 설명이 보이며, X 로 물으면 skip_agent 없이 보낸다', async () => {
   mockState.answer = '답이에요.';
   renderPopy();
   await act(async () => { await Promise.resolve(); });
-  expect(modeButton('X 분석').getAttribute('aria-pressed')).toBe('true');
+  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
   expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('false');
-  expect(screen.getByText(/X 분석: 문서를 살펴보며 자세히 분석해요/)).toBeTruthy();
+  expect(screen.getByText(/AI 분석: 문서를 살펴보며 자세히 분석해요/)).toBeTruthy();
   askQuestion('질문');
   await screen.findByText('답이에요.');
   expect(mockState.calls[0].skip_agent).toBeUndefined();
@@ -797,9 +801,9 @@ test('답변 방식: 서버에 X 가 없으면 X 를 끄고 LLM 으로 고르며
   mockState.answer = 'LLM 답이에요.';
   renderPopy();
   await act(async () => { await Promise.resolve(); });
-  expect((modeButton('X 분석') as HTMLButtonElement).disabled).toBe(true);
+  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(true);
   expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByText(/지금은 X 분석을 쓸 수 없어요/)).toBeTruthy();
+  expect(screen.getByText(/지금은 AI 분석을 쓸 수 없어요/)).toBeTruthy();
   askQuestion('질문');
   await screen.findByText('LLM 답이에요.');
   expect(mockState.calls[0].skip_agent).toBe(true);
@@ -809,8 +813,8 @@ test('답변 방식: X 사용 여부를 확인하지 못하면 X 를 고를 수 
   mockState.configFail = true;
   renderPopy();
   await act(async () => { await Promise.resolve(); });
-  expect((modeButton('X 분석') as HTMLButtonElement).disabled).toBe(false);
-  expect(modeButton('X 분석').getAttribute('aria-pressed')).toBe('true');
+  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(false);
+  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
 });
 
 test('대화 쌓기: 대화 기록 버튼이 없고, 질문·답·화면 안내가 지워지지 않고 아래로 쌓인다', async () => {
@@ -825,6 +829,8 @@ test('대화 쌓기: 대화 기록 버튼이 없고, 질문·답·화면 안내�
   mockState.answer = '둘째 답이에요.';
   askQuestion('둘째 질문');
   await screen.findByText('둘째 답이에요.');
+  // 말이 쌓인 순서는 말풍선 DOM 순서로만 확인할 수 있다.
+  // eslint-disable-next-line testing-library/no-node-access
   const texts = Array.from(document.querySelectorAll('.popy-mb')).map((el) => el.textContent ?? '');
   const order = ['결재 현황이에요', '첫 질문', '첫 답이에요.', '이력 조회예요', '둘째 질문', '둘째 답이에요.']
     .map((x) => texts.findIndex((tx) => tx.includes(x)));
@@ -886,7 +892,7 @@ test('크기 조절: 왼쪽 위 손잡이를 끌면 폭·대화 높이가 커지
   fireEvent.pointerDown(handle, { button: 0, pointerId: 3, clientX: 600, clientY: 500 });
   fireEvent.pointerMove(handle, { pointerId: 3, clientX: 100, clientY: 100 });
   fireEvent.pointerUp(handle, { pointerId: 3, clientX: 100, clientY: 100 });
-  const msgs = document.querySelector('.popy-msgs') as HTMLElement;
+  const msgs = msgsBox();
   expect(popyBox().style.width).toBe('500px');
   expect(msgs.style.height).toBe('400px');
   expect(JSON.parse(localStorage.getItem('popybara_size') ?? '{}')).toEqual({ width: 500, height: 400 });
@@ -895,7 +901,7 @@ test('크기 조절: 왼쪽 위 손잡이를 끌면 폭·대화 높이가 커지
   render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   fireEvent.click(charButton());
   expect(popyBox().style.width).toBe('500px');
-  expect((document.querySelector('.popy-msgs') as HTMLElement).style.height).toBe('400px');
+  expect(msgsBox().style.height).toBe('400px');
 });
 
 test('크기 조절: 기본 크기보다 작게 줄일 수는 없다', () => {
@@ -907,7 +913,7 @@ test('크기 조절: 기본 크기보다 작게 줄일 수는 없다', () => {
   fireEvent.pointerUp(handle, { pointerId: 4, clientX: 900, clientY: 700 });
   expect(popyBox().style.width).toBe('380px');
   const minHeight = Math.round(Math.min(360, window.innerHeight * 0.44));
-  expect((document.querySelector('.popy-msgs') as HTMLElement).style.height).toBe(`${minHeight}px`);
+  expect(msgsBox().style.height).toBe(`${minHeight}px`);
 });
 
 test('크기 조절: 옮겨 둔 위젯은 오른쪽 아래 끝을 붙잡고 왼쪽 위로 늘어난다', () => {
@@ -926,4 +932,52 @@ test('크기 조절: 옮겨 둔 위젯은 오른쪽 아래 끝을 붙잡고 왼�
   expect(box.style.width).toBe('380px');
   // 폭은 0(jsdom) → 100 이지만 가장 작은 폭 380 으로 붙잡힌다. 오른쪽 끝 780 을 지키도록 왼쪽은 780-380=400.
   expect(box.style.left).toBe('400px');
+});
+
+// ----- 한 채팅에 답변 방식 하나(2026-12-11) -----
+
+test('답변 방식 고정: 첫 질문을 보내면 고르지 않은 쪽이 꺼지고 [새 채팅]에서 바꿀 수 있다고 알린다', async () => {
+  mockState.answer = '답이에요.';
+  renderPopy();
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByText(/답변 방식은 \[새 채팅\]에서 바꿀 수 있어요/)).toBeNull();
+  askQuestion('질문');
+  await screen.findByText('답이에요.');
+  expect((modeButton('LLM') as HTMLButtonElement).disabled).toBe(true);
+  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(false);
+  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText(/답변 방식은 \[새 채팅\]에서 바꿀 수 있어요/)).toBeTruthy();
+  fireEvent.click(modeButton('LLM'));
+  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
+});
+
+test('답변 방식 고정: 답을 기다리는 도중에도 바꿀 수 없다', async () => {
+  mockState.agentJob = 'job-11';
+  renderPopy();
+  flush();
+  askQuestion('질문');
+  await screen.findByText(/분석하고 있어요/);
+  expect((modeButton('LLM') as HTMLButtonElement).disabled).toBe(true);
+});
+
+test('답변 방식 고정: [새 채팅]을 누르면 풀리고 마지막에 고른 방식이 그대로 남는다', async () => {
+  mockState.answer = '답이에요.';
+  renderPopy();
+  await act(async () => { await Promise.resolve(); });
+  fireEvent.click(modeButton('LLM'));
+  askQuestion('질문');
+  await screen.findByText('답이에요.');
+  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: '새 채팅' }));
+  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(false);
+  expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByText(/답변 방식은 \[새 채팅\]에서 바꿀 수 있어요/)).toBeNull();
+  fireEvent.click(modeButton('AI 분석'));
+  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
+});
+
+test('버튼 이름: [채팅 접기]·[포피바라 숨기기]', () => {
+  render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
+  expect(screen.getByRole('button', { name: '채팅 접기' })).toBeTruthy();
+  expect(screen.getByRole('button', { name: '포피바라 숨기기' })).toBeTruthy();
 });
