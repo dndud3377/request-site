@@ -17090,6 +17090,38 @@ class PopybaraContextTest(TestCase):
         self.assertIsNone(r.json()['answer'])
 
 
+# claude 수정 (2026-12-11): 포피바라 채팅창 X/LLM 선택용 설정 API — X 가 설정돼 있을 때만 agent_available
+class PopybaraConfigTest(TestCase):
+    """GET /api/popybara/config/ — X 주소·경로가 모두 있을 때만 agent_available=True, 설정값 자체는 내보내지 않는다."""
+
+    URL = '/api/popybara/config/'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='cfg_user', mail='cfg@c.com', role='NONE')
+        self.client.force_authenticate(user=self.user)
+
+    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site')
+    def test_available_when_configured(self):
+        r = self.client.get(self.URL)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'agent_available': True})
+
+    @override_settings(X_BASE_URL='', X_PROJECT_DIR='/srv/request-site')
+    def test_unavailable_without_base_url(self):
+        self.assertEqual(self.client.get(self.URL).json(), {'agent_available': False})
+
+    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='  ')
+    def test_unavailable_without_project_dir(self):
+        self.assertEqual(self.client.get(self.URL).json(), {'agent_available': False})
+
+    def test_requires_login(self):
+        from rest_framework.test import APIClient
+        r = APIClient().get(self.URL)
+        self.assertIn(r.status_code, (401, 403))
+
+
 # claude 수정 (2026-12-11): 포피바라 X 에이전트 경로(접수 → 조회 → 답/대체, 중단) 테스트 신설 — X 는 mock, 실제 네트워크는 부르지 않는다
 @override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5,
                    X_BASE_URL='http://x.local:9999/', X_API_KEY='x-token', X_AGENT_ID='popybara',
