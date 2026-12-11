@@ -9,13 +9,28 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { MemoryRouter, Link } from 'react-router-dom';
 import Popybara, { PopybaraHost } from './Popybara';
-import { PopybaraErrorEvent, PopybaraProvider, PopybaraRequestContext, usePopybaraRequest } from './PopybaraProvider';
+import {
+  PopybaraErrorEvent,
+  PopybaraProvider,
+  PopybaraRequestContext,
+  usePopybaraApprovalDocument,
+  usePopybaraRequest,
+} from './PopybaraProvider';
 import { RoutePreviewState } from './useRoutePreview';
 import i18n from '../../i18n';
 
 // claude 수정 (2026-12-11): X 에이전트 경로 추가 — agentJob 이 있으면 첫 질문(skip_agent 없음)은 접수 응답을 주고,
 // job 조회는 jobStatuses 를 차례로 돌려준다. skip_agent 질문은 항상 LLM 응답(기존 목)을 준다.
-type AskParams = { question: string; step_label: string; request_purpose: string; skip_agent?: boolean };
+// claude 수정 (2026-12-11): 5단계 — 채팅 기록·화면 오류·열어 둔 의뢰서 id 를 함께 보내고, 응답에 history_trimmed 가 생겼다
+type AskParams = {
+  question: string;
+  step_label: string;
+  request_purpose: string;
+  skip_agent?: boolean;
+  history?: { role: string; content: string }[];
+  error_messages?: string[];
+  document_id?: number;
+};
 const mockState: {
   params: AskParams | null;
   calls: AskParams[];
@@ -27,9 +42,10 @@ const mockState: {
   jobFail: boolean;
   jobPolls: number;
   cancelled: string[];
+  trimmed: boolean;
 } = {
   params: null, calls: [], answer: null, guides: [], fail: false,
-  agentJob: null, jobStatuses: [], jobFail: false, jobPolls: 0, cancelled: [],
+  agentJob: null, jobStatuses: [], jobFail: false, jobPolls: 0, cancelled: [], trimmed: false,
 };
 
 jest.mock('../../api/client', () => ({
@@ -42,7 +58,10 @@ jest.mock('../../api/client', () => ({
         return Promise.resolve({ data: { mode: 'agent', job: mockState.agentJob } });
       }
       return Promise.resolve({
-        data: { mode: 'llm', source: 'llm', answer: mockState.answer, llm_used: !!mockState.answer, guides: mockState.guides },
+        data: {
+          mode: 'llm', source: 'llm', answer: mockState.answer, llm_used: !!mockState.answer,
+          history_trimmed: mockState.trimmed, guides: mockState.guides,
+        },
       });
     },
     job: () => {
@@ -81,9 +100,9 @@ const makeRequest = (o: Partial<PopybaraRequestContext> = {}): PopybaraRequestCo
 const renderPopy = (o: Overrides = {}) => {
   const { onHide = () => undefined, ...req } = o;
   const request = makeRequest(req);
-  const view = render(<Popybara pageKey="request" request={request} onHide={onHide} />);
+  const view = render(<Popybara pageKey="request" request={request} approvalDocId={null} onHide={onHide} />);
   const rerenderWith = (next: Partial<PopybaraRequestContext>) => view.rerender(
-    <Popybara pageKey="request" request={{ ...request, ...next }} onHide={onHide} />,
+    <Popybara pageKey="request" request={{ ...request, ...next }} approvalDocId={null} onHide={onHide} />,
   );
   return { ...view, rerenderWith };
 };
@@ -117,6 +136,7 @@ beforeEach(() => {
   mockState.jobFail = false;
   mockState.jobPolls = 0;
   mockState.cancelled = [];
+  mockState.trimmed = false;
 });
 
 afterEach(() => {
@@ -193,7 +213,7 @@ test('LLM 답변이 오면 LLM 답변 표시와 근거 가이드를 보여 주�
   expect(screen.getByText('근거 가이드')).toBeTruthy();
   expect(screen.getByText('숫자 확인 필수')).toBeTruthy();
   expect(screen.queryByText('기준값 이상이면 사진 2장')).toBeNull();
-  expect(mockState.params).toEqual({ question: '숫자 확인은 뭐예요?', step_label: 'MAP 정보', request_purpose: '신규' });
+  expect(mockState.params).toEqual({ question: '숫자 확인은 뭐예요?', step_label: 'MAP 정보', request_purpose: '신규', history: [] });
 });
 
 test('LLM 답이 없으면 가이드 제목·미리보기와 기능 가이드 열기 버튼을 준다', async () => {
@@ -262,7 +282,9 @@ test('X 가 fallback 을 주면 알리고 skip_agent 로 LLM 에 다시 물어 L
   expect(await screen.findByText('사진 2장이 필요해요.')).toBeTruthy();
   expect(screen.getByText(/LLM으로 다시 물어볼게요/)).toBeTruthy();
   expect(screen.getByText('LLM 답변')).toBeTruthy();
-  expect(mockState.calls[1]).toEqual({ question: '숫자 확인', step_label: 'MAP 정보', request_purpose: '신규', skip_agent: true });
+  expect(mockState.calls[1]).toEqual({
+    question: '숫자 확인', step_label: 'MAP 정보', request_purpose: '신규', history: [], skip_agent: true,
+  });
 });
 
 test('사용자가 그만 기다리기를 누르면 X 를 중단하고 LLM 으로 답한다', async () => {
@@ -314,6 +336,148 @@ test('분석 중에 위젯이 사라지면 X 작업을 중단한다', async () =
   expect(mockState.cancelled).toEqual(['job-6']);
 });
 
+// ----- 채팅 기억·지금 상황(2026-12-11, 5단계) -----
+
+test('같은 채팅에서는 앞 질문·답을 history 로 보낸다(X 답도 포함)', async () => {
+  mockState.answer = '첫 답이에요.';
+  renderPopy();
+  flush();
+  askQuestion('첫 질문');
+  await screen.findByText('첫 답이에요.');
+  mockState.answer = '둘째 답이에요.';
+  askQuestion('둘째 질문');
+  await screen.findByText('둘째 답이에요.');
+  expect(mockState.calls[0].history).toEqual([]);
+  expect(mockState.calls[1].history).toEqual([
+    { role: 'user', content: '첫 질문' },
+    { role: 'assistant', content: '첫 답이에요.' },
+  ]);
+});
+
+test('X 가 답한 내용도 채팅 기록에 남는다', async () => {
+  mockState.agentJob = 'job-7';
+  mockState.jobStatuses = [{ status: 'done', answer: 'X 의 답', source: 'agent' }];
+  renderPopy();
+  flush();
+  askQuestion('첫 질문');
+  await screen.findByText(/분석하고 있어요/);
+  await pollOnce();
+  await screen.findByText('X 의 답');
+  mockState.agentJob = null;
+  askQuestion('둘째 질문');
+  await waitFor(() => expect(mockState.calls).toHaveLength(2));
+  expect(mockState.calls[1].history).toEqual([
+    { role: 'user', content: '첫 질문' },
+    { role: 'assistant', content: 'X 의 답' },
+  ]);
+});
+
+test('오류 응답은 채팅 기록에 답으로 남기지 않는다', async () => {
+  mockState.fail = true;
+  renderPopy();
+  flush();
+  askQuestion('첫 질문');
+  await screen.findByText(/가이드를 불러오지 못했어요/);
+  mockState.fail = false;
+  askQuestion('둘째 질문');
+  await waitFor(() => expect(mockState.calls).toHaveLength(2));
+  expect(mockState.calls[1].history).toEqual([{ role: 'user', content: '첫 질문' }]);
+});
+
+test('[새 채팅]을 누르면 대화와 기록을 지우고 다음 질문은 빈 history 로 보낸다', async () => {
+  mockState.answer = '첫 답이에요.';
+  renderPopy();
+  flush();
+  askQuestion('첫 질문');
+  await screen.findByText('첫 답이에요.');
+  fireEvent.click(screen.getByRole('button', { name: '새 채팅' }));
+  expect(screen.queryByText('첫 답이에요.')).toBeNull();
+  expect(screen.getByText(/새 채팅을 시작했어요/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: '대화 기록' }));
+  expect(screen.queryByText('첫 질문')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '지금 대화' }));
+  mockState.answer = '새 답이에요.';
+  askQuestion('새 질문');
+  await screen.findByText('새 답이에요.');
+  expect(mockState.calls[1].history).toEqual([]);
+});
+
+test('새 채팅을 누르면 기다리던 X 작업을 중단한다', async () => {
+  mockState.agentJob = 'job-8';
+  renderPopy();
+  flush();
+  askQuestion('질문');
+  await screen.findByText(/분석하고 있어요/);
+  fireEvent.click(screen.getByRole('button', { name: '새 채팅' }));
+  expect(mockState.cancelled).toEqual(['job-8']);
+  expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
+});
+
+test('서버가 앞부분을 뺐다고 하면 새 채팅을 권하는 안내를 붙인다', async () => {
+  mockState.answer = '답이에요.';
+  mockState.trimmed = true;
+  renderPopy();
+  flush();
+  askQuestion('질문');
+  await screen.findByText('답이에요.');
+  expect(screen.getByText(/앞부분은 기억하지 못해요/)).toBeTruthy();
+});
+
+test('근거 가이드 없이 LLM 이 답하면 근거 가이드 머리글을 그리지 않는다', async () => {
+  mockState.answer = '안녕하세요!';
+  renderPopy();
+  flush();
+  askQuestion('안녕');
+  await screen.findByText('안녕하세요!');
+  expect(screen.getByText('LLM 답변')).toBeTruthy();
+  expect(screen.queryByText('근거 가이드')).toBeNull();
+});
+
+test('의뢰서 화면의 최근 검증 오류 문구를 질문과 함께 보낸다', async () => {
+  const { rerenderWith } = renderPopy();
+  flush();
+  rerenderWith({ errorEvent: { id: 1, messages: ['라인: 필수 입력 항목입니다.'] } });
+  flush();
+  askQuestion('이거 왜 나와요?');
+  await waitFor(() => expect(mockState.calls).toHaveLength(1));
+  expect(mockState.calls[0].error_messages).toEqual(['라인: 필수 입력 항목입니다.']);
+  expect(mockState.calls[0].document_id).toBeUndefined();
+});
+
+/** 결재 현황 흉내 — 상세 창에 연 의뢰서 id 를 등록만 한다. */
+const FakeApprovalPage: React.FC<{ docId: number | null }> = ({ docId }) => {
+  usePopybaraApprovalDocument(docId);
+  return null;
+};
+
+const renderApprovalHost = (docId: number | null) => render(
+  <MemoryRouter initialEntries={['/approval']}>
+    <PopybaraProvider>
+      <FakeApprovalPage docId={docId} />
+      <PopybaraHost />
+    </PopybaraProvider>
+  </MemoryRouter>,
+);
+
+test('전역 Host: 결재 현황에서 열어 둔 의뢰서 id 를 함께 보내고, 오류 문구는 보내지 않는다', async () => {
+  localStorage.removeItem('popybara_hidden');
+  renderApprovalHost(42);
+  flush();
+  askQuestion('이 의뢰서 왜 반려됐어요?');
+  await waitFor(() => expect(mockState.calls).toHaveLength(1));
+  expect(mockState.calls[0].document_id).toBe(42);
+  expect(mockState.calls[0].error_messages).toBeUndefined();
+});
+
+test('전역 Host: 상세 창을 닫으면(null) 의뢰서 id 를 보내지 않는다', async () => {
+  localStorage.removeItem('popybara_hidden');
+  renderApprovalHost(null);
+  flush();
+  askQuestion('질문');
+  await waitFor(() => expect(mockState.calls).toHaveLength(1));
+  expect(mockState.calls[0].document_id).toBeUndefined();
+});
+
 test('숨기기 버튼은 onHide 를 부른다', () => {
   let hidden = false;
   renderPopy({ onHide: () => { hidden = true; } });
@@ -324,7 +488,7 @@ test('숨기기 버튼은 onHide 를 부른다', () => {
 // ----- 앱 전역 표시(2026-12-10) -----
 
 test('의뢰서 밖 화면에서는 화면별 인사말을 하고 결재 경로 미리보기는 보이지 않는다', () => {
-  render(<Popybara pageKey="history" request={null} onHide={() => undefined} />);
+  render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   flush();
   expect(screen.getByText(/이력 조회예요/)).toBeTruthy();
   expect(screen.queryByText('결재 경로 미리보기')).toBeNull();
@@ -332,18 +496,18 @@ test('의뢰서 밖 화면에서는 화면별 인사말을 하고 결재 경로 
 
 test('의뢰서 밖에서 질문하면 단계 대신 화면 이름을 보내고, 기능 가이드는 가이드 페이지 링크로 연다', async () => {
   mockState.guides = [GUIDE];
-  render(<Popybara pageKey="approval" request={null} onHide={() => undefined} />);
+  render(<Popybara pageKey="approval" request={null} approvalDocId={null} onHide={() => undefined} />);
   flush();
   askQuestion('숫자 확인');
   expect(await screen.findByText('숫자 확인 필수')).toBeTruthy();
-  expect(mockState.params).toEqual({ question: '숫자 확인', step_label: '결재 현황', request_purpose: '' });
+  expect(mockState.params).toEqual({ question: '숫자 확인', step_label: '결재 현황', request_purpose: '', history: [] });
   expect(screen.queryByRole('button', { name: '가이드 열기' })).toBeNull();
   expect(screen.getByRole('link', { name: '가이드 페이지에서 보기' }).getAttribute('href')).toBe('/guide');
 });
 
 
 test('캐릭터를 끌면 그 자리로 옮겨지고, 끈 직후의 클릭으로는 말풍선이 펼쳐지지 않는다', () => {
-  render(<Popybara pageKey="home" request={null} onHide={() => undefined} />);
+  render(<Popybara pageKey="home" request={null} approvalDocId={null} onHide={() => undefined} />);
   const box = popyBox();
   expect(box.style.left).toBe('');
   fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
@@ -356,7 +520,7 @@ test('캐릭터를 끌면 그 자리로 옮겨지고, 끈 직후의 클릭으로
 });
 
 test('조금만 움직인 클릭은 드래그가 아니라 말풍선을 펼친다', () => {
-  render(<Popybara pageKey="home" request={null} onHide={() => undefined} />);
+  render(<Popybara pageKey="home" request={null} approvalDocId={null} onHide={() => undefined} />);
   const box = popyBox();
   fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
   fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: 102, clientY: 101 });
@@ -367,7 +531,7 @@ test('조금만 움직인 클릭은 드래그가 아니라 말풍선을 펼친�
 });
 
 test('화면 밖으로 끌어도 화면 안에 붙잡힌다', () => {
-  render(<Popybara pageKey="home" request={null} onHide={() => undefined} />);
+  render(<Popybara pageKey="home" request={null} approvalDocId={null} onHide={() => undefined} />);
   const box = popyBox();
   fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
   fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: -500, clientY: 99999 });
