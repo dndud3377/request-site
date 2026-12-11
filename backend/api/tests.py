@@ -16688,7 +16688,9 @@ class RoutePreviewTest(TestCase):
 
 
 # claude 수정 (2026-12-10): 포피바라 질문 답변(popybara/ask) + 사내 LLM 클라이언트 테스트 신설 — 실제 네트워크는 부르지 않는다
-@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5)
+# claude 수정 (2026-12-11): X 에이전트 경로가 생겨 이 클래스는 X 를 끈 상태(X_BASE_URL='')로 LLM 경로만 검증한다(.env 값과 분리)
+@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5,
+                   X_BASE_URL='')
 class PopybaraAskTest(TestCase):
     """`POST /api/popybara/ask/` — 가이드 글을 근거로 LLM 이 답하고, 실패·미설정이면 가이드 목록만 돌려준다."""
 
@@ -16803,3 +16805,289 @@ class PopybaraAskTest(TestCase):
         from rest_framework.test import APIClient
         r = APIClient().post(self.URL, {'question': 'MAP 목적'}, format='json')
         self.assertIn(r.status_code, (401, 403))
+
+
+# claude 수정 (2026-12-11): 포피바라 X 에이전트 경로(접수 → 조회 → 답/대체, 중단) 테스트 신설 — X 는 mock, 실제 네트워크는 부르지 않는다
+@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5,
+                   X_BASE_URL='http://x.local:9999/', X_API_KEY='x-token', X_AGENT_ID='popybara',
+                   X_PROJECT_DIR='/srv/request-site')
+class PopybaraAgentTest(TestCase):
+    """X 가 설정돼 있으면 질문을 X 에 접수하고, 화면은 job 으로 결과를 조회한다. 실패·노출이면 LLM 으로 넘긴다."""
+
+    URL = '/api/popybara/ask/'
+    SID = 'ses_abc123'
+    BASE = 'http://x.local:9999/api/session'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='asker', mail='asker@c.com', role='NONE')
+        self.client.force_authenticate(user=self.user)
+        Guide.objects.create(guide_type='info', title='숫자 확인 필수', content='<p>기준값 이상이면 사진 2장</p>',
+                             author_name='a', author_role='MASTER')
+        self.calls = []
+        self.routes = {}
+        self.set_x(outcome=None, answer_parts=[{'type': 'text', 'text': '의뢰서 화면에서 다음을 누르면 돼요.'}])
+        # LLM 은 기본으로 막아 둔다(실제 네트워크 금지). LLM 을 검증하는 테스트는 안쪽에서 다시 patch 한다.
+        from unittest import mock
+        llm_patcher = mock.patch('api.llm_client.requests.post', return_value=mock.Mock(status_code=503))
+        llm_patcher.start()
+        self.addCleanup(llm_patcher.stop)
+
+    # ----- 가짜 X 서버 -----
+    def set_x(self, **kw):
+        self.routes.update(kw)
+
+    def _resp(self, status_code=200, body=None, exc=None):
+        from unittest import mock
+        if exc:
+            raise exc
+        r = mock.Mock()
+        r.status_code = status_code
+        r.content = b'' if body is None else b'x'
+        r.json.return_value = body
+        return r
+
+    def _fake_request(self, method, url, headers=None, json=None, timeout=None):
+        self.calls.append({'method': method, 'url': url, 'headers': headers, 'json': json, 'timeout': timeout})
+        key = (method, url.replace(self.BASE, ''))
+        override = self.routes.get(key)
+        if override is not None:
+            return self._resp(**override)
+        if key == ('POST', ''):
+            return self._resp(body={'data': {'id': self.SID}})
+        if key == ('POST', f'/{self.SID}/prompt'):
+            return self._resp(body={'data': {'type': 'user', 'id': 'msg_1', 'sessionID': self.SID}})
+        if key == ('GET', f'/{self.SID}'):
+            return self._resp(body={'data': {'id': self.SID, 'outcome': self.routes['outcome']}})
+        if key == ('GET', f'/{self.SID}/message'):
+            return self._resp(body={'data': [
+                {'type': 'user', 'content': [{'type': 'text', 'text': '질문'}]},
+                {'type': 'assistant', 'content': [{'type': 'text', 'text': '옛 답'}]},
+                {'type': 'assistant', 'content': [{'type': 'reasoning', 'text': '생각 중'},
+                                                  {'type': 'tool', 'name': 'read'}] + self.routes['answer_parts']},
+            ]})
+        if key == ('POST', f'/{self.SID}/interrupt'):
+            return self._resp(body={'interrupted': True})
+        if key == ('DELETE', f'/{self.SID}'):
+            return self._resp(status_code=204)
+        return self._resp(status_code=404, body={})
+
+    def _patch(self):
+        from unittest import mock
+        return mock.patch('api.x_agent_client.requests.request', side_effect=self._fake_request)
+
+    def _ask(self, question='포피바라 안녕', **extra):
+        with self._patch():
+            return self.client.post(self.URL, dict({'question': question}, **extra), format='json')
+
+    def _job(self):
+        r = self._ask()
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()['mode'], 'agent')
+        return r.json()['job']
+
+    def _status(self, job, client=None):
+        with self._patch():
+            return (client or self.client).get(f'{self.URL}{job}/')
+
+    def _methods(self):
+        return [(c['method'], c['url'].replace(self.BASE, '')) for c in self.calls]
+
+    # ----- 접수 -----
+    def test_accepts_question_with_agent_and_project_dir(self):
+        from unittest import mock
+        with mock.patch('api.llm_client.requests.post') as llm:
+            job = self._job()
+        llm.assert_not_called()
+        self.assertTrue(job)
+        self.assertEqual(self._methods(), [('POST', ''), ('POST', f'/{self.SID}/prompt')])
+        create, prompt = self.calls
+        self.assertEqual(create['json'], {'agent': 'popybara', 'location': {'directory': '/srv/request-site'}})
+        self.assertEqual(create['headers']['Authorization'], 'Bearer x-token')
+        self.assertLessEqual(create['timeout'], 30)
+        self.assertLessEqual(prompt['timeout'], 30)
+        self.assertTrue(prompt['json']['text'].endswith('질문: 포피바라 안녕'))
+        self.assertIn('내부 구현은 절대', prompt['json']['text'])
+        self.assertNotIn(self.SID, job)  # 세션 id 는 서명값 안에 있고 그대로 드러나지 않는다(base64)
+
+    def test_sends_only_instruction_and_question(self):
+        self._ask('숫자 확인', step_label='MAP 정보', request_purpose='신규')
+        sent = json.dumps([c['json'] for c in self.calls], ensure_ascii=False)
+        for secret in ('MAP 정보', '신규', '기준값 이상이면', 'asker'):
+            self.assertNotIn(secret, sent)
+
+    def test_no_token_header_when_key_empty(self):
+        with self.settings(X_API_KEY=''):
+            self._job()
+        self.assertNotIn('Authorization', self.calls[0]['headers'])
+
+    def test_accept_failure_falls_back_to_llm_immediately(self):
+        from unittest import mock
+        import requests as requests_lib
+        cases = {
+            'connect_error': {('POST', ''): {'exc': requests_lib.ConnectionError()}},
+            'timeout': {('POST', ''): {'exc': requests_lib.Timeout()}},
+            'http_500': {('POST', ''): {'status_code': 500, 'body': {}}},
+            'no_id': {('POST', ''): {'body': {'data': {}}}},
+            'prompt_fail': {('POST', f'/{self.SID}/prompt'): {'status_code': 503, 'body': {}}},
+        }
+        llm_resp = mock.Mock(status_code=200)
+        llm_resp.json.return_value = {'choices': [{'message': {'content': '사진 2장이 필요해요.'}}]}
+        for name, routes in cases.items():
+            with self.subTest(name):
+                self.calls.clear()
+                self.routes = {k: v for k, v in self.routes.items() if isinstance(k, str)}
+                self.routes.update(routes)
+                with mock.patch('api.llm_client.requests.post', return_value=llm_resp) as llm:
+                    r = self._ask('숫자 확인')
+                body = r.json()
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(body['mode'], 'llm')
+                self.assertEqual(body['source'], 'llm')
+                self.assertTrue(body['llm_used'])
+                self.assertEqual(body['answer'], '사진 2장이 필요해요.')
+                llm.assert_called_once()
+                if name == 'prompt_fail':
+                    self.assertIn(('DELETE', f'/{self.SID}'), self._methods())  # 만든 세션은 정리한다
+
+    def test_skip_agent_goes_straight_to_llm(self):
+        from unittest import mock
+        with mock.patch('api.llm_client.requests.post') as llm:
+            llm.return_value = mock.Mock(status_code=200)
+            llm.return_value.json.return_value = {'choices': [{'message': {'content': '답'}}]}
+            r = self._ask('숫자 확인', skip_agent=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r.json()['mode'], 'llm')
+        self.assertEqual(r.json()['answer'], '답')
+
+    def test_not_configured_when_project_dir_empty(self):
+        with self.settings(X_PROJECT_DIR=''):
+            r = self._ask('숫자 확인')
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r.json()['mode'], 'llm')
+
+    # ----- 조회 -----
+    def test_running_then_done(self):
+        job = self._job()
+        r = self._status(job)
+        self.assertEqual(r.json(), {'status': 'running'})
+        self.set_x(outcome='succeeded')
+        self.calls.clear()
+        r = self._status(job)
+        self.assertEqual(r.json(), {'status': 'done', 'answer': '의뢰서 화면에서 다음을 누르면 돼요.', 'source': 'agent'})
+        self.assertIn(('DELETE', f'/{self.SID}'), self._methods())  # 끝난 세션은 지운다
+
+    def test_joins_only_text_parts_of_last_assistant_message(self):
+        job = self._job()
+        self.set_x(outcome='succeeded', answer_parts=[{'type': 'text', 'text': '첫 줄 '}, {'type': 'tool'},
+                                                      {'type': 'text', 'text': '둘째 줄'}])
+        self.assertEqual(self._status(job).json()['answer'], '첫 줄 둘째 줄')
+
+    def test_failed_interrupted_empty_or_error_falls_back(self):
+        import requests as requests_lib
+        job = self._job()
+        cases = [
+            {'outcome': 'failed'},
+            {'outcome': 'interrupted'},
+            {'outcome': 'succeeded', 'answer_parts': [{'type': 'text', 'text': '   '}]},
+            {'outcome': 'succeeded', 'answer_parts': []},
+            {('GET', f'/{self.SID}'): {'exc': requests_lib.ConnectionError()}},
+            {('GET', f'/{self.SID}'): {'status_code': 502, 'body': {}}},
+        ]
+        for case in cases:
+            with self.subTest(case=str(case)):
+                self.routes = {'outcome': None, 'answer_parts': []}
+                self.set_x(**{k: v for k, v in case.items() if isinstance(k, str)})
+                self.routes.update({k: v for k, v in case.items() if not isinstance(k, str)})
+                self.calls.clear()
+                r = self._status(job)
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.json(), {'status': 'fallback'})
+                self.assertIn(('DELETE', f'/{self.SID}'), self._methods())
+
+    def test_answer_revealing_code_falls_back(self):
+        leaks = [
+            '```python\nprint(1)\n```',
+            'backend/api/views.py 를 보면 돼요.',
+            'models.py 에 정의돼 있어요.',
+            'pause_zones 메서드가 구역을 정해요.',
+            'RequestDocument.preview_route_zones() 가 계산해요.',
+            'def foo 로 시작해요.',
+            'handleSubmitClick() 이 검증해요.',
+            '.env 에서 바꾸면 돼요.',
+        ]
+        job = self._job()
+        for text in leaks:
+            with self.subTest(text=text):
+                self.set_x(outcome='succeeded', answer_parts=[{'type': 'text', 'text': text}])
+                self.assertEqual(self._status(job).json(), {'status': 'fallback'})
+
+    def test_plain_usage_answer_is_not_blocked(self):
+        ok = [
+            'STEP2 MAP 정보에서 NEW·CLONE·EXISTING 중 하나를 고르세요. 1구역은 PL 과 SA 가 합의해요.',
+            '결재 현황 → 의뢰서 행 클릭 → \'결재 경로\' 탭에서 확인할 수 있어요. 문의: 담당자',
+        ]
+        job = self._job()
+        for text in ok:
+            with self.subTest(text=text):
+                self.set_x(outcome='succeeded', answer_parts=[{'type': 'text', 'text': text}])
+                self.assertEqual(self._status(job).json()['status'], 'done')
+
+    def test_forged_expired_or_other_users_job_is_404(self):
+        from rest_framework.test import APIClient
+        from django.core import signing
+        job = self._job()
+        other = UserProfile.objects.create(loginid='other', mail='o@c.com', role='NONE')
+        other_client = APIClient()
+        other_client.force_authenticate(user=other)
+        self.assertEqual(self._status(job, client=other_client).status_code, 404)
+        self.assertEqual(self._status(job + 'x').status_code, 404)
+        unsigned = signing.dumps({'s': self.SID, 'u': self.user.pk}, salt='other-salt')
+        self.assertEqual(self._status(unsigned).status_code, 404)
+        with patch('django.core.signing.time.time', return_value=__import__('time').time() + 2 * 60 * 60):
+            self.assertEqual(self._status(job).status_code, 404)
+        with self._patch():
+            self.assertEqual(other_client.post(f'{self.URL}{job}/cancel/').status_code, 404)
+
+    def test_bad_session_id_from_x_is_rejected(self):
+        self.routes.update({('POST', ''): {'body': {'data': {'id': '../etc'}}}})
+        r = self._ask('숫자 확인')
+        self.assertEqual(r.json()['mode'], 'llm')
+        self.assertEqual(self._methods(), [('POST', '')])
+
+    # ----- 중단 -----
+    def test_cancel_interrupts_and_deletes(self):
+        job = self._job()
+        self.calls.clear()
+        with self._patch():
+            r = self.client.post(f'{self.URL}{job}/cancel/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'interrupted': True})
+        self.assertEqual(self._methods(), [('POST', f'/{self.SID}/interrupt'), ('DELETE', f'/{self.SID}')])
+
+    def test_cancel_survives_x_errors(self):
+        import requests as requests_lib
+        job = self._job()
+        self.routes.update({('POST', f'/{self.SID}/interrupt'): {'exc': requests_lib.ConnectionError()},
+                            ('DELETE', f'/{self.SID}'): {'status_code': 500, 'body': {}}})
+        with self._patch():
+            r = self.client.post(f'{self.URL}{job}/cancel/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json(), {'interrupted': False})
+
+    def test_requires_login(self):
+        from rest_framework.test import APIClient
+        job = self._job()
+        anon = APIClient()
+        self.assertIn(anon.get(f'{self.URL}{job}/').status_code, (401, 403))
+        self.assertIn(anon.post(f'{self.URL}{job}/cancel/').status_code, (401, 403))
+
+    def test_does_not_log_question_or_answer(self):
+        import requests as requests_lib
+        self.routes.update({('POST', ''): {'exc': requests_lib.ConnectionError()}})
+        with self.assertLogs('api.x_agent_client', level='WARNING') as logs:
+            self._ask('비밀스러운 질문 숫자')
+        joined = '\n'.join(logs.output)
+        self.assertNotIn('비밀스러운', joined)
+        self.assertNotIn('x-token', joined)
