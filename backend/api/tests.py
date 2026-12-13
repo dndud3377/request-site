@@ -17276,6 +17276,49 @@ class PopybaraAgentTest(TestCase):
         self.assertEqual(r.json()['mode'], 'llm')
         self.assertEqual(r.json()['answer'], '답')
 
+    # claude 수정 (2026-12-13): agent_only(채팅창에서 AI 분석을 고름) — X 가 받지 못하면 LLM 을 부르지 않고 agent_failed
+    def test_agent_only_accept_failure_returns_agent_failed_without_llm(self):
+        from unittest import mock
+        import requests as requests_lib
+        cases = {
+            'connect_error': {('POST', ''): {'exc': requests_lib.ConnectionError()}},
+            'timeout': {('POST', ''): {'exc': requests_lib.Timeout()}},
+            'http_500': {('POST', ''): {'status_code': 500, 'body': {}}},
+            'prompt_fail': {('POST', f'/{self.SID}/prompt'): {'status_code': 503, 'body': {}}},
+        }
+        for name, routes in cases.items():
+            with self.subTest(name):
+                self.calls.clear()
+                self.routes = {k: v for k, v in self.routes.items() if isinstance(k, str)}
+                self.routes.update(routes)
+                with mock.patch('api.llm_client.requests.post') as llm:
+                    r = self._ask('숫자 확인', agent_only=True)
+                self.assertEqual(r.status_code, 200)
+                self.assertEqual(r.json(), {'mode': 'agent_failed'})
+                llm.assert_not_called()
+
+    def test_agent_only_not_configured_returns_agent_failed_without_llm(self):
+        from unittest import mock
+        with self.settings(X_BASE_URL=''), mock.patch('api.llm_client.requests.post') as llm:
+            r = self._ask('숫자 확인', agent_only=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r.json(), {'mode': 'agent_failed'})
+        llm.assert_not_called()
+
+    def test_agent_only_accepted_returns_job(self):
+        r = self._ask('숫자 확인', agent_only=True)
+        self.assertEqual(r.json()['mode'], 'agent')
+        self.assertTrue(r.json()['job'])
+
+    def test_skip_agent_wins_over_agent_only(self):
+        from unittest import mock
+        with mock.patch('api.llm_client.requests.post') as llm:
+            llm.return_value = mock.Mock(status_code=200)
+            llm.return_value.json.return_value = {'choices': [{'message': {'content': '답'}}]}
+            r = self._ask('숫자 확인', skip_agent=True, agent_only=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(r.json()['mode'], 'llm')
+
     def test_not_configured_when_project_dir_empty(self):
         with self.settings(X_PROJECT_DIR=''):
             r = self._ask('숫자 확인')
