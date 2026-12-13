@@ -501,7 +501,8 @@ const Step4: React.FC<Step4Props> = ({
               {bbRows.map((row, idx) => {
                 const ssMismatch = row.ss !== row.bb_ss;
                 return (
-                <tr key={row.id} className={bbChecked.has(row.id) ? 'row-checked' : ''}>
+                // claude 수정 (2026-12-13): 포피바라 답의 [#번호] 이동 버튼이 이 행을 찾도록 행 id 를 단다
+                <tr key={row.id} data-popy-row={row.id} className={bbChecked.has(row.id) ? 'row-checked' : ''}>
                   <td style={{ textAlign: 'center' }}>
                     <input type="checkbox" checked={bbChecked.has(row.id)} onChange={() => handleBbCheckToggle(row.id)} />
                   </td>

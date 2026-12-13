@@ -124,8 +124,8 @@ export interface PopybaraAskParams {
   // claude 수정 (2026-12-11): X 에이전트를 건너뛰고 LLM 으로 바로 답받기(X 실패·사용자 중단 후)
   /** true 면 X 에이전트를 건너뛰고 사내 LLM 으로 답한다. */
   skip_agent?: boolean;
-  // claude 수정 (2026-12-13): 채팅창에서 AI 분석을 고르면 X 로만 답받는다 — X 가 받지 못하면 LLM 대신 agent_failed
-  /** true 면 X 에이전트로만 답한다(X 가 없거나 접수에 실패하면 `{mode: 'agent_failed'}`). */
+  // claude 수정 (2026-12-13): 질문은 늘 X 먼저 — X 접수에 실패하면 LLM 대신 agent_failed(서버에 X 가 없으면 바로 LLM)
+  /** true 면 X 접수에 실패했을 때 LLM 으로 넘기지 않고 `{mode: 'agent_failed'}` 를 받는다. */
   agent_only?: boolean;
   // claude 수정 (2026-12-11): 포피바라 5단계 — 채팅 기억·화면 오류·열람 의뢰서를 LLM 근거로 함께 보낸다
   /** 이번 채팅의 이전 질문·답(오래된 것부터). 새 채팅이면 빈 배열. */
@@ -134,6 +134,21 @@ export interface PopybaraAskParams {
   error_messages?: string[];
   /** 결재 현황에서 열어 둔 의뢰서 id(서버가 볼 권한을 확인한 뒤 결재 상태를 요약한다). */
   document_id?: number;
+  // claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 입력값 글·검토 여부·과거 반려 당시 의뢰서용 칸 이름표
+  /** 의뢰서 화면의 작성 중 의뢰서 글('[#번호] 단계 · 칸 이름: 값' 줄, 사람 정보 제외). */
+  form_text?: string;
+  /** true 면 상신 전 검토 — 서버가 과거 사람 반려 이력을 함께 보내 반려될 수 있는 부분을 짚게 한다. */
+  review?: boolean;
+  /** 검토 때 과거 반려 당시 의뢰서를 같은 칸 이름으로 바꾸는 이름표. */
+  field_labels?: PopybaraFieldLabels;
+}
+
+/** 칸 이름표 — 의뢰 상세(detail)와 J-ayer·O-ayer·뼈찜 표 열마다 {키: 화면 이름}. */
+export interface PopybaraFieldLabels {
+  detail: Record<string, string>;
+  jayer: Record<string, string>;
+  oayer: Record<string, string>;
+  bb: Record<string, string>;
 }
 
 /** 채팅 기록 한 줄 — 사용자 질문(user) 또는 포피바라 답(assistant). */
@@ -176,7 +191,7 @@ export interface PopybaraAgentFailed {
 
 export type PopybaraAskResponse = PopybaraLlmResponse | PopybaraAgentAccepted | PopybaraAgentFailed;
 
-/** X 작업 조회 결과 — running: 분석 중 / done: 답 / fallback: 실패·빈 답·구현 노출(LLM 으로 다시 묻는다). */
+/** X 작업 조회 결과 — running: 분석 중 / done: 답 / fallback: 실패·빈 답·구현 노출(화면이 LLM 으로 분석할지 묻는다). */
 export type PopybaraJobStatus =
   | { status: 'running' }
   | { status: 'done'; answer: string; source: 'agent' }
@@ -184,12 +199,6 @@ export type PopybaraJobStatus =
 
 export interface PopybaraCancelResponse {
   interrupted: boolean;
-}
-
-// claude 수정 (2026-12-11): 채팅창 X/LLM 선택 — 서버에 X 에이전트가 설정돼 있는지
-/** GET /popybara/config/ 응답 */
-export interface PopybaraConfig {
-  agent_available: boolean;
 }
 
 export interface DuplicateCheckParams {

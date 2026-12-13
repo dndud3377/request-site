@@ -35,7 +35,6 @@ import {
   RoutePreviewResponse,
   PopybaraAskParams,
   PopybaraCancelResponse,
-  PopybaraConfig,
   PopybaraJobStatus,
   PopybaraAskResponse,
   UserGroup,
@@ -1002,14 +1001,7 @@ const cancelPopybaraJob = async (job: string) => {
   return { data };
 };
 
-// claude 수정 (2026-12-11): 채팅창 X/LLM 선택 — X 사용 가능 여부 조회
-const getPopybaraConfig = async () => {
-  const data = await get<PopybaraConfig>('/popybara/config/');
-  return { data };
-};
-
 export const popybaraAPI = {
-  config: getPopybaraConfig,
   ask: askPopybara,
   job: getPopybaraJob,
   cancel: cancelPopybaraJob,

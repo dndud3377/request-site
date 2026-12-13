@@ -44,7 +44,8 @@ export const DRAG_THRESHOLD_PX = 4;
 /** 옮긴 포피바라가 화면 가장자리에서 떨어지는 최소 간격. */
 export const VIEWPORT_MARGIN_PX = 8;
 
-/** 화면별 인사말 키(i18n request.popy.page_intro_<키>)이자 질문 API 에 보내는 화면 이름(nav.<키>). */
+// claude 수정 (2026-12-13): 화면별 인사말(page_intro_*)을 없애 화면 키는 질문 API 의 화면 이름(nav.<키>)에만 쓴다
+/** 질문 API 에 보내는 화면 이름(nav.<키>)의 키. */
 export const POPYBARA_PAGE_KEYS = [
   'home', 'request', 'approval', 'change_status', 'history', 'voc', 'permissions', 'guide', 'address_book',
 ] as const;
@@ -79,3 +80,12 @@ export const ROUTE_PREVIEW_DETAIL_FIELDS = [
 
 export type PopybaraMood = 'idle' | 'happy' | 'warn' | 'think' | 'look';
 export type PopybaraTone = 'info' | 'ok' | 'warn' | 'err' | 'me' | 'event';
+
+// claude 수정 (2026-12-13): 상신 전 검토·[#번호] 이동
+/**
+ * 의뢰서 화면에서 검토를 맡기는 문장 — '검토'(+ '좀') 뒤에 해 줘·부탁·맡겨·봐 줘·요청·시작 같은 부탁 말이 오면 검토로 본다.
+ * '검토자'·'검토중' 같은 말은 걸리지 않는다.
+ */
+export const POPYBARA_REVIEW_REQUEST_PATTERN = /검토\s*(?:좀\s*)?(?:해\s*(?:줘|주|봐|볼)|부탁|맡|봐\s*(?:줘|주)|요청|시작)/;
+/** 답에서 의뢰서 칸·행을 가리키는 [#번호]. 첫 묶음이 번호다. */
+export const POPYBARA_TARGET_REF_PATTERN = /\[#(\d+)\]/;

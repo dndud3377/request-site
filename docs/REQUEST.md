@@ -323,6 +323,111 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 변경 (2026-12-13 — 포피바라: 답변 방식 고르기 제거·실패 시 [LLM으로 분석], 화면·단계 안내 제거, 작성 중 의뢰서 원인 분석, 상신 전 검토)
+
+- **배경(사용자 의도)**: ① 사용자가 X/LLM 을 고르지 않게 한다 — 늘 AI 분석(X)으로 먼저 찾고, 실패하면 알리면서 LLM 으로 분석할지 묻는다.
+  ② 화면·단계를 옮길 때마다 하던 설명을 없앤다. ③ 의뢰서를 쓰다 막히면 그 자리에서 물어 지금 입력 내용 기준으로 원인을 듣는다.
+  ④ 마지막 작성 단계에서 포피바라가 검토를 권하고, 맡기면 반려될 수 있는 부분을 짚어 작성자가 고치게 한다.
+- **결정(사용자)**:
+  1. 보내는 입력값: **입력값 전체, 사람 정보 제외**(PRODUCT 담당자·통보처·후결자·합의자·합의자 없음 사유·작성자·변경한 사람·이미지 경로 제외).
+  2. 검토 근거: **설명서·가이드 + 과거 반려 의견**. 과거 반려는 **목적·제품과 상관없이** 최근 이력을 그대로 보고, **사람이 낸 반려만** 쓴다(자동반려·System R 제외).
+  3. 화면 안내: **메뉴 소개(`page_intro_*`)와 단계 안내(`step_intro_*`·작성 단계 수·빈 필수 칸) 둘 다 제거**. 홈 첫 인사, STEP1 필수 칸을 다 채운 순간 알림,
+     요청 목적 변경 예고, 검증 오류 목록은 그대로 둔다.
+  4. 서버에 X 가 없으면 묻지 않고 바로 LLM 으로 답한다.
+  5. 검토 시작: [검토 맡기기] 버튼 + 채팅 문장("검토해 줘" 등) 둘 다.
+  6. 의뢰서 화면의 **모든 질문**에 작성 중 입력값을 붙인다.
+  7. 포피바라는 입력값을 **받기만** 하고 답에 옮기지 않는다 — X 답변 유출 검사(`POPYBARA_CODE_LEAK_PATTERNS`·`_popybara_leaks_secret`)는 **그대로**.
+     대신 답은 값 대신 `[#번호]`·단계·칸·행 이름으로 가리킨다.
+  8. 가이드 기능 키는 추가하지 않는다.
+  9. 검토 뒤 반려될 만한 항목은 **그 항목으로 바로 가는 버튼**을 단다(원인 분석 답에도 같이 적용).
+- **대신하는 이전 결정**:
+  - 2026-12-11 '한 채팅에 답변 방식 하나'(`modeLocked`)·'X/LLM 선택'(토글·`agent_available` 확인) → 토글 없음. 질문은 늘 `agent_only: true`.
+  - 2026-12-13 '`agent_only` + X 미설정 → `agent_failed`' → X 미설정이면 `agent_only` 여도 **바로 LLM**. X 접수 실패·작업 fallback·조회 실패만 `agent_failed` 안내.
+    같은 날 '보안 보강 ②'(발견 ⑤)로 `X_API_KEY` 도 X 설정 조건이 되어, **`X_BASE_URL`·`X_PROJECT_DIR`·`X_API_KEY` 중 하나라도 비면 바로 LLM** 으로 답한다.
+    그 절의 수동 검증 1("'AI 분석'을 고를 수 없어야 한다")은 답변 방식 토글이 있던 때 기준이다 — 지금은 토글이 없고, 키를 비우면 질문이 실패 안내 없이 'LLM 답변'으로 오면 정상.
+  - 2026-12-11 '실패 시 [새 채팅]에서 LLM 을 고르라는 안내' → 실패 말풍선의 **[LLM으로 분석]** 버튼(`request.popy.ask_llm`).
+  - 2026-12-11 5단계 '의뢰서 입력값·단계 이름·요청 목적 이름은 X 에 보내지 않는다' → 의뢰서 화면에서는 입력값 글(`form_text`)을 X·LLM 모두에 보낸다(사람 정보 제외).
+  - 2026-12-10 '단계 안내'·2026-12-11 '화면 소개' → 제거.
+  - `GET /api/popybara/config/` 는 남겨 두지만 **화면은 더 부르지 않는다**(프론트 `popybaraAPI.config`·`PopybaraConfig` 타입 삭제).
+- **화면 동작**(`components/Popybara/Popybara.tsx`):
+  - 질문 입력칸 위의 [AI 분석 | LLM] 토글과 설명 줄을 없앴다. 질문은 `agent_only: true` 로 보낸다.
+  - AI 분석이 답하지 못하면(접수 실패 `agent_failed`, 작업 `fallback`, 결과 조회 실패) "AI 분석이 답하지 못했어요. LLM으로 분석해 볼까요?"(`request.popy.agent_failed`) +
+    **[LLM으로 분석]**. 누르면 같은 질문을 `skip_agent: true`(`agent_only` 없음)로 다시 묻고, 그 답은 'LLM 답변' 배지로 보인다.
+    다시 물어도 질문은 채팅 기록에 **한 번만** 남는다(같은 `history` 를 보낸다).
+  - 화면·단계를 옮겨도 소개 말풍선을 쌓지 않는다. 홈 첫 인사(그날 처음)는 그대로.
+  - STEP1 필수 칸을 다 채운 순간의 "필수 칸을 모두 채웠어요! '다음'을 눌러 주세요."(`required_done`)는 **1단계가 마지막 단계(ADI CD 변경)면 띄우지 않는다**
+    ('다음'이 없고 검토 권유가 대신한다 — 2026-12-13 화면 확인 중 발견 → 사용자 결정 1번).
+  - **상신 전 검토 권유**: 그 요청 목적의 마지막 작성 단계(`lastStep` — 일반 5, Only MAP 2 등)에 들어오면 한 번
+    "마지막 단계예요! 상신하기 전에 제게 검토를 맡겨 보세요…"(`review_invite`) + **[검토 맡기기]**(`review_button`).
+    마지막 단계를 떠났다 돌아오면 다시 권한다. StrictMode 이중 실행에도 한 번만 말한다.
+    [검토 맡기기] → "상신하기 전에 이 의뢰서를 검토해 주세요."(`review_question`)를 질문으로 보낸다.
+  - 의뢰서 화면에서 채팅 문장이 `POPYBARA_REVIEW_REQUEST_PATTERN`(검토 해줘/해 주세요/해봐/부탁/맡/봐줘/요청/시작)에 맞으면 검토로 보낸다.
+    "검토자는 누구예요?" 같은 질문은 일반 질문이다. 의뢰서 밖 화면에서는 검토로 보내지 않는다.
+  - **[#번호] 바로가기**: 답에 `[#번호]`가 있으면 그 자리를 "→ {칸·행 이름} 바로가기"(`go_to_item`) 버튼으로 바꾼다(`.popy-goto`). 보낸 입력값 글에 없는 번호는 글자 그대로 둔다.
+    버튼을 누르면 의뢰서 화면(`pages/RequestPage/index.tsx` `goToPopybaraTarget`)이
+    1) 그 단계로 간다 — 앞 단계는 바로, **뒤 단계는 '다음'과 같은 검사(`goToStep`)를 거친다**(검사에 걸리면 이동하지 않고 기존 오류 안내가 나온다),
+    2) O-ayer 단계면 행은 '표' 탭, 칸은 '정보' 탭을 연다,
+    3) 행은 `data-popy-row="<행 id>"`(J·O·뼈찜 표의 `tr`), 칸은 화면 칸 이름 글자로 시작하는 라벨(`label`·`.form-label`)의 묶음 상자(`[data-error-box]`·`.form-group`)를 찾아
+       가운데로 스크롤하고 깜빡인다(행 `row-auto-change-flash`, 칸 `field-error-flash`, 1.6초). 못 찾으면 그 단계 맨 위로 스크롤한다.
+- **입력값 글**(`components/Popybara/formSnapshot.ts` `buildPopybaraFormSnapshot`):
+  - 줄 형식 `[#번호] STEP{단계} {단계 이름} · {칸 이름}: {값 또는 (빈칸)}`, 표 행은 `[#번호] STEP{단계} · {표} N행: 열=값, …`(빈 열 생략).
+  - 대상 칸은 STEP1 의뢰 상세(요청 목적·라인·조리법·PARTID·공정 ID·고객·모델·고객 요구·기타 목적·변경 목적 메모·흐름도·참조 요청서·ADI CD),
+    STEP2 MAP 정보(MAP 목적·원본·PRODC·MAP 값·EA·MSHOT·숫자 확인·Map Option·FINAL), STEP3 Validation System, STEP4 Partial Shot·TB/VTLV.
+    J·O 행은 `sortOrder` 순, 뼈찜 행은 표 순서.
+  - **그 요청 목적의 마지막 작성 단계까지만** 넣는다. HTML 은 글자만, 글자 목록은 이어 붙이고, 값 하나는 300자까지.
+  - **행 목록 칸**(흐름도·ADI CD 변경전/변경후·TB/VTLV)은 `1행: 위치=…, 제품 이름=…, Step=시작 ~ 끝 / 2행: …` 처럼
+    **화면 열 이름=값**으로 보낸다(`popybaraItemsText`, 칸 하나 1,500자). 값이 하나도 없는 행은 빼고(행 번호는 화면 순서 그대로),
+    남은 행이 없으면 `(빈칸)`. 내부 행 id·영문 키는 보내지 않는다. ADI CD 는 `STEPSEQ`·`STEP 설명`·`미등록=O`,
+    TB/VTLV 는 `SD 선택`·`TARGET`·`비고=X … Y … 사용 여부 …`. i18n `request.popy.item_no`("{{no}}행").
+    - 배경(2026-12-13 화면 확인 중 발견 → 사용자 결정 1번): 처음에는 이 칸들을 JSON 그대로 보내 빈 행도 값이 있는 것처럼 보였고,
+      `step_id` 같은 영문 키가 X 답에 옮겨지면 기존 유출 검사(snake_case)에 걸려 답이 막힐 수 있었다.
+  - 번호 → 이동 대상(단계 + 칸 이름 또는 행 id)은 **브라우저에만** 둔다. 서버에는 글과 칸 이름표(`field_labels`)만 간다.
+- **API** `POST /api/popybara/ask/` 본문 추가(`views.py` `popybara_ask`):
+  - `form_text`(문자열, 최대 2만 자 — 넘으면 자름, 문자열이 아니면 무시): 작성 중 입력값 글. 있으면 X 지시문·LLM 마지막 user 메시지에
+    `POPYBARA_FORM_INSTRUCTION`(원인 → 고치는 법, `[#번호]`로 가리키기, 값 옮기지 않기) + `[작성 중인 의뢰서]` 블록을 붙인다.
+  - `review`(bool, `form_text` 가 있을 때만 유효): 상신 전 검토. `POPYBARA_REVIEW_INSTRUCTION`("`[#번호]` 단계·칸 이름 — 반려될 수 있는 이유 — 고치는 법" 목록) +
+    `[과거 반려 이력]` 블록을 붙이고, 설명서 검색어에 `반려 재상신 자동반려 검증 오류` 를 더한다.
+  - `field_labels`(`{detail, jayer, oayer, bb}` 각각 `{필드 키: 화면 이름}`, 최대 300개·이름 60자, 다른 묶음·문자열 아닌 값은 버림):
+    과거 반려 당시 의뢰서(`RejectionSnapshot.additional_notes`)를 같은 칸 이름 글로 바꾸는 데만 쓴다. 이름표에 없는 키와 사람 정보 키
+    (`post_approvers`·`sales_agreers`·`sales_agreer_none_reason`)는 넣지 않는다.
+  - **과거 반려 선택**(`_popybara_past_rejections`): 반려 이력 화면과 같은 조회 범위(`RejectionSnapshotViewSet.get_queryset` — 해외 PL 은 해외 문서만)에서
+    `rejected_agent='RS'`·`layer_drift_detected`·의견이 `[자동반려]`/`[System R 반려]` 로 시작·빈 의견을 빼고, 최근 반려 순으로 **30건**.
+    건마다 `반려 N — 반려 단계: … / 요청 목적: …`, `반려 사유:`(500자), `당시 의뢰서:`(2,000자). 블록 합 3만 자. 반려자·작성자 이름은 넣지 않는다.
+    하나도 없으면 "참고할 과거 반려 이력이 없다."
+  - X 가 설정돼 있지 않으면 `agent_only` 여도 LLM 으로 답한다(`{mode:'llm'}`). X 접수 실패 + `agent_only` 면 `{mode:'agent_failed'}`(이전과 같음).
+  - X 지시문 = `POPYBARA_AGENT_INSTRUCTION` + 위 블록들 + `질문: …`. LLM 메시지 = system → 채팅 기록 → 마지막 user(`[설명서]`·`[가이드]`·`[지금 상황]`·위 블록들·`질문:`).
+- **i18n**(ko/en 동시): 추가 `request.popy.ask_llm`·`review_invite`·`review_button`·`review_question`·`go_to_item`·`row_label`·`form_empty`,
+  `item_no`, 변경 `agent_failed`, 삭제 `step_intro_1~5`·`purpose_scope_full`·`purpose_scope_short`·`missing_required`·`page_intro_*`(8개)·`mode_label`·`mode_agent`·`mode_llm`·
+  `mode_agent_desc`·`mode_llm_desc`·`mode_agent_unavailable`·`mode_locked`. (가이드 투어의 `step_intro` 는 다른 키라 그대로)
+- **설명서**(`backend/api/popybara_knowledge.md`): '포피바라 소개' 항목에 3줄, 새 항목 '작성 중 막힐 때·상신 전 검토'. 고친 뒤 backend 재시작 필요.
+- **파일**: 백엔드 `api/views.py`, `api/tests.py`(`PopybaraFormReviewTest` 10건 추가, `PopybaraAgentTest` 1건 교체), `api/popybara_knowledge.md` /
+  프론트 `components/Popybara/Popybara.tsx`·`PopybaraProvider.tsx`(`getFormSnapshot`·`goToFormTarget`)·`constants.ts`·`formSnapshot.ts`(신규)·`formSnapshot.test.ts`(신규 6건)·
+  `Popybara.test.tsx`, `pages/RequestPage/index.tsx`·`Step2.tsx`·`Step3.tsx`·`Step4.tsx`(`data-popy-row`), `api/client.ts`, `types/index.ts`
+  (`PopybaraAskParams.form_text·review·field_labels`, `PopybaraFieldLabels`, `PopybaraConfig` 삭제), `styles/global.css`(`.popy-goto` 추가, `.popy-mode*` 삭제),
+  `locales/ko.json`·`en.json`. 설정·환경변수·마이그레이션 변경 없음.
+- **알려진 한계**:
+  - X 답은 유출 검사를 그대로 받는다. 답이 입력값(예: 긴 영문·숫자 조합 PARTID, 대문자 밑줄 이름)을 옮기면 `format` 검사에 걸려 답 대신
+    'AI 분석이 답하지 못했어요' + [LLM으로 분석]이 나올 수 있다(LLM 답은 이 검사를 받지 않는다).
+  - 검토 때 다른 사람 문서의 과거 반려 사유·당시 의뢰서 내용(사람 정보 제외)이 X·LLM 에 간다. 화면에서 반려 이력을 볼 수 있는 범위 안이다.
+  - 칸 찾기는 화면 라벨 글자 기준이다. 라벨 문구가 바뀌거나 같은 글자로 시작하는 칸이 앞에 있으면 다른 칸·단계 맨 위로 갈 수 있다.
+  - 뒤 단계 바로가기는 '다음' 검사를 통과해야 이동한다(일부러 검사를 건너뛰지 않는다).
+  - X 지시문이 입력값·반려 이력만큼 길어진다(최대 약 5만 자 + 지시문). X 가 긴 지시문을 받는 한도는 **확인하지 못했다**.
+  - 검토 결과는 참고용이며, 자동 검증·결재 판단을 대신하지 않는다.
+- **수동 검증**(`http://localhost:10011`):
+  1. 아무 메뉴 → 포피바라 말풍선 펼치기 → 입력칸 위에 [AI 분석 | LLM] 토글·설명 줄이 **없으면** 정상.
+     메뉴를 옮겨도 '…화면이에요' 소개 말풍선이 쌓이지 않으면 정상(홈 첫 인사는 그날 처음만).
+  2. 의뢰서 작성 → '다음'으로 단계를 옮긴다 → '…단계예요'·'아직 비어 있는 필수 칸' 말풍선이 나오지 않으면 정상.
+  3. X 가 설정된 서버에서 X 를 끈 상태(닿지 않는 주소) → 질문 → "AI 분석이 답하지 못했어요. LLM으로 분석해 볼까요?" + [LLM으로 분석] →
+     누르면 'LLM 답변' 배지로 답이 오면 정상. X 가 설정되지 않은 서버에서는 실패 안내 없이 바로 'LLM 답변'으로 오면 정상.
+  4. 일반 의뢰서를 5단계(뼈찜)까지 작성 → 5단계에 들어서자 "마지막 단계예요! … 검토를 맡겨 보세요" + [검토 맡기기] → 누르면
+     질문 "상신하기 전에 이 의뢰서를 검토해 주세요." 아래에 반려될 수 있는 항목 목록과 "→ … 바로가기" 버튼이 보이면 정상.
+     Only MAP 이면 2단계(MAP 정보)에서 권유가 나오면 정상. 4단계로 돌아갔다 5단계로 오면 다시 권하면 정상.
+  5. 5단계에서 채팅에 "검토해 줘" → 4번과 같은 검토 답이면 정상. "검토자는 누구예요?" → 일반 답(검토 목록 아님)이면 정상.
+  6. 4·5번 답의 "→ 라인 바로가기" 같은 버튼 → 1단계로 가서 그 칸이 가운데에 보이고 빨갛게 잠깐 깜빡이면 정상.
+     "→ J-ayer 정보 N행 바로가기" → 3단계 표의 그 행이 깜빡이면 정상. O-ayer 칸(예: Partial Shot) → 4단계 '정보' 탭이 열리면 정상.
+  7. 1단계에서 라인을 비운 채 "다음이 안 돼요. 왜 그래요?" → 라인이 비어 있다는 원인·고치는 법과 바로가기 버튼이 오면 정상.
+  - 실패 신호: 토글이 남아 있음 / 단계마다 안내가 쌓임 / [LLM으로 분석]을 눌러도 답이 없음 / 바로가기 버튼이 `[#3]` 글자로 남음 / 답에 작성자 이름이 나옴.
+
 ### 보안 보강 (2026-12-13 ② — 포피바라 취약점 분석 남은 발견 정리: 코드 유출 검사 보강·SECRET_KEY 기동 차단·X_API_KEY 필수화·결정 기록)
 
 - **배경(사용자 의도)**: 같은 날 앞 절(발견 ①)에 이어, 취약점 분석의 남은 발견을 모두 "조치됨" 또는 "결정·기록됨" 상태로 만든다.
