@@ -837,6 +837,7 @@
       "review_question": "Please review this request before I submit it.",
       "go_to_item": "→ Go to {{label}}",
       "row_label": "{{table}} row {{no}}",
+      "item_no": "row {{no}}",
       "form_empty": "(empty)"
     }
   },
