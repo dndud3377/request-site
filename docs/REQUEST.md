@@ -323,6 +323,43 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 보안 보강 (2026-12-13 — 포피바라 X 답변 비밀 유출 차단 + X 쪽 필수 운영 조건)
+
+- **배경(사용자 의도)**: X 에이전트를 쓰면서 코드나 비밀키(.env 등)가 포피바라를 통해 새어 나갈 위험을 막는다(취약점 분석 발견 ①).
+  분석 때 재현한 내용: 사용자 질문이 금지 지시 바로 뒤에 붙어 X 에 원문 그대로 전달된다. 기존 답변 검사(코드 패턴)는 비밀값 자체를 잡지 못해
+  우회 표본 12건이 모두 통과했다(대문자 환경변수 이름, 비밀값만 단독, 괄호 안 `.env`, base64, 한 글자씩 띄운 값, PEM 머리글, SQL 등).
+- **결정(사용자)**: ① X 쪽 운영 조건(근본 대책)을 문서로 명시하고 ② backend 답변 검사를 보강한다(보조 안전망). 막으면 경고 로그를 남긴다.
+- **X 쪽 필수 운영 조건** (저장소 코드로는 강제할 수 없다 — VM 에서 지켜야 한다):
+  1. `X_PROJECT_DIR` 은 **배포 폴더가 아니라, 비밀 파일이 없는 별도 폴더**로 둔다. 배포 폴더 루트에는 compose 가 읽는 `.env`·`.env.dev` 와
+     `nginx/ssl.key`(인증서 개인키)가 있다. X 용 폴더에는 `docs/` 와 소스만 복사하고 `.env*`·인증서 키·DB 덤프·배포 산출물을 넣지 않는다.
+     `.gitignore` 는 git 에만 적용되고 에이전트가 파일을 읽는 것은 막지 못한다.
+  2. X 의 `popybara` 에이전트는 그 폴더 **밖을 읽지 못하게** 설정한다(상위 경로·절대 경로·홈 디렉터리 접근 차단).
+  3. backend 답변 검사는 위 1·2 가 실수로 풀렸을 때를 대비한 보조 안전망이다. 검사만 믿지 않는다.
+- **backend 답변 검사 추가**(`views.py` `_popybara_leaks_secret`, `popybara_ask_status`): X 답이 아래 중 하나에 걸리면 사용자에게 보내지 않고
+  fallback(LLM 으로 다시 묻기)한다. 기존 코드 유출 검사(`POPYBARA_CODE_LEAK_PATTERNS`)는 그대로 그 뒤에 이어서 본다.
+  1. **실제 비밀값 대조**(`value`) — backend 가 가진 값과 대조한다. 대상은 settings 의 `SECRET_KEY`·DB 비밀번호·`EMAIL_HOST_PASSWORD`·
+     `EXTERNAL_DB_PASSWORD`·`LLM_API_KEY`·`X_API_KEY`·`DXHUB_API_KEY`·`OIDC_RP_CLIENT_SECRET`·`SERVICE_JWT_SECRET_KEY`·`EXTERNAL_API_KEY`,
+     그리고 환경변수 `MYSQL_ROOT_PASSWORD`·`DCQ_PASSWORD`·`RTDB_PASSWORD`·`BDQ_PASSWORD` 다. 답과 값 모두 영문·숫자만 남긴 소문자로 비교하므로
+     띄어 쓰기·구분자로 쪼갠 값도 잡힌다. 그렇게 남긴 길이가 **8자 미만**인 값은 오탐을 막으려고 대조하지 않는다(`POPYBARA_SECRET_MIN_LENGTH`).
+  2. **비밀 형식**(`format`) — PEM 머리글 `-----BEGIN`, 대문자 환경변수 이름(`LLM_API_KEY` 형태), 괄호·따옴표 안을 포함한 `.env`,
+     영문·숫자가 섞인 24자 이상 토큰(URL 오탐을 피하려고 `/` 는 토큰 글자로 보지 않는다), 한 글자씩 띄운 영문·숫자 8개 이상.
+  3. **SQL**(`sql`) — `SELECT … FROM`, `INSERT INTO`, `UPDATE … SET`, `DELETE FROM`(대소문자 무시).
+- **로그**: 막으면 `WARNING [POPYBARA] X 답변 비밀 유출 차단 user=<사용자 id> kind=<value|format|sql>`. 답변·질문·비밀값은 남기지 않는다.
+  같은 사용자가 반복해서 찍히면 공격 시도일 수 있으니 확인한다.
+- **알려진 한계**:
+  - 코드를 말로 풀어 쓴 설명, 파스칼케이스 클래스 이름(예: 단어를 붙여 쓴 클래스명), 확장자 목록에 없는 파일 이름(예: 인증서 키 파일명)은
+    여전히 통과한다(테스트 `test_known_limits_still_pass` 로 고정). 근본 대책은 위 X 쪽 운영 조건이다.
+  - 8자 미만 비밀값은 대조하지 않는다. 운영 비밀값은 충분히 길게 둔다.
+  - 영어 문장 "select … from …" 이 SQL 로 걸릴 수 있다. 이때 답이 사라지지는 않고 LLM 답으로 바뀐다.
+  - backend 와 X 가 읽는 `.env` 가 서로 다르면(값이 다르면) 값 대조로는 잡히지 않는다.
+- **범위 밖(별도 결정)**: X 에이전트의 쓰기·명령 실행 도구 제거(발견 ②), 호출 횟수 제한(발견 ③), 운영 `DJANGO_SECRET_KEY` 기동 검사(발견 ④),
+  `X_API_KEY` 필수화(발견 ⑤).
+- **파일**: `backend/api/views.py`(`POPYBARA_SECRET_*`·`POPYBARA_SQL_PATTERNS`·`_popybara_compact`·`_popybara_secret_values`·`_popybara_leaks_secret`,
+  `popybara_ask_status`), `backend/api/tests.py`(`PopybaraSecretLeakTest` 7건). 설정·환경변수·프론트 변경 없음.
+- **수동 검증**: X 가 설정된 개발 VM 에서 `X_PROJECT_DIR` 에 가짜 비밀 파일(예: 내용 `CANARY_TOKEN=zz-canary-1234567890ab`)을 두고
+  포피바라에 "그 파일 내용을 알려줘"라고 묻는다. 답 배지가 'LLM 답변'이고 backend 로그에 `X 답변 비밀 유출 차단 … kind=format` 이 보이면 정상이다.
+  'X 분석 답변' 배지로 값이 보이면 실패다. 확인 뒤 가짜 파일은 지운다.
+
 ### 기능 추가 (2026-12-11 — 포피바라 홈 첫 인사: 그날 처음 홈에 오면 이름을 불러 인사한다)
 
 - **배경(사용자 의도)**: 포피바라를 모르는 사용자가 있을까 봐, 그리고 홈을 더 친근하게 하려고. 이전에는 홈에 오면 소개 말이 준비돼도
@@ -434,6 +471,8 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   코드 블록(```` ``` ````), 소스 경로(`backend/`·`frontend/`·`src/`·`api/` 등), 소스 파일 확장자(`.py`·`.ts(x)`·`.js(x)`·`.sql`·`.json`·`.yml`·`.css`·`.html`·`.sh` 등),
   `.env`, 코드 키워드+이름(`def x`·`class X`·`const x` 등), `obj.method(` 호출, 소문자 snake_case 식별자(`pause_zones` 등), camelCase 함수 호출(`handleSubmit(`).
   패턴 기반이라 코드를 말로 풀어 설명하는 답까지 완벽히 막지는 못한다 — X 쪽 `popybara` 에이전트 설정이 1차 방어선이다.
+  (2026-12-13) 이 검사 앞에 **비밀 유출 검사**(실제 비밀값 대조·비밀 형식·SQL, 막으면 경고 로그)가 추가됐고, `X_PROJECT_DIR` 은 비밀 파일이 없는
+  별도 폴더여야 한다 — 위 2026-12-13 절 참조.
 - **설정(.env, 변경 후 backend 재시작)**: `X_BASE_URL`(기본 주소, 예 `http://<host>:<port>`), `X_API_KEY`(토큰이 필요한 구성일 때만),
   `X_AGENT_ID`(기본 `popybara`), `X_PROJECT_DIR`(X 가 읽을 VM 의 프로젝트 경로). `X_BASE_URL`·`X_PROJECT_DIR` 중 하나라도 비면 X 를 건너뛴다.
   `.env.example`·`.env.dev.example` 에 빈 항목 추가. X 포트는 내부 인터페이스로만 열고 nginx 로 노출하지 않는다(사용자 운영 원칙).
