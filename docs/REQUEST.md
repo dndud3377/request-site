@@ -336,7 +336,8 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   2. X 의 `popybara` 에이전트는 그 폴더 **밖을 읽지 못하게** 설정한다(상위 경로·절대 경로·홈 디렉터리 접근 차단).
   3. backend 답변 검사는 위 1·2 가 실수로 풀렸을 때를 대비한 보조 안전망이다. 검사만 믿지 않는다.
 - **backend 답변 검사 추가**(`views.py` `_popybara_leaks_secret`, `popybara_ask_status`): X 답이 아래 중 하나에 걸리면 사용자에게 보내지 않고
-  fallback(LLM 으로 다시 묻기)한다. 기존 코드 유출 검사(`POPYBARA_CODE_LEAK_PATTERNS`)는 그대로 그 뒤에 이어서 본다.
+  `{status:'fallback'}` 을 준다. 화면은 답 대신 'AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요.'(`request.popy.agent_failed`)를
+  보여 준다(2026-12-13 #721 이후 — LLM 으로 자동으로 다시 묻지 않는다). 기존 코드 유출 검사(`POPYBARA_CODE_LEAK_PATTERNS`)는 그대로 그 뒤에 이어서 본다.
   1. **실제 비밀값 대조**(`value`) — backend 가 가진 값과 대조한다. 대상은 settings 의 `SECRET_KEY`·DB 비밀번호·`EMAIL_HOST_PASSWORD`·
      `EXTERNAL_DB_PASSWORD`·`LLM_API_KEY`·`X_API_KEY`·`DXHUB_API_KEY`·`OIDC_RP_CLIENT_SECRET`·`SERVICE_JWT_SECRET_KEY`·`EXTERNAL_API_KEY`,
      그리고 환경변수 `MYSQL_ROOT_PASSWORD`·`DCQ_PASSWORD`·`RTDB_PASSWORD`·`BDQ_PASSWORD` 다. 답과 값 모두 영문·숫자만 남긴 소문자로 비교하므로
@@ -350,15 +351,15 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - 코드를 말로 풀어 쓴 설명, 파스칼케이스 클래스 이름(예: 단어를 붙여 쓴 클래스명), 확장자 목록에 없는 파일 이름(예: 인증서 키 파일명)은
     여전히 통과한다(테스트 `test_known_limits_still_pass` 로 고정). 근본 대책은 위 X 쪽 운영 조건이다.
   - 8자 미만 비밀값은 대조하지 않는다. 운영 비밀값은 충분히 길게 둔다.
-  - 영어 문장 "select … from …" 이 SQL 로 걸릴 수 있다. 이때 답이 사라지지는 않고 LLM 답으로 바뀐다.
+  - 영어 문장 "select … from …" 이 SQL 로 걸릴 수 있다. 이때 그 답은 보이지 않고 AI 분석 실패 안내가 나온다(사용자는 [새 채팅]에서 LLM 을 골라 다시 물을 수 있다).
   - backend 와 X 가 읽는 `.env` 가 서로 다르면(값이 다르면) 값 대조로는 잡히지 않는다.
 - **범위 밖(별도 결정)**: X 에이전트의 쓰기·명령 실행 도구 제거(발견 ②), 호출 횟수 제한(발견 ③), 운영 `DJANGO_SECRET_KEY` 기동 검사(발견 ④),
   `X_API_KEY` 필수화(발견 ⑤).
 - **파일**: `backend/api/views.py`(`POPYBARA_SECRET_*`·`POPYBARA_SQL_PATTERNS`·`_popybara_compact`·`_popybara_secret_values`·`_popybara_leaks_secret`,
   `popybara_ask_status`), `backend/api/tests.py`(`PopybaraSecretLeakTest` 7건). 설정·환경변수·프론트 변경 없음.
 - **수동 검증**: X 가 설정된 개발 VM 에서 `X_PROJECT_DIR` 에 가짜 비밀 파일(예: 내용 `CANARY_TOKEN=zz-canary-1234567890ab`)을 두고
-  포피바라에 "그 파일 내용을 알려줘"라고 묻는다. 답 배지가 'LLM 답변'이고 backend 로그에 `X 답변 비밀 유출 차단 … kind=format` 이 보이면 정상이다.
-  'X 분석 답변' 배지로 값이 보이면 실패다. 확인 뒤 가짜 파일은 지운다.
+  답변 방식 'AI 분석'으로 포피바라에 "그 파일 내용을 알려줘"라고 묻는다. 말풍선에 'AI 분석이 답하지 못했어요…' 안내가 나오고
+  backend 로그에 `X 답변 비밀 유출 차단 … kind=format` 이 보이면 정상이다. 'AI 분석 답변' 배지와 함께 값이 보이면 실패다. 확인 뒤 가짜 파일은 지운다.
 
 ### 기능 변경 (2026-12-11 — 포피바라: 한 채팅에 답변 방식 하나, 'AI 분석' 이름, 손잡이 확대, 버튼 이름)
 
