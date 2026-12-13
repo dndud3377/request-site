@@ -375,6 +375,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   };
 
   const llmReply = (data: PopybaraAskResponse): NewMessage => {
+    // claude 수정 (2026-12-13): X 접수 실패(agent_failed)도 LLM 답이 아니다 — AI 분석 실패 안내로 보인다
+    if (data.mode === 'agent_failed') return { tone: 'err', text: t('request.popy.agent_failed') };
     if (data.mode === 'agent') return { tone: 'err', text: t('request.popy.guide_error') };
     const hits: GuideHit[] = data.guides.map((g) => ({
       id: g.id, title: g.title, snippet: g.snippet, featureKey: g.feature_key,
@@ -445,7 +447,8 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       history: [...chatRef.current],
       ...(errorMessages.length > 0 ? { error_messages: errorMessages } : {}),
       ...(approvalDocId !== null ? { document_id: approvalDocId } : {}),
-      ...(answerMode === 'llm' ? { skip_agent: true } : {}),
+      // claude 수정 (2026-12-13): AI 분석을 고른 채팅은 X 로만 묻는다(X 가 받지 못해도 서버가 LLM 으로 넘기지 않는다)
+      ...(answerMode === 'llm' ? { skip_agent: true } : { agent_only: true }),
     };
     chatRef.current.push({ role: 'user', content: q });
     modeLockedRef.current = true;
@@ -462,8 +465,9 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
         pollAgent(turn, res.data.job, Date.now());
         return;
       }
+      // claude 수정 (2026-12-13): agent_failed 응답에는 history_trimmed 가 없어 LLM 응답일 때만 본다
       appendReply(turn, llmReply(res.data));
-      if (res.data.history_trimmed) appendReply(turn, { tone: 'event', text: t('request.popy.chat_trimmed') }, false);
+      if (res.data.mode === 'llm' && res.data.history_trimmed) appendReply(turn, { tone: 'event', text: t('request.popy.chat_trimmed') }, false);
     } catch {
       appendReply(turn, { tone: 'err', text: t('request.popy.guide_error') });
     }
