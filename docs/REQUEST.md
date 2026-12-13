@@ -323,6 +323,61 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 기능 변경 (2026-12-11 — 포피바라: 한 채팅에 답변 방식 하나, 'AI 분석' 이름, 손잡이 확대, 버튼 이름)
+
+- **한 채팅에 답변 방식 하나**(`Popybara.tsx` `modeLocked`): 첫 질문을 보내면 고른 방식이 그 채팅에 고정된다. 고르지 않은 쪽 버튼이 꺼지고
+  설명 줄에 "답변 방식은 [새 채팅]에서 바꿀 수 있어요."(`request.popy.mode_locked`). 답을 기다리는 도중에도 바꿀 수 없다.
+  [새 채팅]을 누르면 풀리고, 마지막에 고른 방식이 남는다(기본값으로 돌아가지 않음).
+- **AI 분석 실패 시 LLM 으로 넘기지 않는다**(사용자 결정 — 이전 "X 실패 → 자동 LLM" 을 대신함): X 작업이 `fallback` 이거나 결과 조회가 실패하면
+  "AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요."(`request.popy.agent_failed`, 오류 말풍선)를 보인다. i18n `agent_fallback` 삭제, 프론트 `askLlm` 삭제.
+  - **접수 순간 실패도 막음(2026-12-13, 사용자 결정)**: 이전에는 질문 **접수 순간** X 가 실패하면(`x_agent_client.start` 의 `XAgentError`)
+    서버가 같은 요청 안에서 LLM 경로로 답해, AI 분석으로 고정한 채팅에도 LLM 경로의 답이 나왔다(닿지 않는 X 주소로 재현).
+    이제 화면은 AI 분석 채팅의 질문에 `agent_only: true` 를 보내고, 서버(`views.py` `popybara_ask`)는 X 가 설정돼 있지 않거나 접수에 실패하면
+    LLM 을 부르지 않고 `{mode: 'agent_failed'}`(`POPYBARA_MODE_AGENT_FAILED`)를 준다 → 화면은 같은 "AI 분석이 답하지 못했어요…" 안내.
+    `skip_agent` 가 함께 오면 `skip_agent` 가 이긴다(LLM). `agent_only` 없이 오는 요청(예: 예전 화면)은 이전처럼 LLM 으로 넘긴다.
+    서버 X 사용 가능 여부 확인(`config`)이 실패해 AI 분석을 고른 채 X 가 없는 서버에 물어도 같은 안내가 나온다(이전: LLM 이 대신 답함).
+    테스트: `PopybaraAgentTest` 4건(접수 실패 4가지·미설정·접수 성공·skip_agent 우선), 프론트 2건(agent_only 전송·agent_failed 안내).
+    수동 검증: X 서버를 끈(닿지 않는) 환경에서 [AI 분석]으로 질문 → LLM 답 없이 "AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요." 면 정상.
+- **화면 이름 'X 분석' → 'AI 분석'**: `mode_agent`·`mode_agent_desc`·`mode_agent_unavailable`·`source_agent`('AI 분석 답변'). en 'AI analysis'.
+  내부 코드·API·설정 이름(X_BASE_URL 등)은 그대로다. 이 문서의 이전 이력에 적힌 'X 분석'·'X 에이전트'는 당시 기록이라 고치지 않는다.
+- **버튼 이름**: [접기] → [채팅 접기], [숨기기] → [포피바라 숨기기](`request.popy.collapse`·`hide`, en 'Collapse chat'·'Hide Popybara').
+- **크기 조절 손잡이**: 16px → 28px, 사선 줄무늬, 마우스를 올리면 진해진다(`global.css` `.popy-resize`).
+- **파일**: `components/Popybara/Popybara.tsx`, `Popybara.test.tsx`(4건 추가·2건 교체·이름 갱신), `styles/global.css`, `locales/ko.json`·`en.json`. 백엔드 변경 없음.
+- **수동 검증**: 포피바라 말풍선 → 버튼이 [새 채팅]·[채팅 접기]·[포피바라 숨기기], 토글이 [AI 분석 | LLM], 왼쪽 위에 줄무늬 손잡이가 보이면 정상.
+  [LLM] → 질문 → [AI 분석]이 흐려져 눌리지 않고 "답변 방식은 [새 채팅]에서 바꿀 수 있어요." 가 보이면 정상. [새 채팅] → 다시 고를 수 있고 LLM 이 골라져 있으면 정상.
+
+### 기능 변경 (2026-12-11 — 포피바라 채팅창 다듬기: X/LLM 선택, 대화 쌓기, 크기 조절, 오래 걸림 안내)
+
+- **배경(사용자 의도)**: 사용자가 답을 받는 방법(X 분석·LLM)이 무엇인지 알고 고르게 한다. [대화 기록] 버튼 대신 대화를 스크롤로 본다.
+  채팅창이 작아 자유롭게 키운다. 답이 늦으면 사과 안내를 띄운다.
+- **X/LLM 선택**(`Popybara.tsx`): 질문 입력칸 위에 [X 분석 | LLM] 토글(`request.popy.mode_*`)과 고른 방식 설명 한 줄.
+  - 기본은 **X 분석**. 고른 값은 기억하지 않는다(새로고침하면 X).
+  - LLM 을 고르면 처음부터 `skip_agent: true` 로 묻는다. X 를 골랐는데 X 가 실패하면 지금처럼 자동으로 LLM 이 답한다.
+  - **[그만 기다리고 LLM으로 바로 답 받기] 버튼은 없앴다**(사용자 결정). 분석 중에는 경과 시간만 보인다. i18n `agent_switch_to_llm` 삭제.
+  - 서버에 X 가 없으면 X 칸을 끄고 LLM 을 고르며 "지금은 X 분석을 쓸 수 없어요." 를 보인다. 확인 API 가 실패하면 X 를 그대로 둔다(서버가 LLM 으로 넘긴다).
+- **API** `GET /api/popybara/config/` → `{agent_available}` — `x_agent_client.is_configured()`(X_BASE_URL·X_PROJECT_DIR 모두 있음). 설정값 자체는 내보내지 않는다. 로그인 필요.
+  (`views.py` `popybara_config`, `urls.py`, `tests.py` `PopybaraConfigTest` 4건, 프론트 `popybaraAPI.config`·`PopybaraConfig` 타입)
+- **대화 쌓기**: [대화 기록] 버튼·보기를 없앴다(i18n `history`·`now`, CSS `.popy-msgs.hist` 삭제). 화면 소개·단계 안내·오류 안내·질문·답이
+  지워지지 않고 아래로 쌓여 스크롤로 본다(새 말이 오면 맨 아래로). [새 채팅]을 누르면 모두 비운다.
+  - 이전에는 화면을 옮기면 기다리던 답을 버렸으나, 이제는 다른 화면으로 가도 답이 이어서 쌓인다. 새 질문을 하면 앞 질문의 답 기다리기는 그만둔다(이전과 같음).
+  - 개발 모드(StrictMode)에서 effect 가 두 번 돌면 같은 안내가 두 번 쌓이므로, 마지막으로 안내한 화면·단계를 기억해 거른다
+    (`lastIntroPageRef`·`lastStepKeyRef` — 홈 첫 인사의 `greetingHomeRef` 를 대신함).
+- **크기 조절**(`usePopybaraResize.ts` 신설): 말풍선 왼쪽 위 모서리 손잡이를 끌어 폭·대화 영역 높이를 바꾼다. 캐릭터 쪽(오른쪽 아래)은 그대로, 왼쪽 위로 늘어난다
+  (옮겨 둔 위젯도 오른쪽 아래 끝을 붙잡는다). 가장 작은 크기는 기본 크기(폭 380px, 대화 높이 min(360px, 화면 44%)), 가장 큰 크기는 화면 안.
+  키운 크기는 localStorage `popybara_size`(`{width, height}`)에 기억한다(브라우저별).
+- **오래 걸림 안내**: 질문 후 10초(`POPYBARA_SLOW_NOTICE_MS`)가 지나도 답이 없으면 "오래 걸려서 죄송해요. 금방 찾아드릴게요"(`request.popy.slow_sorry`)를
+  띄운다. X 분석·LLM 모두 해당하며, 답이 오면 사라진다.
+- **가이드 기능 키**: 추가하지 않음(사용자 결정).
+- **파일**: 백엔드 `api/views.py`·`urls.py`·`tests.py` / 프론트 `components/Popybara/Popybara.tsx`·`usePopybaraResize.ts`(신규)·`constants.ts`·`Popybara.test.tsx`
+  (11건 추가·3건 수정·1건 교체), `api/client.ts`, `types/index.ts`, `styles/global.css`, `locales/ko.json`·`en.json`.
+- **수동 검증**(`http://localhost:10011`):
+  1. 아무 화면 → 포피바라 말풍선을 펼친다 → [대화 기록] 버튼이 없고 입력칸 위에 [X 분석 | LLM] 토글과 설명 한 줄이 보이면 정상(기본 X 분석).
+  2. [LLM] → 질문 → 'X 분석 중' 표시 없이 'LLM 답변' 배지로 답하면 정상. [X 분석] → 질문 → 분석 중(N초)만 보이고 'LLM으로 바로 답 받기' 버튼이 없으면 정상.
+  3. 질문 후 다른 메뉴로 이동 → 앞 질문·답 아래에 새 화면 소개가 쌓이고 위로 스크롤하면 앞 대화가 보이면 정상.
+  4. 답이 10초 넘게 걸리면 "오래 걸려서 죄송해요. 금방 찾아드릴게요" 가 보이고, 답이 오면 사라지면 정상.
+  5. 말풍선 왼쪽 위 모서리를 왼쪽 위로 끈다 → 채팅창이 커지고 캐릭터는 제자리. 새로고침 후 펼쳐도 큰 크기면 정상. 기본보다 작게는 줄지 않아야 정상.
+  6. 서버에 X(`X_BASE_URL`·`X_PROJECT_DIR`)가 없는 환경 → [X 분석]이 흐리게 꺼지고 "지금은 X 분석을 쓸 수 없어요." 가 보이면 정상.
+
 ### 기능 추가 (2026-12-11 — 포피바라 홈 첫 인사: 그날 처음 홈에 오면 이름을 불러 인사한다)
 
 - **배경(사용자 의도)**: 포피바라를 모르는 사용자가 있을까 봐, 그리고 홈을 더 친근하게 하려고. 이전에는 홈에 오면 소개 말이 준비돼도

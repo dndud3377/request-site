@@ -124,6 +124,9 @@ export interface PopybaraAskParams {
   // claude 수정 (2026-12-11): X 에이전트를 건너뛰고 LLM 으로 바로 답받기(X 실패·사용자 중단 후)
   /** true 면 X 에이전트를 건너뛰고 사내 LLM 으로 답한다. */
   skip_agent?: boolean;
+  // claude 수정 (2026-12-13): 채팅창에서 AI 분석을 고르면 X 로만 답받는다 — X 가 받지 못하면 LLM 대신 agent_failed
+  /** true 면 X 에이전트로만 답한다(X 가 없거나 접수에 실패하면 `{mode: 'agent_failed'}`). */
+  agent_only?: boolean;
   // claude 수정 (2026-12-11): 포피바라 5단계 — 채팅 기억·화면 오류·열람 의뢰서를 LLM 근거로 함께 보낸다
   /** 이번 채팅의 이전 질문·답(오래된 것부터). 새 채팅이면 빈 배열. */
   history?: PopybaraChatTurn[];
@@ -166,7 +169,12 @@ export interface PopybaraAgentAccepted {
   job: string;
 }
 
-export type PopybaraAskResponse = PopybaraLlmResponse | PopybaraAgentAccepted;
+// claude 수정 (2026-12-13): agent_only 질문을 X 가 받지 못함(LLM 으로 넘기지 않음)
+export interface PopybaraAgentFailed {
+  mode: 'agent_failed';
+}
+
+export type PopybaraAskResponse = PopybaraLlmResponse | PopybaraAgentAccepted | PopybaraAgentFailed;
 
 /** X 작업 조회 결과 — running: 분석 중 / done: 답 / fallback: 실패·빈 답·구현 노출(LLM 으로 다시 묻는다). */
 export type PopybaraJobStatus =
@@ -176,6 +184,12 @@ export type PopybaraJobStatus =
 
 export interface PopybaraCancelResponse {
   interrupted: boolean;
+}
+
+// claude 수정 (2026-12-11): 채팅창 X/LLM 선택 — 서버에 X 에이전트가 설정돼 있는지
+/** GET /popybara/config/ 응답 */
+export interface PopybaraConfig {
+  agent_available: boolean;
 }
 
 export interface DuplicateCheckParams {

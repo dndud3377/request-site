@@ -26,6 +26,19 @@ export const CHEER_DURATION_MS = 1600;
 export const POPYBARA_JOB_POLL_MS = 2000;
 export const MS_PER_SECOND = 1000;
 
+// claude 수정 (2026-12-11): 답을 오래 기다리면 사과 안내를 띄운다
+/** 질문한 뒤 이만큼 지나도 답이 없으면 '오래 걸려서 죄송해요' 안내를 띄운다. */
+export const POPYBARA_SLOW_NOTICE_MS = 10000;
+
+// claude 수정 (2026-12-11): 채팅창 크기 조절 — 기본 크기(global.css .popy-buddy 폭·.popy-msgs 최대 높이와 같은 값)가 가장 작은 크기
+/** 채팅창(위젯 전체) 기본 폭이자 가장 작은 폭. */
+export const POPYBARA_MIN_WIDTH_PX = 380;
+/** 대화 영역 기본 최대 높이(px)·화면 높이 비율 — 둘 중 작은 값이 가장 작은 높이. */
+export const POPYBARA_MIN_MSGS_HEIGHT_PX = 360;
+export const POPYBARA_MIN_MSGS_HEIGHT_VH_RATIO = 0.44;
+/** 키운 채팅창 크기를 기억하는 localStorage 키(브라우저별, JSON {width, height}). */
+export const POPYBARA_SIZE_STORAGE_KEY = 'popybara_size';
+
 /** 이만큼 넘게 끌어야 드래그로 본다(그보다 짧으면 클릭 — 말풍선 펼치기). */
 export const DRAG_THRESHOLD_PX = 4;
 /** 옮긴 포피바라가 화면 가장자리에서 떨어지는 최소 간격. */
