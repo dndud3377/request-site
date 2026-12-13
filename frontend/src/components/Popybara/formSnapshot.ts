@@ -2,6 +2,7 @@
 // 번호마다 화면 이동 대상(단계·칸 이름 또는 표 행)을 기억한다. 답에 나온 [#번호]를 이동 버튼으로 바꿀 때 쓴다.
 import type { TFunction } from 'i18next';
 import { BbTableRow, DetailFormState, JayerRow, OayerRow, PopybaraFieldLabels } from '../../types';
+import { ADI_CD_STEP_DESC_LABEL, ADI_CD_STEP_ID_LABEL } from '../../pages/RequestPage/constants';
 
 /** 답의 [#번호] 가 가리키는 화면 위치 — 의뢰 상세 칸(단계 + 화면의 칸 이름) 또는 표 행(단계 + 행 id). */
 export type PopybaraFormTarget =
@@ -37,6 +38,15 @@ export interface PopybaraFormSource {
   lastStep: number;
 }
 
+type Translate = (key: string) => string;
+
+// claude 수정 (2026-12-13): 목록 칸(흐름도·ADI CD 표·TB/VTLV)은 JSON 대신 화면 열 이름=값으로 보낸다 — 내부 id·영문 키를 빼고 빈 행은 버린다(사용자 결정)
+/** 목록 칸의 한 열 — 화면 열 이름과 그 행에서 값을 꺼내는 법. */
+export interface ItemColumn {
+  label: (tr: Translate) => string;
+  value: (item: Record<string, unknown>, tr: Translate) => unknown;
+}
+
 interface DetailFieldSpec {
   key: keyof DetailFormState;
   step: number;
@@ -44,6 +54,8 @@ interface DetailFieldSpec {
   labelKey: string;
   /** 이름 앞에 붙일 묶음 이름 i18n 키(예: 지역·Map Option). */
   prefixKey?: string;
+  /** 행 목록 칸이면 행마다 보낼 열. 없으면 값 하나로 본다. */
+  items?: ItemColumn[];
 }
 
 interface ColumnSpec {
@@ -57,10 +69,50 @@ const STEP_JAYER = 3;
 const STEP_OAYER = 4;
 const STEP_BB = 5;
 const VALUE_MAX_LENGTH = 300;
+/** 행 목록 칸 하나의 글 최대 길이. */
+const ITEMS_MAX_LENGTH = 1500;
 const MAP_OPTION_PREFIX = 'request.map_option_title';
 const TBVTLV_PREFIX = 'request.tbvtlv';
 const ADI_CD_PREFIX = 'request.adi_cd_section_title';
 const PRODC_REGIONS = ['top', 'middle', 'bottom'] as const;
+
+const byKey = (labelKey: string, key: string): ItemColumn => ({ label: (tr) => tr(labelKey), value: (item) => item[key] });
+const FLOW_CHART_ITEMS: ItemColumn[] = [
+  byKey('request.flow_line', 'location'),
+  byKey('request.flow_partid', 'product_name'),
+  byKey('request.flow_process_id', 'process_id'),
+  {
+    label: (tr) => tr('request.flow_progress_layer'),
+    value: (item) => [item.step_from, item.step_to].filter((v) => typeof v === 'string' && v.trim()).join(' ~ '),
+  },
+];
+const ADI_CD_ITEMS: ItemColumn[] = [
+  { label: () => ADI_CD_STEP_ID_LABEL, value: (item) => item.step_id },
+  { label: () => ADI_CD_STEP_DESC_LABEL, value: (item) => item.step_desc },
+  { label: (tr) => tr('request.adi_cd_unregistered'), value: (item) => (item.unregistered === true ? 'O' : '') },
+];
+const TBVTLV_NOTE_COLUMNS: Array<[string, string]> = [
+  ['request.tbvtlv_x', 'x'], ['request.tbvtlv_y', 'y'], ['request.tbvtlv_used', 'used'],
+];
+const TBVTLV_ITEMS: ItemColumn[] = [
+  byKey('request.tbvtlv_sd_select', 'sds'),
+  byKey('request.tbvtlv_target', 'target'),
+  {
+    label: (tr) => tr('request.tbvtlv_note'),
+    value: (item, tr) => {
+      const rows = Array.isArray(item.noteRows) ? (item.noteRows as Array<Record<string, unknown>>) : [];
+      const fromRows = rows
+        .map((r) => TBVTLV_NOTE_COLUMNS
+          .map(([labelKey, key]) => [tr(labelKey), popybaraValueText(r[key])])
+          .filter(([, v]) => v)
+          .map(([l, v]) => `${l} ${v}`)
+          .join(' '))
+        .filter(Boolean)
+        .join(' / ');
+      return fromRows || item.note;
+    },
+  },
+];
 
 // 사람 정보 칸(PRODUCT 담당자·통보처·후결자·합의자·변경한 사람)과 이미지 경로는 넣지 않는다(사용자 결정 — 작성자 등 사람 정보 제외).
 const DETAIL_FIELDS: DetailFieldSpec[] = [
@@ -74,10 +126,10 @@ const DETAIL_FIELDS: DetailFieldSpec[] = [
   { key: 'customer_requirement', step: STEP_DETAIL, labelKey: 'request.customer_requirement' },
   { key: 'other_purpose', step: STEP_DETAIL, labelKey: 'request.other_purpose' },
   { key: 'change_purpose_note', step: STEP_DETAIL, labelKey: 'request.change_purpose_note' },
-  { key: 'flow_chart', step: STEP_DETAIL, labelKey: 'request.flow_chart' },
+  { key: 'flow_chart', step: STEP_DETAIL, labelKey: 'request.flow_chart', items: FLOW_CHART_ITEMS },
   { key: 'merge_ref_doc_label', step: STEP_DETAIL, labelKey: 'request.merge_ref_doc' },
-  { key: 'adi_cd_before', step: STEP_DETAIL, labelKey: 'request.adi_cd_before', prefixKey: ADI_CD_PREFIX },
-  { key: 'adi_cd_after', step: STEP_DETAIL, labelKey: 'request.adi_cd_after', prefixKey: ADI_CD_PREFIX },
+  { key: 'adi_cd_before', step: STEP_DETAIL, labelKey: 'request.adi_cd_before', prefixKey: ADI_CD_PREFIX, items: ADI_CD_ITEMS },
+  { key: 'adi_cd_after', step: STEP_DETAIL, labelKey: 'request.adi_cd_after', prefixKey: ADI_CD_PREFIX, items: ADI_CD_ITEMS },
   { key: 'map_type', step: STEP_MAP, labelKey: 'request.map_type' },
   { key: 'source_line', step: STEP_MAP, labelKey: 'request.source_line' },
   { key: 'source_partid', step: STEP_MAP, labelKey: 'request.source_partid_selection' },
@@ -127,7 +179,7 @@ const DETAIL_FIELDS: DetailFieldSpec[] = [
   { key: 'validation_system', step: STEP_JAYER, labelKey: 'request.validation_system' },
   { key: 'partial_shot', step: STEP_OAYER, labelKey: 'request.partial_shot' },
   { key: 'tbvtlv_thickness', step: STEP_OAYER, labelKey: 'request.tbvtlv_thickness', prefixKey: TBVTLV_PREFIX },
-  { key: 'tbvtlv_entries', step: STEP_OAYER, labelKey: 'request.tbvtlv_entries_label', prefixKey: TBVTLV_PREFIX },
+  { key: 'tbvtlv_entries', step: STEP_OAYER, labelKey: 'request.tbvtlv_entries_label', prefixKey: TBVTLV_PREFIX, items: TBVTLV_ITEMS },
 ];
 
 const LAYER_COLUMNS: ColumnSpec[] = [
@@ -180,9 +232,29 @@ export function popybaraValueText(value: unknown): string {
   return text.slice(0, VALUE_MAX_LENGTH);
 }
 
+/**
+ * 행 목록 칸을 "1행: 열=값, … / 2행: …" 글로 바꾼다. 값이 하나도 없는 행은 빼고(번호는 화면 행 순서 그대로), 남은 행이 없으면 ''.
+ */
+export function popybaraItemsText(value: unknown, columns: ItemColumn[], tr: Translate, itemLabel: (no: number) => string): string {
+  if (!Array.isArray(value)) return popybaraValueText(value);
+  return value
+    .map((raw, idx) => {
+      const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+      const parts = columns
+        .map((c) => [c.label(tr), popybaraValueText(c.value(item, tr))])
+        .filter(([, v]) => v)
+        .map(([l, v]) => `${l}=${v}`);
+      return parts.length ? `${itemLabel(idx + 1)}: ${parts.join(', ')}` : '';
+    })
+    .filter(Boolean)
+    .join(' / ')
+    .slice(0, ITEMS_MAX_LENGTH);
+}
+
 /** 작성 중 의뢰서를 번호 붙인 글·이동 대상·칸 이름표로 만든다. 마지막 단계(lastStep)보다 뒤 단계는 넣지 않는다. */
 export function buildPopybaraFormSnapshot(source: PopybaraFormSource, t: TFunction): PopybaraFormSnapshot {
-  const tr = (key: string) => t(key as never) as string;
+  const tr: Translate = (key) => t(key as never) as string;
+  const itemLabel = (no: number) => t('request.popy.item_no', { no }) as string;
   const lastStep = source.lastStep > 0 ? source.lastStep : source.stepLabels.length;
   const stepHead = (step: number) => `STEP${step} ${source.stepLabels[step - 1] ?? ''}`.trim();
   const lines: string[] = [];
@@ -197,7 +269,9 @@ export function buildPopybaraFormSnapshot(source: PopybaraFormSource, t: TFuncti
     fieldLabels.detail[spec.key] = `${stepHead(spec.step)} · ${label}`;
     if (spec.step > lastStep) return;
     no += 1;
-    lines.push(`[#${no}] ${stepHead(spec.step)} · ${label}: ${popybaraValueText(source.detail[spec.key]) || empty}`);
+    const raw = source.detail[spec.key];
+    const valueText = spec.items ? popybaraItemsText(raw, spec.items, tr, itemLabel) : popybaraValueText(raw);
+    lines.push(`[#${no}] ${stepHead(spec.step)} · ${label}: ${valueText || empty}`);
     targets[no] = { kind: 'field', step: spec.step, label, findText };
   });
 
