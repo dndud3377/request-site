@@ -5775,7 +5775,7 @@ def popybara_ask_status(request, job):
     x_agent_client.discard(session_id)
     if not answer:
         return fallback
-    # claude 수정 (2026-12-13): 비밀 유출이 보이면 경고 로그(사용자 id·종류만 — 답변·질문·비밀값은 남기지 않음) 후 LLM 으로 넘긴다
+    # claude 수정 (2026-12-13): 비밀 유출이 보이면 경고 로그(사용자 id·종류만 — 답변·질문·비밀값은 남기지 않음) 후 fallback(화면은 AI 분석 실패 안내)
     secret_kind = _popybara_leaks_secret(answer)
     if secret_kind:
         logging.getLogger(__name__).warning(
