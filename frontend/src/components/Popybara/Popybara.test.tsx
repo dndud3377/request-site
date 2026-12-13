@@ -27,6 +27,7 @@ type AskParams = {
   step_label: string;
   request_purpose: string;
   skip_agent?: boolean;
+  agent_only?: boolean;
   history?: { role: string; content: string }[];
   error_messages?: string[];
   document_id?: number;
@@ -47,10 +48,11 @@ const mockState: {
   configFail: boolean;
   hold: boolean;
   release: (() => void) | null;
+  agentStartFail: boolean;
 } = {
   params: null, calls: [], answer: null, guides: [], fail: false,
   agentJob: null, jobStatuses: [], jobFail: false, jobPolls: 0, cancelled: [], trimmed: false,
-  agentAvailable: true, configFail: false, hold: false, release: null,
+  agentAvailable: true, configFail: false, hold: false, release: null, agentStartFail: false,
 };
 
 // claude 수정 (2026-12-11): 홈 첫 인사 — 전역 Host 가 useAuth 로 로그인 사용자 이름을 읽는다
@@ -71,6 +73,8 @@ jest.mock('../../api/client', () => ({
       mockState.params = params;
       mockState.calls.push(params);
       if (mockState.fail) return Promise.reject(new Error('x'));
+      // claude 수정 (2026-12-13): X 접수 실패 흉내 — agent_only 면 서버가 LLM 대신 agent_failed 를 준다
+      if (mockState.agentStartFail && params.agent_only) return Promise.resolve({ data: { mode: 'agent_failed' } });
       if (mockState.hold) {
         return new Promise((resolve) => {
           mockState.release = () => resolve({
@@ -168,6 +172,7 @@ beforeEach(() => {
   mockState.configFail = false;
   mockState.hold = false;
   mockState.release = null;
+  mockState.agentStartFail = false;
   localStorage.removeItem('popybara_size');
   mockAuth.user = { id: 7, name: '김의뢰' };
   localStorage.removeItem(GREETED_KEY);
@@ -247,7 +252,7 @@ test('LLM 답변이 오면 LLM 답변 표시와 근거 가이드를 보여 주�
   expect(screen.getByText('근거 가이드')).toBeTruthy();
   expect(screen.getByText('숫자 확인 필수')).toBeTruthy();
   expect(screen.queryByText('기준값 이상이면 사진 2장')).toBeNull();
-  expect(mockState.params).toEqual({ question: '숫자 확인은 뭐예요?', step_label: 'MAP 정보', request_purpose: '신규', history: [] });
+  expect(mockState.params).toEqual({ question: '숫자 확인은 뭐예요?', step_label: 'MAP 정보', request_purpose: '신규', history: [], agent_only: true });
 });
 
 test('LLM 답이 없으면 가이드 제목·미리보기와 기능 가이드 열기 버튼을 준다', async () => {
@@ -526,7 +531,7 @@ test('의뢰서 밖에서 질문하면 단계 대신 화면 이름을 보내고,
   flush();
   askQuestion('숫자 확인');
   expect(await screen.findByText('숫자 확인 필수')).toBeTruthy();
-  expect(mockState.params).toEqual({ question: '숫자 확인', step_label: '결재 현황', request_purpose: '', history: [] });
+  expect(mockState.params).toEqual({ question: '숫자 확인', step_label: '결재 현황', request_purpose: '', history: [], agent_only: true });
   expect(screen.queryByRole('button', { name: '가이드 열기' })).toBeNull();
   expect(screen.getByRole('link', { name: '가이드 페이지에서 보기' }).getAttribute('href')).toBe('/guide');
 });
@@ -980,4 +985,34 @@ test('버튼 이름: [채팅 접기]·[포피바라 숨기기]', () => {
   render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   expect(screen.getByRole('button', { name: '채팅 접기' })).toBeTruthy();
   expect(screen.getByRole('button', { name: '포피바라 숨기기' })).toBeTruthy();
+});
+
+// ----- AI 분석 접수 실패(2026-12-13): 서버가 LLM 으로 넘기지 않고 agent_failed 를 준다 -----
+
+test('AI 분석으로 물으면 agent_only 를 보내고, LLM 으로 물으면 skip_agent 만 보낸다', async () => {
+  mockState.answer = '답이에요.';
+  renderPopy();
+  await act(async () => { await Promise.resolve(); });
+  askQuestion('첫 질문');
+  await screen.findByText('답이에요.');
+  expect(mockState.calls[0].agent_only).toBe(true);
+  expect(mockState.calls[0].skip_agent).toBeUndefined();
+  fireEvent.click(screen.getByRole('button', { name: '새 채팅' }));
+  fireEvent.click(modeButton('LLM'));
+  askQuestion('둘째 질문');
+  await waitFor(() => expect(mockState.calls).toHaveLength(2));
+  expect(mockState.calls[1].skip_agent).toBe(true);
+  expect(mockState.calls[1].agent_only).toBeUndefined();
+});
+
+test('AI 분석 접수가 실패하면(agent_failed) LLM 답 없이 새 채팅에서 LLM 을 고르라고 알린다', async () => {
+  mockState.agentStartFail = true;
+  mockState.answer = 'LLM 이 답했어요.';
+  renderPopy();
+  await act(async () => { await Promise.resolve(); });
+  askQuestion('질문');
+  expect(await screen.findByText('AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요.')).toBeTruthy();
+  expect(screen.queryByText('LLM 이 답했어요.')).toBeNull();
+  expect(mockState.calls).toHaveLength(1);
+  expect(screen.queryByText(/오래 걸려서 죄송해요/)).toBeNull();
 });
