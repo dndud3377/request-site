@@ -206,6 +206,15 @@ test('STEP1 필수 칸을 다 채운 순간에는 여전히 알려 준다', () =
   expect(screen.getByText(/필수 칸을 모두 채웠어요/)).toBeTruthy();
 });
 
+test('1단계가 마지막 단계(ADI CD 변경)면 필수 칸을 다 채워도 "다음" 안내를 하지 않고 검토 권유만 남는다', () => {
+  const { rerenderWith } = renderPopy({ missingRequired: ['요청 목적'], lastStep: 1 });
+  flush();
+  rerenderWith({ missingRequired: [] });
+  flush();
+  expect(screen.queryByText(/필수 칸을 모두 채웠어요/)).toBeNull();
+  expect(screen.getByText(/제게 검토를 맡겨 보세요/)).toBeTruthy();
+});
+
 test('결재 경로 미리보기: 구역별 agent 와 빈 구역 "없음"을 보여 준다', () => {
   renderPopy({ requestPurpose: '신규', route: ROUTE });
   expect(screen.getByText('1구역')).toBeTruthy();
