@@ -330,9 +330,14 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   [새 채팅]을 누르면 풀리고, 마지막에 고른 방식이 남는다(기본값으로 돌아가지 않음).
 - **AI 분석 실패 시 LLM 으로 넘기지 않는다**(사용자 결정 — 이전 "X 실패 → 자동 LLM" 을 대신함): X 작업이 `fallback` 이거나 결과 조회가 실패하면
   "AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요."(`request.popy.agent_failed`, 오류 말풍선)를 보인다. i18n `agent_fallback` 삭제, 프론트 `askLlm` 삭제.
-  - ⚠️ **남은 경로(조치 보류 — 사용자 결정 대기)**: 질문 **접수 순간** X 가 실패하면(`x_agent_client.start` 의 `XAgentError`)
-    서버(`views.py` `popybara_ask`)가 같은 요청 안에서 LLM 경로로 답한다. 이때는 AI 분석으로 고정한 채팅에도 LLM 경로의 답이 나온다
-    (2026-12-11 개발 서버에서 닿지 않는 X 주소로 재현).
+  - **접수 순간 실패도 막음(2026-12-13, 사용자 결정)**: 이전에는 질문 **접수 순간** X 가 실패하면(`x_agent_client.start` 의 `XAgentError`)
+    서버가 같은 요청 안에서 LLM 경로로 답해, AI 분석으로 고정한 채팅에도 LLM 경로의 답이 나왔다(닿지 않는 X 주소로 재현).
+    이제 화면은 AI 분석 채팅의 질문에 `agent_only: true` 를 보내고, 서버(`views.py` `popybara_ask`)는 X 가 설정돼 있지 않거나 접수에 실패하면
+    LLM 을 부르지 않고 `{mode: 'agent_failed'}`(`POPYBARA_MODE_AGENT_FAILED`)를 준다 → 화면은 같은 "AI 분석이 답하지 못했어요…" 안내.
+    `skip_agent` 가 함께 오면 `skip_agent` 가 이긴다(LLM). `agent_only` 없이 오는 요청(예: 예전 화면)은 이전처럼 LLM 으로 넘긴다.
+    서버 X 사용 가능 여부 확인(`config`)이 실패해 AI 분석을 고른 채 X 가 없는 서버에 물어도 같은 안내가 나온다(이전: LLM 이 대신 답함).
+    테스트: `PopybaraAgentTest` 4건(접수 실패 4가지·미설정·접수 성공·skip_agent 우선), 프론트 2건(agent_only 전송·agent_failed 안내).
+    수동 검증: X 서버를 끈(닿지 않는) 환경에서 [AI 분석]으로 질문 → LLM 답 없이 "AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요." 면 정상.
 - **화면 이름 'X 분석' → 'AI 분석'**: `mode_agent`·`mode_agent_desc`·`mode_agent_unavailable`·`source_agent`('AI 분석 답변'). en 'AI analysis'.
   내부 코드·API·설정 이름(X_BASE_URL 등)은 그대로다. 이 문서의 이전 이력에 적힌 'X 분석'·'X 에이전트'는 당시 기록이라 고치지 않는다.
 - **버튼 이름**: [접기] → [채팅 접기], [숨기기] → [포피바라 숨기기](`request.popy.collapse`·`hide`, en 'Collapse chat'·'Hide Popybara').
