@@ -94,3 +94,44 @@ test('화면 요소 찾기: 행은 행 id 로, 칸은 칸 이름으로 시작하
   expect(findPopybaraFormTargetElement({ kind: 'row', step: 3, rowId: 'nope', label: '' })).toBeNull();
   expect(findPopybaraFormTargetElement({ kind: 'field', step: 1, label: '없음', findText: '없음' })).toBeNull();
 });
+
+// claude 수정 (2026-12-13): 목록 칸은 JSON 이 아니라 화면 열 이름=값 — 내부 id·영문 키 없음, 빈 행 제외, 다 비면 (빈칸)
+test('흐름도·ADI CD 표는 행마다 "N행: 열=값" 으로 보내고, 빈 행은 빼고, 다 비면 (빈칸)이다', () => {
+  const { text } = build({
+    lastStep: 1,
+    detail: {
+      ...INITIAL_DETAIL,
+      flow_chart: [
+        { id: 'fc-secret-id', location: '', product_name: '', process_id: '', step_from: '', step_to: '' },
+        { id: 'fc-2', location: '라인2', product_name: 'P1', process_id: '', step_from: 'S1', step_to: 'S9' },
+      ],
+      adi_cd_before: [
+        { id: 'adi-1', step_id: '', step_desc: '', unregistered: false },
+        { id: 'adi-2', step_id: '100', step_desc: '설명', unregistered: false },
+        { id: 'adi-3', step_id: '', step_desc: '', unregistered: true },
+      ],
+      adi_cd_after: [{ id: 'adi-4', step_id: '', step_desc: '', unregistered: false }],
+    },
+  });
+  const line = (label: string) => text.split('\n').find((l) => l.includes(`· ${label}:`)) ?? '';
+  expect(line(i18n.t('request.flow_chart'))).toMatch(/: 2행: 위치=라인2, 제품 이름=P1, Step=S1 ~ S9$/);
+  expect(line(`${i18n.t('request.adi_cd_section_title')} ${i18n.t('request.adi_cd_before')}`))
+    .toMatch(/: 2행: STEPSEQ=100, STEP 설명=설명 \/ 3행: 미등록=O$/);
+  expect(line(`${i18n.t('request.adi_cd_section_title')} ${i18n.t('request.adi_cd_after')}`)).toMatch(/: \(빈칸\)$/);
+  expect(text).not.toMatch(/fc-secret-id|adi-\d|"id"|step_id|step_desc|unregistered|\{/);
+});
+
+test('TB/VTLV 목록은 SD·TARGET·비고(X·Y·사용 여부)를 화면 이름으로 보낸다', () => {
+  const { text } = build({
+    detail: {
+      ...INITIAL_DETAIL,
+      tbvtlv_entries: [
+        { sds: ['SD_A', 'SD_B'], target: 'T1', noteRows: [{ id: 'n1', x: '1', y: '2', used: 'O' }] },
+        { sds: [], noteRows: [] },
+      ],
+    },
+  });
+  const line = text.split('\n').find((l) => l.includes(i18n.t('request.tbvtlv_entries_label'))) ?? '';
+  expect(line).toMatch(/: 1행: SD 선택=SD_A, SD_B, TARGET=T1, 비고=X 1 Y 2 사용 여부 O$/);
+  expect(line).not.toContain('noteRows');
+});
