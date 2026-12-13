@@ -252,10 +252,11 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   }, [step, lastStep]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // STEP1 필수 칸을 다 채운 순간 한 번 알려 준다.
+  // claude 수정 (2026-12-13): 1단계가 마지막 단계(ADI CD 변경)면 '다음'이 없으므로 알리지 않는다 — 검토 권유가 대신한다(사용자 결정)
   useEffect(() => {
     const before = prevMissingRef.current;
     prevMissingRef.current = missingCount;
-    if (step === 1 && before > 0 && missingCount === 0) {
+    if (step === 1 && lastStep > 1 && before > 0 && missingCount === 0) {
       say([{ tone: 'ok', text: t('request.popy.required_done') }], { mood: 'happy' });
     }
   }, [missingCount]); // eslint-disable-line react-hooks/exhaustive-deps
