@@ -353,6 +353,8 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
     **[LLM으로 분석]**. 누르면 같은 질문을 `skip_agent: true`(`agent_only` 없음)로 다시 묻고, 그 답은 'LLM 답변' 배지로 보인다.
     다시 물어도 질문은 채팅 기록에 **한 번만** 남는다(같은 `history` 를 보낸다).
   - 화면·단계를 옮겨도 소개 말풍선을 쌓지 않는다. 홈 첫 인사(그날 처음)는 그대로.
+  - STEP1 필수 칸을 다 채운 순간의 "필수 칸을 모두 채웠어요! '다음'을 눌러 주세요."(`required_done`)는 **1단계가 마지막 단계(ADI CD 변경)면 띄우지 않는다**
+    ('다음'이 없고 검토 권유가 대신한다 — 2026-12-13 화면 확인 중 발견 → 사용자 결정 1번).
   - **상신 전 검토 권유**: 그 요청 목적의 마지막 작성 단계(`lastStep` — 일반 5, Only MAP 2 등)에 들어오면 한 번
     "마지막 단계예요! 상신하기 전에 제게 검토를 맡겨 보세요…"(`review_invite`) + **[검토 맡기기]**(`review_button`).
     마지막 단계를 떠났다 돌아오면 다시 권한다. StrictMode 이중 실행에도 한 번만 말한다.
@@ -370,7 +372,13 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - 대상 칸은 STEP1 의뢰 상세(요청 목적·라인·조리법·PARTID·공정 ID·고객·모델·고객 요구·기타 목적·변경 목적 메모·흐름도·참조 요청서·ADI CD),
     STEP2 MAP 정보(MAP 목적·원본·PRODC·MAP 값·EA·MSHOT·숫자 확인·Map Option·FINAL), STEP3 Validation System, STEP4 Partial Shot·TB/VTLV.
     J·O 행은 `sortOrder` 순, 뼈찜 행은 표 순서.
-  - **그 요청 목적의 마지막 작성 단계까지만** 넣는다. HTML 은 글자만, 목록은 이어 붙이고, 값 하나는 300자까지.
+  - **그 요청 목적의 마지막 작성 단계까지만** 넣는다. HTML 은 글자만, 글자 목록은 이어 붙이고, 값 하나는 300자까지.
+  - **행 목록 칸**(흐름도·ADI CD 변경전/변경후·TB/VTLV)은 `1행: 위치=…, 제품 이름=…, Step=시작 ~ 끝 / 2행: …` 처럼
+    **화면 열 이름=값**으로 보낸다(`popybaraItemsText`, 칸 하나 1,500자). 값이 하나도 없는 행은 빼고(행 번호는 화면 순서 그대로),
+    남은 행이 없으면 `(빈칸)`. 내부 행 id·영문 키는 보내지 않는다. ADI CD 는 `STEPSEQ`·`STEP 설명`·`미등록=O`,
+    TB/VTLV 는 `SD 선택`·`TARGET`·`비고=X … Y … 사용 여부 …`. i18n `request.popy.item_no`("{{no}}행").
+    - 배경(2026-12-13 화면 확인 중 발견 → 사용자 결정 1번): 처음에는 이 칸들을 JSON 그대로 보내 빈 행도 값이 있는 것처럼 보였고,
+      `step_id` 같은 영문 키가 X 답에 옮겨지면 기존 유출 검사(snake_case)에 걸려 답이 막힐 수 있었다.
   - 번호 → 이동 대상(단계 + 칸 이름 또는 행 id)은 **브라우저에만** 둔다. 서버에는 글과 칸 이름표(`field_labels`)만 간다.
 - **API** `POST /api/popybara/ask/` 본문 추가(`views.py` `popybara_ask`):
   - `form_text`(문자열, 최대 2만 자 — 넘으면 자름, 문자열이 아니면 무시): 작성 중 입력값 글. 있으면 X 지시문·LLM 마지막 user 메시지에
@@ -387,7 +395,7 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - X 가 설정돼 있지 않으면 `agent_only` 여도 LLM 으로 답한다(`{mode:'llm'}`). X 접수 실패 + `agent_only` 면 `{mode:'agent_failed'}`(이전과 같음).
   - X 지시문 = `POPYBARA_AGENT_INSTRUCTION` + 위 블록들 + `질문: …`. LLM 메시지 = system → 채팅 기록 → 마지막 user(`[설명서]`·`[가이드]`·`[지금 상황]`·위 블록들·`질문:`).
 - **i18n**(ko/en 동시): 추가 `request.popy.ask_llm`·`review_invite`·`review_button`·`review_question`·`go_to_item`·`row_label`·`form_empty`,
-  변경 `agent_failed`, 삭제 `step_intro_1~5`·`purpose_scope_full`·`purpose_scope_short`·`missing_required`·`page_intro_*`(8개)·`mode_label`·`mode_agent`·`mode_llm`·
+  `item_no`, 변경 `agent_failed`, 삭제 `step_intro_1~5`·`purpose_scope_full`·`purpose_scope_short`·`missing_required`·`page_intro_*`(8개)·`mode_label`·`mode_agent`·`mode_llm`·
   `mode_agent_desc`·`mode_llm_desc`·`mode_agent_unavailable`·`mode_locked`. (가이드 투어의 `step_intro` 는 다른 키라 그대로)
 - **설명서**(`backend/api/popybara_knowledge.md`): '포피바라 소개' 항목에 3줄, 새 항목 '작성 중 막힐 때·상신 전 검토'. 고친 뒤 backend 재시작 필요.
 - **파일**: 백엔드 `api/views.py`, `api/tests.py`(`PopybaraFormReviewTest` 10건 추가, `PopybaraAgentTest` 1건 교체), `api/popybara_knowledge.md` /
