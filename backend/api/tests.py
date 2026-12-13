@@ -17597,7 +17597,8 @@ class PopybaraFormReviewTest(TestCase):
         def fake_start(text):
             sent['text'] = text
             return 'ses_form1'
-        with self.settings(X_BASE_URL='http://x.local:9999', X_PROJECT_DIR='/srv/x'), \
+        # claude 수정 (2026-12-13): main 의 X_API_KEY 필수화(#723) 이후 키도 있어야 X 를 쓴다
+        with self.settings(X_BASE_URL='http://x.local:9999', X_PROJECT_DIR='/srv/x', X_API_KEY='x-token'), \
                 mock.patch('api.x_agent_client.start', side_effect=fake_start):
             r = self.client.post(self.URL, {'question': '검토해 줘', 'form_text': self.FORM, 'review': True,
                                             'field_labels': self.LABELS, 'agent_only': True}, format='json')
