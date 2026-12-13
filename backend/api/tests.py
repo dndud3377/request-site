@@ -17456,7 +17456,7 @@ class PopybaraAgentTest(TestCase):
                    X_BASE_URL='http://x.local:9999/', X_API_KEY='x-token', X_AGENT_ID='popybara',
                    X_PROJECT_DIR='/srv/request-site')
 class PopybaraSecretLeakTest(TestCase):
-    """X 가 비밀값·비밀 형식·SQL 을 답하면 사용자에게 보내지 않고 LLM 으로 넘긴다(가짜 X 서버는 PopybaraAgentTest 것을 쓴다)."""
+    """X 가 비밀값·비밀 형식·SQL 을 답하면 사용자에게 보내지 않고 fallback 을 준다(가짜 X 서버는 PopybaraAgentTest 것을 쓴다)."""
 
     URL = PopybaraAgentTest.URL
     SID = PopybaraAgentTest.SID
