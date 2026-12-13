@@ -5360,6 +5360,31 @@ POPYBARA_CODE_LEAK_PATTERNS = [re.compile(p) for p in (
     r'\b[a-z][a-z0-9]*_[a-z0-9_]+\b',                                            # snake_case 식별자(함수·필드 이름)
     r'\b[a-z]+[A-Z]\w*\s*\(',                                                    # camelCase 함수 호출
 )]
+# claude 수정 (2026-12-13): X 답변 비밀 유출 검사 — 실제 비밀값 대조·비밀 형식·SQL(보조 안전망, X_PROJECT_DIR 분리가 근본 대책)
+# 대조할 비밀값: settings 이름 / 코드가 os.environ 에서 바로 읽는 환경변수 이름. DB 비밀번호는 DATABASES 에서 따로 읽는다.
+POPYBARA_SECRET_SETTING_NAMES = (
+    'SECRET_KEY', 'EMAIL_HOST_PASSWORD', 'EXTERNAL_DB_PASSWORD', 'LLM_API_KEY', 'X_API_KEY', 'DXHUB_API_KEY',
+    'OIDC_RP_CLIENT_SECRET', 'SERVICE_JWT_SECRET_KEY', 'EXTERNAL_API_KEY',
+)
+POPYBARA_SECRET_ENV_NAMES = ('MYSQL_ROOT_PASSWORD', 'DCQ_PASSWORD', 'RTDB_PASSWORD', 'BDQ_PASSWORD')
+# 영문·숫자만 남긴 길이가 이보다 짧은 비밀값은 일반 글자와 우연히 겹칠 수 있어 대조하지 않는다.
+POPYBARA_SECRET_MIN_LENGTH = 8
+POPYBARA_SECRET_KIND_VALUE = 'value'
+POPYBARA_SECRET_KIND_FORMAT = 'format'
+POPYBARA_SECRET_KIND_SQL = 'sql'
+POPYBARA_SECRET_FORMAT_PATTERNS = [re.compile(p) for p in (
+    r'-----BEGIN',                                                               # PEM 개인키·인증서 머리글
+    r'(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9](?![A-Za-z0-9_])',       # 대문자 환경변수 이름(LLM_API_KEY)
+    r'(?<![A-Za-z0-9_])\.env(?![A-Za-z0-9_])',                                   # 괄호·따옴표 안을 포함한 .env
+    r'(?<![A-Za-z0-9_+\-])(?=[A-Za-z0-9_+\-]*\d)(?=[A-Za-z0-9_+\-]*[A-Za-z])[A-Za-z0-9_+\-]{24,}',  # 영문·숫자 섞인 24자 이상 토큰('/' 제외 — URL 오탐 방지)
+    r'(?<![A-Za-z0-9])(?:[A-Za-z0-9]\s+){7,}[A-Za-z0-9](?![A-Za-z0-9])',         # 한 글자씩 띄운 영문·숫자 8개 이상
+)]
+POPYBARA_SQL_PATTERNS = [re.compile(p) for p in (
+    r'(?is)(?<![A-Za-z])select(?![A-Za-z]).{1,200}?(?<![A-Za-z])from(?![A-Za-z])',
+    r'(?i)(?<![A-Za-z])insert\s+into(?![A-Za-z])',
+    r'(?is)(?<![A-Za-z])update\s+\S+\s+set(?![A-Za-z])',
+    r'(?i)(?<![A-Za-z])delete\s+from(?![A-Za-z])',
+)]
 
 
 def _popybara_words(question):
@@ -5406,6 +5431,33 @@ def _popybara_find_guides(question):
 def _popybara_leaks_code(answer):
     """X 답변에 코드·파일 경로·함수·필드 이름 같은 구현 내용이 보이는가."""
     return any(p.search(answer) for p in POPYBARA_CODE_LEAK_PATTERNS)
+
+
+def _popybara_compact(text):
+    """영문·숫자만 남기고 소문자로 바꾼다(띄어 쓰기·구분자로 비밀값을 쪼개 우회하는 것을 막는다)."""
+    return re.sub(r'[^0-9a-z]', '', (text or '').lower())
+
+
+def _popybara_secret_values():
+    """대조할 비밀값 목록(영문·숫자만 남긴 소문자, POPYBARA_SECRET_MIN_LENGTH 미만·빈 값 제외)."""
+    raw = [getattr(settings, name, '') for name in POPYBARA_SECRET_SETTING_NAMES]
+    raw.append(settings.DATABASES.get('default', {}).get('PASSWORD', ''))
+    raw.extend(os.environ.get(name, '') for name in POPYBARA_SECRET_ENV_NAMES)
+    values = {_popybara_compact(str(v or '')) for v in raw}
+    return [v for v in values if len(v) >= POPYBARA_SECRET_MIN_LENGTH]
+
+
+# claude 수정 (2026-12-13): X 답변 비밀 유출 검사 — 실제 비밀값 대조 → 비밀 형식 → SQL 순으로 보고 걸린 종류를 돌려준다
+def _popybara_leaks_secret(answer):
+    """X 답변에 비밀값·비밀 형식·SQL 이 보이면 그 종류('value'·'format'·'sql'), 없으면 None."""
+    compact = _popybara_compact(answer)
+    if any(v in compact for v in _popybara_secret_values()):
+        return POPYBARA_SECRET_KIND_VALUE
+    if any(p.search(answer) for p in POPYBARA_SECRET_FORMAT_PATTERNS):
+        return POPYBARA_SECRET_KIND_FORMAT
+    if any(p.search(answer) for p in POPYBARA_SQL_PATTERNS):
+        return POPYBARA_SECRET_KIND_SQL
+    return None
 
 
 def _popybara_load_job(request, job):
@@ -5680,7 +5732,7 @@ def popybara_ask_status(request, job):
     """X 에 접수한 질문의 결과를 돌려준다.
 
     응답 `status`: `running`(분석 중) / `done`(`answer`, `source: 'agent'`) / `fallback`(실패·중단·빈 답·조회 오류·
-    답변에 코드·구현 내용이 보임 — 화면이 `skip_agent` 로 LLM 에 다시 묻는다). 끝난 세션은 X 에서 지운다.
+    답변에 비밀값·비밀 형식·SQL·코드·구현 내용이 보임 — 화면이 `skip_agent` 로 LLM 에 다시 묻는다). 끝난 세션은 X 에서 지운다.
     서명이 틀리거나 만료됐거나 다른 사용자의 작업이면 404.
     """
     session_id = _popybara_load_job(request, job)
@@ -5702,7 +5754,15 @@ def popybara_ask_status(request, job):
     except x_agent_client.XAgentError:
         answer = ''
     x_agent_client.discard(session_id)
-    if not answer or _popybara_leaks_code(answer):
+    if not answer:
+        return fallback
+    # claude 수정 (2026-12-13): 비밀 유출이 보이면 경고 로그(사용자 id·종류만 — 답변·질문·비밀값은 남기지 않음) 후 LLM 으로 넘긴다
+    secret_kind = _popybara_leaks_secret(answer)
+    if secret_kind:
+        logging.getLogger(__name__).warning(
+            '[POPYBARA] X 답변 비밀 유출 차단 user=%s kind=%s', request.user.pk, secret_kind)
+        return fallback
+    if _popybara_leaks_code(answer):
         return fallback
     return Response({'status': POPYBARA_STATUS_DONE, 'answer': answer, 'source': POPYBARA_SOURCE_AGENT})
 
