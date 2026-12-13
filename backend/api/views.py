@@ -5348,6 +5348,8 @@ POPYBARA_STATUS_DONE = 'done'
 POPYBARA_STATUS_FALLBACK = 'fallback'
 POPYBARA_SOURCE_AGENT = 'agent'
 POPYBARA_SOURCE_LLM = 'llm'
+# claude 수정 (2026-12-13): AI 분석(X)만 쓰기로 한 질문을 X 가 받지 못했을 때의 응답 mode — LLM 으로 넘기지 않는다
+POPYBARA_MODE_AGENT_FAILED = 'agent_failed'
 POPYBARA_TRUTHY = ('true', '1')
 # X 답변에 코드·구현 내용이 드러나면 그 답을 버리고 LLM 으로 넘긴다(패턴 기반 — X 쪽 에이전트 설정이 1차 방어선).
 POPYBARA_CODE_LEAK_PATTERNS = [re.compile(p) for p in (
@@ -5613,11 +5615,14 @@ def popybara_ask(request):
     """포피바라 질문 답변 — X 에이전트가 설정돼 있으면 X 에 접수하고, 아니면 설명서·가이드·지금 상황을 근거로 LLM 이 답한다.
 
     본문: `question`(필수, 최대 500자), `step_label`·`request_purpose`(선택, 화면 이름만 — 최대 50자),
-    `skip_agent`(선택 — true 면 X 를 건너뛰고 LLM 으로 답한다: X 실패 후 다시 묻거나 사용자가 기다리기를 그만둘 때),
+    `skip_agent`(선택 — true 면 X 를 건너뛰고 LLM 으로 답한다: 채팅창에서 LLM 을 골랐을 때),
+    `agent_only`(선택 — true 면 X 로만 답한다: X 가 설정돼 있지 않거나 접수에 실패하면 LLM 으로 넘기지 않고
+    `{mode: 'agent_failed'}` 를 준다. 채팅창에서 AI 분석을 골랐을 때, 2026-12-13),
     `history`(선택, 이번 채팅의 이전 질문·답 `[{role: 'user'|'assistant', content}]`),
     `error_messages`(선택, 의뢰서 화면의 최근 검증 오류 문구), `document_id`(선택, 결재 현황에서 열어 둔 의뢰서 id).
     X 접수 성공: `{mode: 'agent', job}` — 화면은 `GET /popybara/ask/<job>/` 로 결과를 기다린다.
-    X 에는 금지 지시와 질문만 보낸다(사용자 결정 2026-12-11). 접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다.
+    X 에는 금지 지시와 질문만 보낸다(사용자 결정 2026-12-11). 접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다
+    — 단 `agent_only` 면 LLM 을 부르지 않고 `{mode: 'agent_failed'}`.
     LLM 에 보내는 것(사용자 결정 2026-12-10·12-11): 질문, 사용자용 설명서 항목, 가이드 글, 화면·단계 이름, 요청 목적 이름,
     채팅 기록(합 3만 자 초과분은 오래된 것부터 뺌), 화면 오류 문구, 열람 의뢰서 결재 상태 요약(이름·라인·제품·작성자 제외).
     코드·스케줄러 쿼리 등 구현 내용은 보내지 않는다.
@@ -5634,6 +5639,8 @@ def popybara_ask(request):
     step_label = str(request.data.get('step_label', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
     purpose = str(request.data.get('request_purpose', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
     skip_agent = str(request.data.get('skip_agent', '')).strip().lower() in POPYBARA_TRUTHY
+    # claude 수정 (2026-12-13): AI 분석(X)만 쓰기로 한 질문은 X 가 없거나 접수에 실패해도 LLM 으로 넘기지 않는다(사용자 결정)
+    agent_only = not skip_agent and str(request.data.get('agent_only', '')).strip().lower() in POPYBARA_TRUTHY
 
     if not skip_agent and x_agent_client.is_configured():
         try:
@@ -5642,6 +5649,8 @@ def popybara_ask(request):
             return Response({'mode': POPYBARA_SOURCE_AGENT, 'job': job})
         except x_agent_client.XAgentError:
             pass
+    if agent_only:
+        return Response({'mode': POPYBARA_MODE_AGENT_FAILED})
 
     # claude 수정 (2026-12-11): 포피바라 5단계 — 설명서·지금 상황·채팅 기록을 근거로 붙이고, 근거가 없어도 LLM 을 부른다
     history, history_trimmed = _popybara_clean_history(request.data.get('history'))
