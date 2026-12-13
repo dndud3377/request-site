@@ -8,7 +8,9 @@ load_dotenv()
 # settings/base.py 기준: config/settings/base.py → parent×3 = backend/
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 
-SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'django-insecure-change-me-in-production')
+# claude 수정 (2026-12-13): 기본값을 상수로 분리 — production.py 가 이 값(저장소에 공개됨)으로 기동하지 못하게 막는다
+INSECURE_DEFAULT_SECRET_KEY = 'django-insecure-change-me-in-production'
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', INSECURE_DEFAULT_SECRET_KEY)
 
 DEBUG = os.environ.get('DEBUG', 'False') == 'True'
 

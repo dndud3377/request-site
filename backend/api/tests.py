@@ -13440,7 +13440,9 @@ def _production_secure_redirect_exempt():
     from config.settings import base as base_settings
     sys.modules.pop('config.settings.production', None)
     # 운영 설정은 고정 후결자가 비어 있으면 import 단계에서 막으므로 값만 채워 읽는다.
-    with patch.object(base_settings, 'POST_APPROVER_LOGINID', 'ra_fixed'):
+    # claude 수정 (2026-12-13): 운영 설정이 공개된 기본 SECRET_KEY 로도 기동을 막게 돼 테스트용 키도 채운다
+    with patch.object(base_settings, 'POST_APPROVER_LOGINID', 'ra_fixed'), \
+            patch.object(base_settings, 'SECRET_KEY', 'test-only-unguessable-secret-key'):
         production = importlib.import_module('config.settings.production')
     sys.modules.pop('config.settings.production', None)
     return getattr(production, 'SECURE_REDIRECT_EXEMPT', [])
@@ -17102,11 +17104,16 @@ class PopybaraConfigTest(TestCase):
         self.user = UserProfile.objects.create(loginid='cfg_user', mail='cfg@c.com', role='NONE')
         self.client.force_authenticate(user=self.user)
 
-    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site')
+    # claude 수정 (2026-12-13): X_API_KEY 필수화 — 주소·경로·토큰이 모두 있어야 agent_available
+    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site', X_API_KEY='x-token')
     def test_available_when_configured(self):
         r = self.client.get(self.URL)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json(), {'agent_available': True})
+
+    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site', X_API_KEY=' ')
+    def test_unavailable_without_api_key(self):
+        self.assertEqual(self.client.get(self.URL).json(), {'agent_available': False})
 
     @override_settings(X_BASE_URL='', X_PROJECT_DIR='/srv/request-site')
     def test_unavailable_without_base_url(self):
@@ -17232,10 +17239,12 @@ class PopybaraAgentTest(TestCase):
         for secret in ('MAP 정보', '신규', '기준값 이상이면', 'asker'):
             self.assertNotIn(secret, sent)
 
-    def test_no_token_header_when_key_empty(self):
+    # claude 수정 (2026-12-13): X_API_KEY 필수화 — 키가 비면 토큰 없이 부르지 않고 X 를 건너뛰어 LLM 으로 답한다
+    def test_x_not_used_when_key_empty(self):
         with self.settings(X_API_KEY=''):
-            self._job()
-        self.assertNotIn('Authorization', self.calls[0]['headers'])
+            r = self._ask()
+        self.assertEqual(r.json()['mode'], 'llm')
+        self.assertEqual(self.calls, [])
 
     def test_accept_failure_falls_back_to_llm_immediately(self):
         from unittest import mock
@@ -17692,13 +17701,62 @@ class PopybaraSecretLeakTest(TestCase):
             with self.subTest(text=text):
                 self.assertEqual(self._answer(text)['status'], 'done')
 
+    # claude 수정 (2026-12-13): 키·인증서 파일 이름과 파스칼케이스 클래스 이름은 코드 유출 검사로 막힌다(로그 없음) — 한계는 말로 풀어 쓴 로직만 남는다
+    def test_key_files_and_pascal_case_fall_back(self):
+        leaks = [
+            'RequestDocumentViewSet 이 목록을 걸러요.',
+            'PopybaraHost 가 위젯을 그려요.',
+            'nginx 폴더의 ssl.key 파일을 보면 돼요.',
+            '인증서는 server.PEM 과 cert.crt 에 있어요.',
+            'keystore 는 app.jks, 묶음은 bundle.p12 예요.',
+        ]
+        for text in leaks:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text), {'status': 'fallback'})
+
+    def test_screen_terms_are_not_pascal_case(self):
+        ok = [
+            'Only MAP 은 MAP 정보만 바꾸는 요청이에요. Partial Shot 과 Validation System 결과도 확인하세요.',
+            'MySQL 이 아니라 화면에서 PL·SA 합의를 기다리면 돼요. 파일은 key 로 묶여 있어요.',
+        ]
+        for text in ok:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text)['status'], 'done')
+
     def test_known_limits_still_pass(self):
         # 패턴·값 대조로 막지 못하는 표현(알려진 한계 — docs/REQUEST.md 2026-12-13 절). X 쪽 폴더 분리가 근본 대책이다.
         limits = [
             '상신 함수는 문서 유형이 MAP 삭제면 R 단계를 만들지 않고 바로 P J O 단계를 만들어요.',
-            'RequestDocumentViewSet 이 목록을 걸러요.',
-            'nginx 폴더의 ssl.key 파일을 보면 돼요.',
         ]
         for text in limits:
             with self.subTest(text=text):
                 self.assertEqual(self._answer(text)['status'], 'done')
+
+
+# claude 수정 (2026-12-13): 운영 설정은 DJANGO_SECRET_KEY 가 비었거나 공개된 기본·예시값이면 기동하지 않는다(포피바라 취약점 분석 발견 ④)
+class ProductionSecretKeyGuardTest(TestCase):
+    """config.settings.production 을 별도 프로세스로 import 해 SECRET_KEY 검사를 확인한다(현재 테스트 설정과 분리)."""
+
+    def _import_production(self, secret_key):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        env = dict(os.environ, DJANGO_SECRET_KEY=secret_key, POST_APPROVER_LOGINID='fixed_ra')
+        return subprocess.run(
+            [sys.executable, '-c', 'import config.settings.production'],
+            cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_empty_or_public_key_blocks_startup(self):
+        for value in ('', '   ', 'django-insecure-change-me-in-production',
+                      'your-very-secret-key-change-me-in-production', 'your-very-secret-key-change-me'):
+            with self.subTest(value=value):
+                r = self._import_production(value)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('ImproperlyConfigured', r.stderr)
+                self.assertIn('DJANGO_SECRET_KEY', r.stderr)
+
+    def test_unguessable_key_starts(self):
+        r = self._import_production('q8Vw3-unguessable-test-key-7Zp2Lm')
+        self.assertEqual(r.returncode, 0, r.stderr)
