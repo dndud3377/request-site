@@ -837,6 +837,7 @@
       "review_question": "상신하기 전에 이 의뢰서를 검토해 주세요.",
       "go_to_item": "→ {{label}} 바로가기",
       "row_label": "{{table}} {{no}}행",
+      "item_no": "{{no}}행",
       "form_empty": "(빈칸)"
     }
   },
