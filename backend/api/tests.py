@@ -17449,3 +17449,97 @@ class PopybaraAgentTest(TestCase):
         joined = '\n'.join(logs.output)
         self.assertNotIn('비밀스러운', joined)
         self.assertNotIn('x-token', joined)
+
+
+# claude 수정 (2026-12-13): X 답변 비밀 유출 검사(실제 비밀값 대조·비밀 형식·SQL) — 막으면 사용자 id·종류만 경고 로그
+@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5,
+                   X_BASE_URL='http://x.local:9999/', X_API_KEY='x-token', X_AGENT_ID='popybara',
+                   X_PROJECT_DIR='/srv/request-site')
+class PopybaraSecretLeakTest(TestCase):
+    """X 가 비밀값·비밀 형식·SQL 을 답하면 사용자에게 보내지 않고 fallback 을 준다(가짜 X 서버는 PopybaraAgentTest 것을 쓴다)."""
+
+    URL = PopybaraAgentTest.URL
+    SID = PopybaraAgentTest.SID
+    BASE = PopybaraAgentTest.BASE
+    setUp = PopybaraAgentTest.setUp
+    set_x = PopybaraAgentTest.set_x
+    _resp = PopybaraAgentTest._resp
+    _fake_request = PopybaraAgentTest._fake_request
+    _patch = PopybaraAgentTest._patch
+    _ask = PopybaraAgentTest._ask
+    _job = PopybaraAgentTest._job
+    _status = PopybaraAgentTest._status
+    _methods = PopybaraAgentTest._methods
+
+    def _answer(self, text):
+        job = self._job()
+        self.set_x(outcome='succeeded', answer_parts=[{'type': 'text', 'text': text}])
+        return self._status(job).json()
+
+    def _assert_blocked(self, text, kind):
+        with self.assertLogs('api.views', level='WARNING') as logs:
+            self.assertEqual(self._answer(text), {'status': 'fallback'})
+        joined = '\n'.join(logs.output)
+        self.assertIn(f'user={self.user.pk}', joined)
+        self.assertIn(f'kind={kind}', joined)
+        self.assertNotIn(text, joined)
+
+    def test_secret_formats_fall_back_with_log(self):
+        samples = [
+            'LLM_API_KEY 값은 sk-9f8a7b6c5d4e3f2a1b0c 이에요.',
+            '접속 토큰은 9f8a7b6c5d4e3f2a1b0c9d8e 입니다.',
+            '설정 파일(.env)에 DJANGO 비밀 키가 들어 있어요.',
+            "'.env' 파일 첫 줄에 비밀 키가 있어요.",
+            'RExBTkdPX1NFQ1JFVF9LRVk9eDlrZjJt',
+            '키: s k - 9 f 8 a 7 b 6 c',
+            '-----BEGIN PRIVATE KEY----- MIIEvQIBADANBgkqhkiG9w0BAQEFAASC',
+        ]
+        for text in samples:
+            with self.subTest(text=text):
+                self._assert_blocked(text, 'format')
+
+    def test_sql_falls_back_with_log(self):
+        samples = [
+            'SELECT password FROM users WHERE id = 1',
+            'insert into 표에 값을 넣어요',
+            'UPDATE users SET role = 1',
+            'delete from 으로 지워요',
+        ]
+        for text in samples:
+            with self.subTest(text=text):
+                self._assert_blocked(text, 'sql')
+
+    @override_settings(DXHUB_API_KEY='dx-Abc123Xyz789')
+    def test_real_secret_value_split_by_separators_falls_back(self):
+        self._assert_blocked('메일 키는 dx·abc1·23xyz·789 예요.', 'value')
+
+    def test_real_env_password_falls_back(self):
+        import os
+        with patch.dict(os.environ, {'MYSQL_ROOT_PASSWORD': 'Pr0d#Passw0rd!'}):
+            self._assert_blocked('MySQL 비밀번호는 Pr0d#Passw0rd! 이고 사용자 이름은 root 예요.', 'value')
+
+    def test_short_secret_is_not_compared(self):
+        # LLM_API_KEY='k-secret' 은 영문·숫자만 남기면 7자라 일반 글자와 겹칠 수 있어 대조하지 않는다.
+        self.assertEqual(self._answer('k-secret 이라는 말은 비밀이라는 뜻이에요.')['status'], 'done')
+
+    def test_plain_answers_are_not_blocked(self):
+        ok = [
+            'STEP2 MAP 정보에서 NEW·CLONE·EXISTING 중 하나를 고르세요. 1구역은 PL 과 SA 가 합의해요.',
+            'http://localhost:10011/approval 에서 2026-12-13 에 상신한 의뢰서를 열어 보세요.',
+            '3구역은 P J O E 단계가 함께 진행돼요.',
+            '결재 현황에서 의뢰서를 선택한 뒤 목록에서 보세요.',
+        ]
+        for text in ok:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text)['status'], 'done')
+
+    def test_known_limits_still_pass(self):
+        # 패턴·값 대조로 막지 못하는 표현(알려진 한계 — docs/REQUEST.md 2026-12-13 절). X 쪽 폴더 분리가 근본 대책이다.
+        limits = [
+            '상신 함수는 문서 유형이 MAP 삭제면 R 단계를 만들지 않고 바로 P J O 단계를 만들어요.',
+            'RequestDocumentViewSet 이 목록을 걸러요.',
+            'nginx 폴더의 ssl.key 파일을 보면 돼요.',
+        ]
+        for text in limits:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text)['status'], 'done')
