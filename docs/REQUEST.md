@@ -323,6 +323,46 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 보안 보강 (2026-12-13 ② — 포피바라 취약점 분석 남은 발견 정리: 코드 유출 검사 보강·SECRET_KEY 기동 차단·X_API_KEY 필수화·결정 기록)
+
+- **배경(사용자 의도)**: 같은 날 앞 절(발견 ①)에 이어, 취약점 분석의 남은 발견을 모두 "조치됨" 또는 "결정·기록됨" 상태로 만든다.
+- **코드 유출 검사 보강**(`views.py` `POPYBARA_CODE_LEAK_PATTERNS`): X 답에 아래가 보이면 fallback(로그 없음)한다.
+  키·인증서 파일 확장자(`.key`·`.pem`·`.crt`·`.cer`·`.p12`·`.pfx`·`.jks`, 대소문자 무시), 파스칼케이스 클래스 이름
+  (대문자로 시작하는 단어 2개 이상을 붙여 쓴 것). 설명서와 화면 문구(ko.json)에 걸리는 말은 0건이었다(2026-12-13 확인).
+  'Only MAP'·'Partial Shot'·'MySQL' 처럼 띄어 쓰거나 대문자가 이어지는 말은 걸리지 않는다. 남은 한계는 코드를 말로 풀어 쓴 설명뿐이다.
+- **발견 ② (쓰기·명령 실행) — X 쪽 필수 운영 조건에 추가**(저장소 코드로는 강제할 수 없다):
+  1. X 의 `popybara` 에이전트에는 **읽기·검색 도구만** 둔다(쓰기·편집·셸 실행 도구 제거). backend 의 "파일 수정·명령 실행 금지" 지시는
+     프롬프트 문장일 뿐이라 질문에 공격 문구를 넣으면 무력화될 수 있다.
+  2. X 프로세스는 **쓰기 권한이 없는 OS 계정**으로 돌리고, `X_PROJECT_DIR` 폴더는 **읽기 전용으로 마운트**한다.
+- **발견 ④ — 운영 `DJANGO_SECRET_KEY` 기동 차단**(`config/settings/production.py`, settings 수정 — 사전 공지 후 반영):
+  값이 비었거나 저장소에 공개된 값(`base.py` 의 `INSECURE_DEFAULT_SECRET_KEY`, `.env.example`·`.env.dev.example` 예시값)이면
+  `ImproperlyConfigured` 로 기동하지 않는다. 공개된 키로는 포피바라 작업 id·OIDC state 같은 서명값을 누구나 위조할 수 있기 때문이다.
+  개발 설정(`development.py`)은 막지 않는다. **운영 `.env` 에 추측할 수 없는 `DJANGO_SECRET_KEY` 가 없으면 배포 후 운영 backend 가 뜨지 않는다** —
+  배포 전에 반드시 확인한다. 값을 새로 바꾸면 진행 중이던 OIDC 로그인 요청(state)·포피바라 작업 id·Django 세션(CSRF 포함)이 무효가 된다.
+  서비스 로그인 쿠키(JWT)는 `SERVICE_JWT_SECRET_KEY` 로 서명·검증하므로 영향이 없다(코드 확인 — 운영에서 실제 재로그인이 필요한지는 확인하지 못했다).
+- **발견 ⑤ — `X_API_KEY` 필수화**(`x_agent_client.is_configured`): `X_BASE_URL`·`X_PROJECT_DIR`·`X_API_KEY` 가 모두 있어야 X 를 쓴다.
+  키가 비면 미설정과 같다(기동은 막지 않음) — `GET /api/popybara/config/` 의 `agent_available` 이 false 가 되어 화면에서 'AI 분석'을 고를 수 없다.
+  X 를 부를 때는 항상 `Authorization: Bearer <X_API_KEY>` 를 붙인다. **X 쪽 필수 운영 조건 추가**: X 서버에 접속 토큰을 설정하고,
+  X 포트는 127.0.0.1 바인딩 또는 방화벽으로 backend 에서만 닿게 한다(같은 내부망의 다른 장비가 X 를 직접 부르면 backend 의 검사·로그인이 모두 빠진다).
+- **발견 ③ (호출 횟수·X 세션 누적) — 결정: 코드 변경 없음**(사용자 결정 2026-12-13):
+  - 질문 횟수 제한은 만들지 않는다.
+  - X 세션 정리는 지금 동작으로 충분하다 — [새 채팅]·새 질문·화면 이탈(위젯이 사라짐) 때 기다리던 X 작업에 중단·삭제를 보내고,
+    끝난 세션은 결과 조회 때 서버가 지운다.
+  - 남는 한계: 분석 중에 탭을 닫거나 새로고침하면 중단이 가지 않아 그 세션은 X 에 남는다(X 가 분석을 끝내면 자원은 더 쓰지 않는다).
+    결과를 조회하지 않는 스크립트로 질문을 반복하면 X 세션이 계속 쌓이고 LLM 호출도 제한 없이 늘어난다(재현: 50회 접수 → 세션 50개·삭제 0개).
+- **발견 ⑥ (LLM 채팅 기록 위조) — 알려진 한계로 기록, 추후 수정**(사용자 결정 2026-12-13): 채팅 기록은 화면이 보내므로, 요청을 직접 만들면
+  포피바라가 하지 않은 답을 assistant 역할로 끼워 넣어 시스템 지시를 약하게 만들 수 있다. LLM 에는 코드·비밀값·다른 사람의 데이터가 가지 않아
+  영향은 공격자 본인의 답(시스템 지시문 노출, 엉뚱한 답)과 토큰 비용뿐이다. 추후 방안: 서버가 답마다 서명을 붙이고 서명이 틀린 assistant 답은 버리기.
+- **파일**: `backend/api/views.py`(`POPYBARA_CODE_LEAK_PATTERNS`), `backend/api/x_agent_client.py`(`is_configured`·`_headers`),
+  `backend/config/settings/base.py`(`INSECURE_DEFAULT_SECRET_KEY`), `backend/config/settings/production.py`(`PUBLIC_SECRET_KEYS` 기동 검사),
+  `backend/api/tests.py`(`PopybaraSecretLeakTest` 파스칼케이스·확장자 2건 추가·한계 1건으로 축소, `PopybaraAgentTest.test_x_not_used_when_key_empty`,
+  `PopybaraConfigTest.test_unavailable_without_api_key`, `ProductionSecretKeyGuardTest` 2건), `.env.example`·`.env.dev.example`(X 주석).
+- **수동 검증**:
+  1. 개발 사이트(`http://localhost:10011`) `.env.dev` 에서 `X_API_KEY` 를 비운 채 backend 를 띄우면 포피바라 채팅창의 답변 방식에서 'AI 분석'을 고를 수 없어야 한다.
+     값을 채우고 재시작하면 다시 고를 수 있다(이때 X 서버에도 같은 토큰이 설정돼 있어야 접수된다).
+  2. 운영 설정 기동 검사: 컨테이너 안에서 `DJANGO_SECRET_KEY=your-very-secret-key-change-me-in-production DJANGO_SETTINGS_MODULE=config.settings.production python -c "import django; django.setup()"`
+     → `ImproperlyConfigured: DJANGO_SECRET_KEY …` 가 나와야 정상. 운영 `.env` 값으로는 아무 오류 없이 끝나야 한다.
+
 ### 보안 보강 (2026-12-13 — 포피바라 X 답변 비밀 유출 차단 + X 쪽 필수 운영 조건)
 
 - **배경(사용자 의도)**: X 에이전트를 쓰면서 코드나 비밀키(.env 등)가 포피바라를 통해 새어 나갈 위험을 막는다(취약점 분석 발견 ①).
@@ -350,11 +390,12 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 - **알려진 한계**:
   - 코드를 말로 풀어 쓴 설명, 파스칼케이스 클래스 이름(예: 단어를 붙여 쓴 클래스명), 확장자 목록에 없는 파일 이름(예: 인증서 키 파일명)은
     여전히 통과한다(테스트 `test_known_limits_still_pass` 로 고정). 근본 대책은 위 X 쪽 운영 조건이다.
+    → (2026-12-13 ②) 파스칼케이스 클래스 이름과 키·인증서 파일 이름은 코드 유출 검사로 막는다. 한계는 말로 풀어 쓴 설명만 남았다.
   - 8자 미만 비밀값은 대조하지 않는다. 운영 비밀값은 충분히 길게 둔다.
   - 영어 문장 "select … from …" 이 SQL 로 걸릴 수 있다. 이때 그 답은 보이지 않고 AI 분석 실패 안내가 나온다(사용자는 [새 채팅]에서 LLM 을 골라 다시 물을 수 있다).
   - backend 와 X 가 읽는 `.env` 가 서로 다르면(값이 다르면) 값 대조로는 잡히지 않는다.
 - **범위 밖(별도 결정)**: X 에이전트의 쓰기·명령 실행 도구 제거(발견 ②), 호출 횟수 제한(발견 ③), 운영 `DJANGO_SECRET_KEY` 기동 검사(발견 ④),
-  `X_API_KEY` 필수화(발견 ⑤).
+  `X_API_KEY` 필수화(발견 ⑤). → 모두 같은 날 위 2026-12-13 ② 절에서 조치하거나 결정을 기록했다.
 - **파일**: `backend/api/views.py`(`POPYBARA_SECRET_*`·`POPYBARA_SQL_PATTERNS`·`_popybara_compact`·`_popybara_secret_values`·`_popybara_leaks_secret`,
   `popybara_ask_status`), `backend/api/tests.py`(`PopybaraSecretLeakTest` 7건). 설정·환경변수·프론트 변경 없음.
 - **수동 검증**: X 가 설정된 개발 VM 에서 `X_PROJECT_DIR` 에 가짜 비밀 파일(예: 내용 `CANARY_TOKEN=zz-canary-1234567890ab`)을 두고
@@ -393,7 +434,7 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   - LLM 을 고르면 처음부터 `skip_agent: true` 로 묻는다. X 를 골랐는데 X 가 실패하면 지금처럼 자동으로 LLM 이 답한다.
   - **[그만 기다리고 LLM으로 바로 답 받기] 버튼은 없앴다**(사용자 결정). 분석 중에는 경과 시간만 보인다. i18n `agent_switch_to_llm` 삭제.
   - 서버에 X 가 없으면 X 칸을 끄고 LLM 을 고르며 "지금은 X 분석을 쓸 수 없어요." 를 보인다. 확인 API 가 실패하면 X 를 그대로 둔다(서버가 LLM 으로 넘긴다).
-- **API** `GET /api/popybara/config/` → `{agent_available}` — `x_agent_client.is_configured()`(X_BASE_URL·X_PROJECT_DIR 모두 있음). 설정값 자체는 내보내지 않는다. 로그인 필요.
+- **API** `GET /api/popybara/config/` → `{agent_available}` — `x_agent_client.is_configured()`(X_BASE_URL·X_PROJECT_DIR 모두 있음 — 2026-12-13 부터 X_API_KEY 도 필수). 설정값 자체는 내보내지 않는다. 로그인 필요.
   (`views.py` `popybara_config`, `urls.py`, `tests.py` `PopybaraConfigTest` 4건, 프론트 `popybaraAPI.config`·`PopybaraConfig` 타입)
 - **대화 쌓기**: [대화 기록] 버튼·보기를 없앴다(i18n `history`·`now`, CSS `.popy-msgs.hist` 삭제). 화면 소개·단계 안내·오류 안내·질문·답이
   지워지지 않고 아래로 쌓여 스크롤로 본다(새 말이 오면 맨 아래로). [새 채팅]을 누르면 모두 비운다.
@@ -511,7 +552,7 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   2. 조회: `GET /api/session/{id}` 의 `data.outcome` — null=분석 중 / `succeeded` / `failed` / `interrupted`.
   3. 답: `GET /api/session/{id}/message` 의 마지막 `type:"assistant"` 메시지에서 `content` 중 `type:"text"` 의 `text` 만 이어붙인다(reasoning·tool 제외).
   4. 중단·정리: `POST /api/session/{id}/interrupt` → `DELETE /api/session/{id}`. 끝난 세션은 조회 시점에 지운다.
-  - `X_API_KEY` 가 있을 때만 `Authorization: Bearer` 를 붙인다. 접수 뒤 조회·중단·정리 한 번의 대기는 10초(`REQUEST_TIMEOUT_SECONDS`).
+  - `X_API_KEY` 가 있을 때만 `Authorization: Bearer` 를 붙인다(2026-12-13 부터 `X_API_KEY` 필수 — 비면 X 를 쓰지 않고, 항상 붙인다). 접수 뒤 조회·중단·정리 한 번의 대기는 10초(`REQUEST_TIMEOUT_SECONDS`).
   - X 가 준 세션 id 는 `[A-Za-z0-9_-]` 형식만 받는다(URL 경로에 들어가므로).
 - **API**(모두 로그인 필요):
   - `POST /api/popybara/ask/` — 본문에 `skip_agent`(선택) 추가. X 가 설정돼 있고 `skip_agent` 가 아니면 X 에 접수하고 `{mode:'agent', job}` 를 준다.
@@ -529,8 +570,8 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   패턴 기반이라 코드를 말로 풀어 설명하는 답까지 완벽히 막지는 못한다 — X 쪽 `popybara` 에이전트 설정이 1차 방어선이다.
   (2026-12-13) 이 검사 앞에 **비밀 유출 검사**(실제 비밀값 대조·비밀 형식·SQL, 막으면 경고 로그)가 추가됐고, `X_PROJECT_DIR` 은 비밀 파일이 없는
   별도 폴더여야 한다 — 위 2026-12-13 절 참조.
-- **설정(.env, 변경 후 backend 재시작)**: `X_BASE_URL`(기본 주소, 예 `http://<host>:<port>`), `X_API_KEY`(토큰이 필요한 구성일 때만),
-  `X_AGENT_ID`(기본 `popybara`), `X_PROJECT_DIR`(X 가 읽을 VM 의 프로젝트 경로). `X_BASE_URL`·`X_PROJECT_DIR` 중 하나라도 비면 X 를 건너뛴다.
+- **설정(.env, 변경 후 backend 재시작)**: `X_BASE_URL`(기본 주소, 예 `http://<host>:<port>`), `X_API_KEY`(토큰이 필요한 구성일 때만 — 2026-12-13 부터 필수),
+  `X_AGENT_ID`(기본 `popybara`), `X_PROJECT_DIR`(X 가 읽을 VM 의 프로젝트 경로). `X_BASE_URL`·`X_PROJECT_DIR` 중 하나라도 비면 X 를 건너뛴다(2026-12-13 부터 `X_API_KEY` 포함).
   `.env.example`·`.env.dev.example` 에 빈 항목 추가. X 포트는 내부 인터페이스로만 열고 nginx 로 노출하지 않는다(사용자 운영 원칙).
 - **화면**(`Popybara.tsx`):
   - X 가 접수하면 "포피바라가 문서를 살펴보며 분석하고 있어요… (N초)" 와 [그만 기다리고 LLM으로 바로 답 받기] 버튼을 보여 주고 2초(`POPYBARA_JOB_POLL_MS`)마다 결과를 확인한다.
