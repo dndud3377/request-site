@@ -5361,6 +5361,9 @@ POPYBARA_CODE_LEAK_PATTERNS = [re.compile(p) for p in (
     r'\b[A-Za-z_]\w*\.[A-Za-z_]\w*\s*\(',                                        # 메서드 호출 obj.method(
     r'\b[a-z][a-z0-9]*_[a-z0-9_]+\b',                                            # snake_case 식별자(함수·필드 이름)
     r'\b[a-z]+[A-Z]\w*\s*\(',                                                    # camelCase 함수 호출
+    # claude 수정 (2026-12-13): 키·인증서 파일 확장자와 파스칼케이스 클래스 이름도 막는다(취약점 분석 — 이전엔 그대로 통과)
+    r'(?i)[\w-]\.(key|pem|crt|cer|p12|pfx|jks)\b',                               # 키·인증서 파일 확장자
+    r'(?<![A-Za-z0-9_])[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+(?![A-Za-z0-9_])',       # 파스칼케이스 클래스 이름(RequestDocumentViewSet)
 )]
 # claude 수정 (2026-12-13): X 답변 비밀 유출 검사 — 실제 비밀값 대조·비밀 형식·SQL(보조 안전망, X_PROJECT_DIR 분리가 근본 대책)
 # 대조할 비밀값: settings 이름 / 코드가 os.environ 에서 바로 읽는 환경변수 이름. DB 비밀번호는 DATABASES 에서 따로 읽는다.
