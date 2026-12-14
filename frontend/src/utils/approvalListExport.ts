@@ -3,7 +3,7 @@ import type { TFunction } from 'i18next';
 import { RequestDocument, PersonalMarkCategory, Status } from '../types';
 import {
   getCurrentRound, getDocDetailFields, getDocTableRows, getDocSubmittedDate, hasActiveStageStep,
-  getZoneArrivals, formatZoneArrivedAt,
+  getCurrentZoneArrivedAt,
 } from './approvalTable';
 import { formatDateTime } from './date';
 import { downloadWorkbook, getNowString } from './detailExport';
@@ -21,7 +21,7 @@ export type ExportTeam = typeof EXPORT_TEAMS[number];
 const EXCLUDED_STATUS = 'draft';
 
 const HEADER_FILL = 'FFE5E7EB';
-// claude 수정 (2026-12-14): 상신일 옆에 '도착일'(2·3구역 도착 시각) 칸을 추가해 폭 18 을 끼워 넣음
+// claude 수정 (2026-12-14): 상신일 옆에 '도착일'(현재 구역 도착 시각, 상신일과 같은 형식) 칸을 추가해 폭 18 을 끼워 넣음
 const COLUMN_WIDTHS = [10, 18, 14, 36, 18, 18, 22, 12, 24, 24, 20, 16];
 const STATUS_REJECTED = 'rejected';
 const STATUS_PAUSE = 'pause';
@@ -104,13 +104,6 @@ const statusText = (doc: RequestDocument, t: TFunction): string => {
   return doc.withdraw_request ? `${status}\n${t('approval.withdraw_requested_chip')}` : status;
 };
 
-// claude 수정 (2026-12-14): 화면 '도착일' 칸과 같은 두 줄(2구역 / 3구역) 텍스트
-/** 엑셀 '도착일' 칸 — 화면과 같은 `N구역 MM/DD HH:mm` 두 줄. 도착 전·해당 구역 없음은 '-' */
-export const zoneArrivedText = (doc: RequestDocument, t: TFunction): string =>
-  getZoneArrivals(doc)
-    .map(({ zone, arrivedAt }) => t('approval.zone_arrived_line', { zone, date: formatZoneArrivedAt(arrivedAt) }))
-    .join('\n');
-
 const addListSheet = (
   wb: ExcelJS.Workbook,
   sheetName: string,
@@ -151,7 +144,7 @@ const addListSheet = (
       detail.isAdiCd ? t('approval.step_na') : (detail.mapType || '-'),
       [detail.processSelection, detail.partidSelection, detail.processId].filter(Boolean).join(' · ') || '-',
       formatDateTime(getDocSubmittedDate(doc)),
-      zoneArrivedText(doc, t),
+      formatDateTime(getCurrentZoneArrivedAt(doc)),
       [doc.requester_name, doc.requester_department].filter(Boolean).join('\n'),
       statusText(doc, t),
       stage.waiting.join('\n'),
