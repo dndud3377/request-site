@@ -1,6 +1,5 @@
 // claude 수정 (2026-12-11): 포피바라 채팅창 크기 조절 훅 신설 — 말풍선 왼쪽 위 손잡이를 끌어 폭·대화 영역 높이를 바꾸고, 브라우저에 기억한다
 import React, { useCallback, useRef, useState } from 'react';
-import { PopybaraPosition } from './usePopybaraDrag';
 import {
   POPYBARA_MIN_MSGS_HEIGHT_PX,
   POPYBARA_MIN_MSGS_HEIGHT_VH_RATIO,
@@ -22,9 +21,6 @@ interface ResizeState {
   startY: number;
   startWidth: number;
   startHeight: number;
-  /** 시작할 때 위젯 오른쪽·아래 끝 — 옮겨 둔 위젯은 이 끝을 붙잡고 왼쪽 위로 늘인다. */
-  right: number;
-  bottom: number;
   /** 위젯에서 대화 영역을 뺀 높이(머리·입력칸·캐릭터 등). */
   chrome: number;
 }
@@ -77,15 +73,14 @@ function saveSize(size: PopybaraSize): void {
   }
 }
 
+// claude 수정 (2026-12-14): 옮겨 둔 위젯도 포피바라(오른쪽 아래) 기준 right/bottom 으로 놓이게 되어, 크기를 바꿀 때 왼쪽 위 자리를 다시 정하던 일(position·onMove)을 뺐다
 /**
- * boxRef(위젯 전체)·msgsRef(대화 영역)를 손잡이로 키운다. 위젯을 옮겨 두었으면(position) 오른쪽 아래 끝이 그대로 있도록
- * onMove 로 새 왼쪽 위 자리를 알려 준다. 옮기지 않았으면 CSS(오른쪽 아래 고정)가 알아서 왼쪽 위로 늘인다.
+ * boxRef(위젯 전체)·msgsRef(대화 영역)를 손잡이로 키운다. 위젯은 늘 포피바라가 있는 오른쪽 아래가 붙잡혀 있어
+ * CSS 가 알아서 왼쪽 위로 늘인다.
  */
 export function usePopybaraResize(
   boxRef: React.RefObject<HTMLElement>,
   msgsRef: React.RefObject<HTMLElement>,
-  position: PopybaraPosition | null,
-  onMove: (x: number, y: number) => void,
 ): Result {
   const [size, setSize] = useState<PopybaraSize | null>(readSize);
   const [resizing, setResizing] = useState(false);
@@ -99,15 +94,12 @@ export function usePopybaraResize(
     if (e.button !== 0 || !box || !msgs) return;
     e.preventDefault();
     e.stopPropagation();
-    const rect = box.getBoundingClientRect();
     stateRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
       startWidth: box.offsetWidth,
       startHeight: msgs.offsetHeight,
-      right: rect.right,
-      bottom: rect.bottom,
       chrome: box.offsetHeight - msgs.offsetHeight,
     };
     setResizing(true);
@@ -120,8 +112,7 @@ export function usePopybaraResize(
     const next = clampSize(s.startWidth - (e.clientX - s.startX), s.startHeight - (e.clientY - s.startY), s.chrome);
     latestRef.current = next;
     setSize(next);
-    if (position) onMove(s.right - next.width, s.bottom - (next.height + s.chrome));
-  }, [position, onMove]);
+  }, []);
 
   const end = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const s = stateRef.current;
