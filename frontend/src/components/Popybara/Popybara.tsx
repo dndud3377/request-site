@@ -168,12 +168,21 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
 
   const drag = usePopybaraDrag(buddyRef);
   const { keepInView, placeAt } = drag;
-  const resize = usePopybaraResize(buddyRef, msgsRef, drag.position, placeAt);
+  const resize = usePopybaraResize(buddyRef, msgsRef);
+  /** 홈 첫 인사 때 채팅창 왼쪽 위를 놓을 자리 — 말풍선이 펼쳐진 크기를 잰 뒤 포피바라 자리를 정한다. */
+  const pendingPlaceRef = useRef<{ x: number; y: number } | null>(null);
 
+  // claude 수정 (2026-12-14): 홈 첫 인사 자리는 펼쳐진 채팅창 크기로 포피바라 자리를 정한다(그 뒤로는 포피바라가 기준 — 접고 펼쳐도 움직이지 않는다)
   // 말풍선을 펼치거나 말이 늘어 커졌을 때, 옮겨 둔 자리에서 화면 밖으로 나가지 않게 한다.
   useLayoutEffect(() => {
+    const target = pendingPlaceRef.current;
+    if (target && !collapsed) {
+      pendingPlaceRef.current = null;
+      placeAt(target.x, target.y);
+      return;
+    }
     keepInView();
-  }, [messages, typing, waiting, slow, collapsed, request?.route, agentWaitSec, resize.size, keepInView]);
+  }, [messages, typing, waiting, slow, collapsed, request?.route, agentWaitSec, resize.size, keepInView, placeAt]);
 
   useEffect(() => {
     if (msgsRef.current) msgsRef.current.scrollTop = msgsRef.current.scrollHeight;
@@ -227,7 +236,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   }, [cheer]);
 
   // ----- 화면별 인사말: 의뢰서 화면이 아닌 곳으로 옮기면 그 화면에서 할 수 있는 일을 알려 준다 -----
-  // claude 수정 (2026-12-11): 그날 처음 홈에 오면 '제품 소개 지도' 제목 오른쪽에 나타나 말풍선을 펼치고 이름을 불러 인사(손 흔들기·웃음)만 한다 — 하루 한 번.
+  // claude 수정 (2026-12-14): 그날 처음 홈에 오면 '제품 소개 지도' 제목 오른쪽에 채팅창을 펼치고 이름 인사(손 흔들기·웃음) 뒤 끌어 옮기기·크기 조절 안내를 한다 — 하루 한 번.
   // 홈 소개는 인사하는 날에는 말하지 않는다. 제목을 못 찾으면 원래 자리(오른쪽 아래)에서 인사한다.
   // 같은 화면에 대해 두 번 돌면(개발 모드 StrictMode) 두 번째는 거른다 — 인사·소개가 두 번 쌓이지 않게
   useEffect(() => {
@@ -239,11 +248,14 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
       markGreeted(greetUser.id);
       setCollapsed(false);
       const anchor = document.querySelector(POPYBARA_HOME_ANCHOR_SELECTOR)?.getBoundingClientRect();
-      if (anchor) placeAt(anchor.right + POPYBARA_HOME_ANCHOR_GAP_PX, anchor.top);
+      if (anchor) pendingPlaceRef.current = { x: anchor.right + POPYBARA_HOME_ANCHOR_GAP_PX, y: anchor.top };
       const greeting = greetUser.name
         ? t('request.popy.home_greeting', { name: greetUser.name })
         : t('request.popy.home_greeting_no_name');
-      say([{ tone: 'info', text: greeting }], { mood: 'happy' });
+      say([
+        { tone: 'info', text: greeting },
+        { tone: 'info', text: t('request.popy.home_greeting_guide') },
+      ], { mood: 'happy' });
       return;
     }
     say([intro]);
@@ -520,9 +532,9 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     );
   };
 
-  // claude 수정 (2026-12-11): 키운 크기(폭·대화 영역 높이)를 위치와 함께 적용한다 — 접혀 있을 때는 폭을 넣지 않는다
+  // claude 수정 (2026-12-14): 옮긴 자리는 포피바라 기준 right/bottom 으로 준다(채팅창은 포피바라 왼쪽 위로 펼쳐진다). 키운 폭은 접혀 있을 때 넣지 않는다
   const buddyStyle: React.CSSProperties = {
-    ...(drag.position ? { left: drag.position.x, top: drag.position.y, right: 'auto', bottom: 'auto' } : {}),
+    ...(drag.position ? { right: drag.position.right, bottom: drag.position.bottom } : {}),
     ...(resize.size && !collapsed ? { width: resize.size.width } : {}),
   };
   const msgsStyle: React.CSSProperties | undefined = resize.size
