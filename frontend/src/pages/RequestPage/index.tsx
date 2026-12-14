@@ -173,6 +173,11 @@ import Step4 from './components/Step4';
 // claude 수정 (2026-12-10): 포피바라가 앱 전역으로 옮겨져 이 화면은 의뢰서 정보만 등록한다
 import { PopybaraErrorEvent, usePopybaraControl, usePopybaraRequest } from '../../components/Popybara/PopybaraProvider';
 import { useRoutePreview } from '../../components/Popybara/useRoutePreview';
+import {
+  buildPopybaraFormSnapshot,
+  findPopybaraFormTargetElement,
+  PopybaraFormTarget,
+} from '../../components/Popybara/formSnapshot';
 
 // bb 행의 bb_name(Ref.PART ID)을 "[라인] 제품" 형식으로 만든다(라인 없으면 제품만).
 const formatBbName = (location: string, product: string): string =>
@@ -5946,7 +5951,30 @@ export default function RequestPage(): React.ReactElement {
     t('request.ovl_li'),
     t('request.bb_li'),
   ];
+  // claude 수정 (2026-12-13): 포피바라 답의 [#번호] 이동 — 앞 단계·지금 단계면 그 단계에서 칸·행을 찾아 빨간 박스로 보여 준다.
+  // 뒤 단계면 '다음'과 같은 검증을 거쳐 이동만 한다(검증에 막히면 기존 오류 안내가 그대로 나온다). 못 찾으면 그 단계 맨 위.
+  const goToPopybaraTarget = (target: PopybaraFormTarget) => {
+    if (target.step > step) {
+      goToStep(target.step);
+      return;
+    }
+    if (target.step < step) goToStep(target.step);
+    if (target.step === STEP_OAYER) setOayerInfoTab(target.kind === 'row' ? 'table' : 'info');
+    setTimeout(() => {
+      const el = findPopybaraFormTargetElement(target);
+      if (!el) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const flashClass = target.kind === 'row' ? AUTO_CHANGE_FLASH_CLASS : FIELD_ERROR_FLASH_CLASS;
+      el.classList.add(flashClass);
+      setTimeout(() => el.classList.remove(flashClass), FIELD_ERROR_FLASH_MS);
+    }, ERROR_FLASH_DELAY_MS);
+  };
+
   // claude 수정 (2026-12-10): 포피바라(앱 전역)에 이 화면의 단계·결재 경로·오류를 등록한다 — 화면을 떠나면 자동으로 지워진다
+  // claude 수정 (2026-12-13): 질문할 때 쓸 입력값 글 만들기·[#번호] 이동 함수도 등록한다
   usePopybaraRequest(isTourMode ? null : {
     step,
     lastStep,
@@ -5958,6 +5986,8 @@ export default function RequestPage(): React.ReactElement {
     errorEvent: popyErrorEvent,
     errorTargetSelector: ERROR_SCROLL_TARGET_SELECTOR,
     onOpenFeatureGuide: toggleSlidePanel,
+    getFormSnapshot: () => buildPopybaraFormSnapshot({ detail, jayerRows, oayerRows, bbRows, stepLabels, lastStep }, t),
+    goToFormTarget: goToPopybaraTarget,
   });
 
   // ===== Main Render =====

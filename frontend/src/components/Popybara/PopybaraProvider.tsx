@@ -1,6 +1,7 @@
 // claude 수정 (2026-12-10): 포피바라를 앱 전역에 한 번만 띄우기 위한 컨텍스트 신설 — 숨김 상태와 의뢰서 화면 정보(단계·결재 경로·오류)를 나눠 담는다
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { GuideFeatureKey } from '../../types';
+import { EMPTY_POPYBARA_FORM_SNAPSHOT, PopybaraFormSnapshot, PopybaraFormTarget } from './formSnapshot';
 import { usePopybaraHidden } from './usePopybaraHidden';
 import { RoutePreviewState } from './useRoutePreview';
 
@@ -26,7 +27,15 @@ export interface PopybaraRequestContext {
   /** 오류 칸을 찾는 선택자(의뢰서 화면의 scrollToFirstError 와 같은 값). */
   errorTargetSelector: string;
   onOpenFeatureGuide: (featureKey: GuideFeatureKey, title: string) => void;
+  // claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 질문할 때 입력값 글을 만들고, 답의 [#번호] 버튼으로 그 칸·행에 간다
+  /** 지금 입력값으로 번호 붙인 의뢰서 글·이동 대상을 만든다(질문할 때 부른다). */
+  getFormSnapshot: () => PopybaraFormSnapshot;
+  /** 그 단계로 가서 칸·행을 찾아 보여 준다. */
+  goToFormTarget: (target: PopybaraFormTarget) => void;
 }
+
+/** 화면이 바뀔 때마다 새로 만들어지는 함수 항목 — 내용 비교에서 빼고 ref 로 최신 것을 부른다. */
+type RequestCallbacks = Pick<PopybaraRequestContext, 'onOpenFeatureGuide' | 'getFormSnapshot' | 'goToFormTarget'>;
 
 // claude 수정 (2026-12-11): 결재 현황에서 열어 둔 의뢰서 id 등록(setApprovalDocId) 추가 — 포피바라 질문에 결재 상태를 함께 보낸다
 interface ControlValue {
@@ -80,22 +89,23 @@ export function usePopybaraRequestState(): PopybaraRequestContext | null {
  */
 export function usePopybaraRequest(request: PopybaraRequestContext | null): void {
   const { setRequest } = useContext(ControlContext);
-  const openGuideRef = useRef(request?.onOpenFeatureGuide);
-  openGuideRef.current = request?.onOpenFeatureGuide;
-  const openGuide = useCallback((featureKey: GuideFeatureKey, title: string) => {
-    openGuideRef.current?.(featureKey, title);
-  }, []);
-  // 배열·객체는 렌더마다 새로 만들어지므로 내용으로 비교한다(함수는 ref 로 최신 것을 부른다).
-  const key = request
-    ? JSON.stringify({ ...request, onOpenFeatureGuide: undefined })
-    : '';
   const latestRef = useRef(request);
   latestRef.current = request;
+  // claude 수정 (2026-12-13): 함수 항목(가이드 열기·입력값 글 만들기·칸 이동)을 모두 ref 로 최신 것을 부르는 고정 함수로 넘긴다
+  const callbacks = useMemo<RequestCallbacks>(() => ({
+    onOpenFeatureGuide: (featureKey: GuideFeatureKey, title: string) => latestRef.current?.onOpenFeatureGuide(featureKey, title),
+    getFormSnapshot: () => latestRef.current?.getFormSnapshot() ?? EMPTY_POPYBARA_FORM_SNAPSHOT,
+    goToFormTarget: (target: PopybaraFormTarget) => latestRef.current?.goToFormTarget(target),
+  }), []);
+  // 배열·객체는 렌더마다 새로 만들어지므로 내용으로 비교한다(함수는 ref 로 최신 것을 부른다).
+  const key = request
+    ? JSON.stringify({ ...request, onOpenFeatureGuide: undefined, getFormSnapshot: undefined, goToFormTarget: undefined })
+    : '';
 
   useEffect(() => {
     const current = latestRef.current;
-    setRequest(current ? { ...current, onOpenFeatureGuide: openGuide } : null);
-  }, [key, setRequest, openGuide]);
+    setRequest(current ? { ...current, ...callbacks } : null);
+  }, [key, setRequest, callbacks]);
 
   useEffect(() => () => setRequest(null), [setRequest]);
 }

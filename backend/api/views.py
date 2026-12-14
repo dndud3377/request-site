@@ -5287,10 +5287,10 @@ POPYBARA_SNIPPET_LENGTH = 120
 POPYBARA_QUERY_WORD_LIMIT = 8
 POPYBARA_QUERY_WORD_MIN_LENGTH = 2
 POPYBARA_TITLE_MATCH_WEIGHT = 2
-# claude 수정 (2026-12-11): 포피바라 5단계 — 근거(설명서·가이드)가 없어도 항상 LLM 을 부르고, 오류·결재 질문은 원인 → 해결 순서로 자세히 답하게 한다
+# claude 수정 (2026-12-13): 근거에 [작성 중인 의뢰서]·[과거 반려 이력]을 더함(작성 중 원인 분석·상신 전 검토). 근거가 없어도 항상 LLM 을 부른다
 POPYBARA_SYSTEM_PROMPT = (
     '너는 사내 의뢰서 사이트의 도우미 "포피바라"야. 한국어로 친절하게 답해. '
-    '기능·오류·결재에 관한 질문은 마지막 사용자 메시지의 [설명서]·[가이드]·[지금 상황] 내용만 근거로 답하고, '
+    '기능·오류·결재에 관한 질문은 마지막 사용자 메시지의 [설명서]·[가이드]·[지금 상황]·[작성 중인 의뢰서]·[과거 반려 이력] 내용만 근거로 답하고, '
     '근거에 없는 내용은 추측하지 말고 "자료에서 찾지 못했어요"라고 말한 뒤 담당자에게 문의하라고 안내해. '
     '오류·반려·화면 표시처럼 "왜"를 묻는 질문은 먼저 왜 그런지(원인)를, 이어서 어떻게 하면 되는지(해결 방법)를 '
     '사용자가 화면에서 할 동작 기준으로 자세히 설명해. [지금 상황]에 의뢰서 결재 상태나 화면 오류가 있으면 그 내용에 맞춰 설명해. '
@@ -5333,7 +5333,7 @@ POPYBARA_STEP_UNASSIGNED = '대기중'
 POPYBARA_STEP_IN_REVIEW = '검토중'
 POPYBARA_STEP_ACTION_LABELS = {'approved': '합의', 'rejected': '반려', 'skip': '건너뜀'}
 
-# claude 수정 (2026-12-11): X 에이전트 경로 — X 에는 [금지 지시 + 질문]만 보낸다(가이드·화면 이름·의뢰서 값·작성자 정보 미전송).
+# claude 수정 (2026-12-13): X 에이전트 경로 — X 에는 [금지 지시 + (의뢰서 화면이면) 작성 중 의뢰서·검토 지시·과거 반려 이력 + 질문]을 보낸다(작성자 등 사람 정보 미전송).
 # 작업 id(X 세션 id)는 사용자 id 와 함께 서명해 화면에 넘기고, 조회·중단 때 다른 사용자의 작업이면 404 로 막는다.
 POPYBARA_AGENT_INSTRUCTION = (
     '너는 사내 의뢰서 사이트의 도우미 "포피바라"야. 아래 질문에 사이트 사용자가 화면에서 하는 동작 기준으로 '
@@ -5341,6 +5341,36 @@ POPYBARA_AGENT_INSTRUCTION = (
     '소스 코드, 파일 경로·파일 이름, 함수·클래스·변수·필드 이름, 쿼리, 설정값, 내부 구현은 절대 언급하거나 인용하지 마. '
     '모르는 내용은 추측하지 말고 담당자에게 문의하라고 안내해.'
 )
+# claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 화면이 만든 입력값 글([#번호] 칸 이름: 값)과
+# 과거 사람 반려 이력을 X·LLM 에 함께 보낸다(사용자 결정: 입력값 전체, 작성자 등 사람 정보 제외). 답은 값을 옮기지 않고 [#번호]·칸 이름으로 말한다.
+POPYBARA_FORM_TEXT_MAX_LENGTH = 20000
+POPYBARA_FORM_INSTRUCTION = (
+    '[작성 중인 의뢰서]는 사용자가 지금 작성 중인 의뢰서 입력값이다. 각 줄 앞의 [#번호]는 그 칸(또는 표의 행)을 가리킨다. '
+    '막히는 이유를 물으면 입력값·화면 오류·설명서를 근거로 원인 → 고치는 법 순서로 설명해. '
+    '특정 칸이나 행을 말할 때는 반드시 그 [#번호]를 함께 적고(예: [#12]) 단계·행 번호·칸 이름으로 말해. '
+    '입력값 자체는 답에 그대로 옮겨 적지 마.'
+)
+POPYBARA_REVIEW_INSTRUCTION = (
+    '지금은 상신 전 검토 요청이다. [과거 반려 이력]의 반려 사유와 그때 의뢰서 내용을 보고, '
+    '[작성 중인 의뢰서]에서 같은 이유로 반려될 수 있는 부분을 찾아라. '
+    '찾은 항목마다 한 줄씩 "[#번호] 단계·칸 이름 — 반려될 수 있는 이유 — 고치는 법" 형식으로 적어. '
+    '근거가 약한 추측은 하지 말고, 찾지 못했으면 "반려될 만한 부분을 찾지 못했어요"라고 말해. 상신 여부는 사용자가 정한다.'
+)
+# 과거 반려 이력 — 사람이 낸 반려만(System R·변경 감지 자동반려·사유 없는 반려 제외), 최근 순, 반려자·작성자 이름·제목 제외.
+POPYBARA_REVIEW_REJECTION_LIMIT = 30
+POPYBARA_REVIEW_REJECTION_DOC_MAX_LENGTH = 2000
+POPYBARA_REVIEW_REJECTION_TOTAL_MAX_LENGTH = 30000
+POPYBARA_REVIEW_COMMENT_MAX_LENGTH = 500
+POPYBARA_REVIEW_KNOWLEDGE_QUERY = '반려 재상신 자동반려 검증 오류'
+POPYBARA_SYSTEM_R_AGENT = 'RS'
+# 과거 반려 당시 의뢰서를 글로 바꿀 때 쓰는 칸 이름표 — 화면(i18n)이 보내 준다. 그룹별 {키: 화면 이름}.
+POPYBARA_FIELD_LABEL_DETAIL = 'detail'
+POPYBARA_FIELD_LABEL_TABLES = {'jayer': ('jayerRows', 'J-ayer'), 'oayer': ('oayerRows', 'O-ayer'), 'bb': ('bbRows', '뼈찜')}
+POPYBARA_FIELD_LABEL_MAX_ITEMS = 300
+POPYBARA_FIELD_LABEL_MAX_LENGTH = 60
+POPYBARA_FIELD_VALUE_MAX_LENGTH = 300
+# 이름표에 들어와도 보내지 않는 사람 정보 칸(후결자·합의자 목록·미지정 사유).
+POPYBARA_PERSON_DETAIL_KEYS = frozenset({'post_approvers', 'sales_agreers', 'sales_agreer_none_reason'})
 POPYBARA_JOB_SALT = 'popybara-agent-job'
 POPYBARA_JOB_MAX_AGE_SECONDS = 60 * 60
 POPYBARA_STATUS_RUNNING = 'running'
@@ -5361,6 +5391,34 @@ POPYBARA_CODE_LEAK_PATTERNS = [re.compile(p) for p in (
     r'\b[A-Za-z_]\w*\.[A-Za-z_]\w*\s*\(',                                        # 메서드 호출 obj.method(
     r'\b[a-z][a-z0-9]*_[a-z0-9_]+\b',                                            # snake_case 식별자(함수·필드 이름)
     r'\b[a-z]+[A-Z]\w*\s*\(',                                                    # camelCase 함수 호출
+    # claude 수정 (2026-12-13): 키·인증서 파일 확장자와 파스칼케이스 클래스 이름도 막는다(취약점 분석 — 이전엔 그대로 통과)
+    r'(?i)[\w-]\.(key|pem|crt|cer|p12|pfx|jks)\b',                               # 키·인증서 파일 확장자
+    r'(?<![A-Za-z0-9_])[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+(?![A-Za-z0-9_])',       # 파스칼케이스 클래스 이름(RequestDocumentViewSet)
+)]
+# claude 수정 (2026-12-13): X 답변 비밀 유출 검사 — 실제 비밀값 대조·비밀 형식·SQL(보조 안전망, X_PROJECT_DIR 분리가 근본 대책)
+# 대조할 비밀값: settings 이름 / 코드가 os.environ 에서 바로 읽는 환경변수 이름. DB 비밀번호는 DATABASES 에서 따로 읽는다.
+POPYBARA_SECRET_SETTING_NAMES = (
+    'SECRET_KEY', 'EMAIL_HOST_PASSWORD', 'EXTERNAL_DB_PASSWORD', 'LLM_API_KEY', 'X_API_KEY', 'DXHUB_API_KEY',
+    'OIDC_RP_CLIENT_SECRET', 'SERVICE_JWT_SECRET_KEY', 'EXTERNAL_API_KEY',
+)
+POPYBARA_SECRET_ENV_NAMES = ('MYSQL_ROOT_PASSWORD', 'DCQ_PASSWORD', 'RTDB_PASSWORD', 'BDQ_PASSWORD')
+# 영문·숫자만 남긴 길이가 이보다 짧은 비밀값은 일반 글자와 우연히 겹칠 수 있어 대조하지 않는다.
+POPYBARA_SECRET_MIN_LENGTH = 8
+POPYBARA_SECRET_KIND_VALUE = 'value'
+POPYBARA_SECRET_KIND_FORMAT = 'format'
+POPYBARA_SECRET_KIND_SQL = 'sql'
+POPYBARA_SECRET_FORMAT_PATTERNS = [re.compile(p) for p in (
+    r'-----BEGIN',                                                               # PEM 개인키·인증서 머리글
+    r'(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*_[A-Z0-9_]*[A-Z0-9](?![A-Za-z0-9_])',       # 대문자 환경변수 이름(LLM_API_KEY)
+    r'(?<![A-Za-z0-9_])\.env(?![A-Za-z0-9_])',                                   # 괄호·따옴표 안을 포함한 .env
+    r'(?<![A-Za-z0-9_+\-])(?=[A-Za-z0-9_+\-]*\d)(?=[A-Za-z0-9_+\-]*[A-Za-z])[A-Za-z0-9_+\-]{24,}',  # 영문·숫자 섞인 24자 이상 토큰('/' 제외 — URL 오탐 방지)
+    r'(?<![A-Za-z0-9])(?:[A-Za-z0-9]\s+){7,}[A-Za-z0-9](?![A-Za-z0-9])',         # 한 글자씩 띄운 영문·숫자 8개 이상
+)]
+POPYBARA_SQL_PATTERNS = [re.compile(p) for p in (
+    r'(?is)(?<![A-Za-z])select(?![A-Za-z]).{1,200}?(?<![A-Za-z])from(?![A-Za-z])',
+    r'(?i)(?<![A-Za-z])insert\s+into(?![A-Za-z])',
+    r'(?is)(?<![A-Za-z])update\s+\S+\s+set(?![A-Za-z])',
+    r'(?i)(?<![A-Za-z])delete\s+from(?![A-Za-z])',
 )]
 
 
@@ -5408,6 +5466,33 @@ def _popybara_find_guides(question):
 def _popybara_leaks_code(answer):
     """X 답변에 코드·파일 경로·함수·필드 이름 같은 구현 내용이 보이는가."""
     return any(p.search(answer) for p in POPYBARA_CODE_LEAK_PATTERNS)
+
+
+def _popybara_compact(text):
+    """영문·숫자만 남기고 소문자로 바꾼다(띄어 쓰기·구분자로 비밀값을 쪼개 우회하는 것을 막는다)."""
+    return re.sub(r'[^0-9a-z]', '', (text or '').lower())
+
+
+def _popybara_secret_values():
+    """대조할 비밀값 목록(영문·숫자만 남긴 소문자, POPYBARA_SECRET_MIN_LENGTH 미만·빈 값 제외)."""
+    raw = [getattr(settings, name, '') for name in POPYBARA_SECRET_SETTING_NAMES]
+    raw.append(settings.DATABASES.get('default', {}).get('PASSWORD', ''))
+    raw.extend(os.environ.get(name, '') for name in POPYBARA_SECRET_ENV_NAMES)
+    values = {_popybara_compact(str(v or '')) for v in raw}
+    return [v for v in values if len(v) >= POPYBARA_SECRET_MIN_LENGTH]
+
+
+# claude 수정 (2026-12-13): X 답변 비밀 유출 검사 — 실제 비밀값 대조 → 비밀 형식 → SQL 순으로 보고 걸린 종류를 돌려준다
+def _popybara_leaks_secret(answer):
+    """X 답변에 비밀값·비밀 형식·SQL 이 보이면 그 종류('value'·'format'·'sql'), 없으면 None."""
+    compact = _popybara_compact(answer)
+    if any(v in compact for v in _popybara_secret_values()):
+        return POPYBARA_SECRET_KIND_VALUE
+    if any(p.search(answer) for p in POPYBARA_SECRET_FORMAT_PATTERNS):
+        return POPYBARA_SECRET_KIND_FORMAT
+    if any(p.search(answer) for p in POPYBARA_SQL_PATTERNS):
+        return POPYBARA_SECRET_KIND_SQL
+    return None
 
 
 def _popybara_load_job(request, job):
@@ -5582,8 +5667,128 @@ def _popybara_document_summary(request, document_id):
     return '\n'.join(lines)
 
 
-def _popybara_llm_messages(question, history, knowledge, guides, situation_lines):
-    """LLM 에 보낼 메시지 — 시스템 지시, 채팅 기록, 그리고 근거 자료·지금 상황·질문을 담은 마지막 사용자 메시지."""
+# claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 입력값 글 정리, 칸 이름표, 과거 사람 반려 이력, 지시 블록
+def _popybara_form_text(raw):
+    """화면이 만든 작성 중 의뢰서 글([#번호] 칸 이름: 값 줄들)을 정리한다. 문자열이 아니면 ''. 상한을 넘으면 자른다."""
+    if not isinstance(raw, str):
+        return ''
+    return raw.strip()[:POPYBARA_FORM_TEXT_MAX_LENGTH]
+
+
+def _popybara_field_labels(raw):
+    """화면이 보낸 칸 이름표를 {그룹: {키: 이름}} 으로 정리한다. 모르는 그룹·문자열 아닌 값은 버리고, 그룹마다 개수·길이를 제한한다."""
+    groups = (POPYBARA_FIELD_LABEL_DETAIL, *POPYBARA_FIELD_LABEL_TABLES)
+    labels = {g: {} for g in groups}
+    if not isinstance(raw, dict):
+        return labels
+    for group in groups:
+        items = raw.get(group)
+        if not isinstance(items, dict):
+            continue
+        for key, label in list(items.items())[:POPYBARA_FIELD_LABEL_MAX_ITEMS]:
+            if isinstance(key, str) and isinstance(label, str) and label.strip():
+                labels[group][key] = label.strip()[:POPYBARA_FIELD_LABEL_MAX_LENGTH]
+    return labels
+
+
+def _popybara_value_text(value):
+    """입력값 하나를 글로 바꾼다. 빈 값은 ''. 목록은 쉼표로 잇고, 그 밖의 구조는 JSON 글로 바꿔 길이를 자른다."""
+    if value is None or value == '' or value == [] or value == {}:
+        return ''
+    if isinstance(value, bool):
+        text = 'YES' if value else 'NO'
+    elif isinstance(value, (str, int, float)):
+        text = str(value)
+    elif isinstance(value, list) and all(isinstance(v, (str, int, float)) for v in value):
+        text = ', '.join(str(v) for v in value)
+    else:
+        text = json.dumps(value, ensure_ascii=False, default=str)
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text[:POPYBARA_FIELD_VALUE_MAX_LENGTH]
+
+
+def _popybara_notes_text(notes, labels, max_length):
+    """저장된 의뢰서 내용(additional_notes 의 detail·J/O/뼈찜 표)을 '칸 이름: 값' 줄 글로 바꾼다.
+
+    이름표에 있는 칸만 쓴다(이름표에 없는 내부 키는 보내지 않는다). 사람 정보 칸은 이름표에 있어도 뺀다.
+    """
+    if not isinstance(notes, dict):
+        return ''
+    lines = []
+    detail = notes.get('detail')
+    if isinstance(detail, dict):
+        for key, label in labels[POPYBARA_FIELD_LABEL_DETAIL].items():
+            if key in POPYBARA_PERSON_DETAIL_KEYS:
+                continue
+            text = _popybara_value_text(detail.get(key))
+            if text:
+                lines.append(f'{label}: {text}')
+    for group, (rows_key, table_name) in POPYBARA_FIELD_LABEL_TABLES.items():
+        columns = labels[group]
+        rows = notes.get(rows_key)
+        if not columns or not isinstance(rows, list):
+            continue
+        for no, row in enumerate(rows, start=1):
+            if not isinstance(row, dict):
+                continue
+            parts = []
+            for key, label in columns.items():
+                text = _popybara_value_text(row.get(key))
+                if text:
+                    parts.append(f'{label}={text}')
+            if parts:
+                lines.append(f'{table_name} {no}행: ' + ', '.join(parts))
+    return '\n'.join(lines)[:max_length]
+
+
+def _popybara_past_rejections(request, labels):
+    """상신 전 검토에 참고할 과거 반려 이력 글. 없으면 ''.
+
+    사람이 낸 반려만 고른다 — System R(RS) 반려, 마스터 DB 변경 감지 자동반려('[자동반려]'·변경 감지 표시), 사유가 빈 반려는 뺀다.
+    제품·요청 목적과 상관없이 최근 순 POPYBARA_REVIEW_REJECTION_LIMIT 건(사용자 결정). 조회 범위는 이력 조회 '반려' 탭과 같다.
+    보내는 것: 반려 단계·요청 목적·반려 사유·당시 의뢰서 내용(건당 길이 제한). 반려자·작성자 이름·제목은 보내지 않는다.
+    """
+    viewset = RejectionSnapshotViewSet(request=request, format_kwarg=None, action='list')
+    snapshots = (
+        viewset.get_queryset()
+        .exclude(rejected_agent=POPYBARA_SYSTEM_R_AGENT)
+        .exclude(layer_drift_detected=True)
+        .exclude(reject_comment__startswith=mailer.AUTO_REJECT_COMMENT_PREFIX)
+        .exclude(reject_comment__startswith=mailer.SYSTEM_R_REJECT_COMMENT_PREFIX)
+        .exclude(reject_comment='')
+        .order_by('-rejected_at', '-id')[:POPYBARA_REVIEW_REJECTION_LIMIT]
+    )
+    blocks, used = [], 0
+    for no, snap in enumerate(snapshots, start=1):
+        notes = snap.get_detail()
+        detail = notes.get('detail') if isinstance(notes.get('detail'), dict) else {}
+        doc_text = _popybara_notes_text(notes, labels, POPYBARA_REVIEW_REJECTION_DOC_MAX_LENGTH)
+        block = (
+            f'반려 {no} — 반려 단계: {POPYBARA_AGENT_LABELS.get(snap.rejected_agent, snap.rejected_agent)}'
+            f' / 요청 목적: {detail.get("request_purpose") or "미선택"}\n'
+            f'반려 사유: {snap.reject_comment.strip()[:POPYBARA_REVIEW_COMMENT_MAX_LENGTH]}\n'
+            f'당시 의뢰서:\n{doc_text or "(내용 없음)"}'
+        )
+        if blocks and used + len(block) > POPYBARA_REVIEW_REJECTION_TOTAL_MAX_LENGTH:
+            break
+        blocks.append(block)
+        used += len(block)
+    return '\n\n'.join(blocks)
+
+
+def _popybara_form_blocks(form_text, review, rejections):
+    """작성 중 의뢰서·검토 지시 블록 목록(X 질문·LLM 마지막 메시지에 같은 모양으로 붙인다). 입력값 글이 없으면 빈 목록."""
+    if not form_text:
+        return []
+    blocks = [POPYBARA_FORM_INSTRUCTION, f'[작성 중인 의뢰서]\n{form_text}']
+    if review:
+        blocks.append(POPYBARA_REVIEW_INSTRUCTION)
+        blocks.append('[과거 반려 이력]\n' + (rejections or '참고할 과거 반려 이력이 없다.'))
+    return blocks
+
+
+def _popybara_llm_messages(question, history, knowledge, guides, situation_lines, form_blocks=()):
+    """LLM 에 보낼 메시지 — 시스템 지시, 채팅 기록, 그리고 근거 자료·지금 상황·작성 중 의뢰서·질문을 담은 마지막 사용자 메시지."""
     blocks = []
     if knowledge:
         blocks.append('\n\n'.join(f'[설명서] {title}\n{body}' for title, _, body in knowledge))
@@ -5592,6 +5797,7 @@ def _popybara_llm_messages(question, history, knowledge, guides, situation_lines
     if not blocks:
         blocks.append('[설명서] 이 질문과 맞는 자료를 찾지 못했다.')
     blocks.append('[지금 상황]\n' + '\n'.join(situation_lines))
+    blocks.extend(form_blocks)
     blocks.append(f'질문: {question}')
     return (
         [{'role': 'system', 'content': POPYBARA_SYSTEM_PROMPT}]
@@ -5616,15 +5822,20 @@ def popybara_ask(request):
 
     본문: `question`(필수, 최대 500자), `step_label`·`request_purpose`(선택, 화면 이름만 — 최대 50자),
     `skip_agent`(선택 — true 면 X 를 건너뛰고 LLM 으로 답한다: 채팅창에서 LLM 을 골랐을 때),
-    `agent_only`(선택 — true 면 X 로만 답한다: X 가 설정돼 있지 않거나 접수에 실패하면 LLM 으로 넘기지 않고
-    `{mode: 'agent_failed'}` 를 준다. 채팅창에서 AI 분석을 골랐을 때, 2026-12-13),
+    `agent_only`(선택 — true 면 X 접수에 실패했을 때 LLM 으로 넘기지 않고 `{mode: 'agent_failed'}` 를 준다.
+    화면은 늘 이 값을 보내고, 실패 안내의 [LLM으로 분석] 버튼을 누르면 `skip_agent` 로 다시 묻는다.
+    X 가 서버에 설정돼 있지 않으면 `agent_only` 여도 묻지 않고 바로 LLM 으로 답한다 — 2026-12-13 사용자 결정),
     `history`(선택, 이번 채팅의 이전 질문·답 `[{role: 'user'|'assistant', content}]`),
-    `error_messages`(선택, 의뢰서 화면의 최근 검증 오류 문구), `document_id`(선택, 결재 현황에서 열어 둔 의뢰서 id).
+    `error_messages`(선택, 의뢰서 화면의 최근 검증 오류 문구), `document_id`(선택, 결재 현황에서 열어 둔 의뢰서 id),
+    `form_text`(선택, 의뢰서 화면이 만든 작성 중 의뢰서 글 — `[#번호] 단계 칸 이름: 값` 줄, 최대 2만 자),
+    `review`(선택 — true 면 상신 전 검토: 과거 사람 반려 이력을 함께 보내 반려될 수 있는 부분을 짚게 한다. `form_text` 가 있을 때만),
+    `field_labels`(선택, 검토 때 과거 반려 당시 의뢰서를 글로 바꿀 칸 이름표 `{detail|jayer|oayer|bb: {키: 화면 이름}}`).
     X 접수 성공: `{mode: 'agent', job}` — 화면은 `GET /popybara/ask/<job>/` 로 결과를 기다린다.
-    X 에는 금지 지시와 질문만 보낸다(사용자 결정 2026-12-11). 접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다
-    — 단 `agent_only` 면 LLM 을 부르지 않고 `{mode: 'agent_failed'}`.
+    X 에는 금지 지시 + (작성 중 의뢰서·검토 지시·과거 반려 이력) + 질문을 보낸다(2026-12-13 — 이전엔 금지 지시와 질문만).
+    접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다 — 단 `agent_only` 면 LLM 을 부르지 않고 `{mode: 'agent_failed'}`.
     LLM 에 보내는 것(사용자 결정 2026-12-10·12-11): 질문, 사용자용 설명서 항목, 가이드 글, 화면·단계 이름, 요청 목적 이름,
-    채팅 기록(합 3만 자 초과분은 오래된 것부터 뺌), 화면 오류 문구, 열람 의뢰서 결재 상태 요약(이름·라인·제품·작성자 제외).
+    채팅 기록(합 3만 자 초과분은 오래된 것부터 뺌), 화면 오류 문구, 열람 의뢰서 결재 상태 요약(이름·라인·제품·작성자 제외),
+    작성 중 의뢰서 입력값(사람 정보 제외 — 2026-12-13), 검토면 과거 사람 반려 이력.
     코드·스케줄러 쿼리 등 구현 내용은 보내지 않는다.
     LLM 응답: `{mode: 'llm', source, answer, llm_used, history_trimmed, guides: [{id, title, feature_key, snippet}]}` —
     근거 자료가 없어도 LLM 을 부른다(2026-12-11). LLM 미설정·실패면 answer 는 null 이고 화면은 가이드 목록(있으면)만 보여 준다.
@@ -5639,18 +5850,26 @@ def popybara_ask(request):
     step_label = str(request.data.get('step_label', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
     purpose = str(request.data.get('request_purpose', '') or '').strip()[:POPYBARA_CONTEXT_FIELD_MAX_LENGTH]
     skip_agent = str(request.data.get('skip_agent', '')).strip().lower() in POPYBARA_TRUTHY
-    # claude 수정 (2026-12-13): AI 분석(X)만 쓰기로 한 질문은 X 가 없거나 접수에 실패해도 LLM 으로 넘기지 않는다(사용자 결정)
     agent_only = not skip_agent and str(request.data.get('agent_only', '')).strip().lower() in POPYBARA_TRUTHY
+    # claude 수정 (2026-12-13): 작성 중 의뢰서 글·상신 전 검토(과거 사람 반려 이력)를 X·LLM 에 같은 블록으로 붙인다
+    form_text = _popybara_form_text(request.data.get('form_text'))
+    review = bool(form_text) and str(request.data.get('review', '')).strip().lower() in POPYBARA_TRUTHY
+    rejections = (
+        _popybara_past_rejections(request, _popybara_field_labels(request.data.get('field_labels'))) if review else ''
+    )
+    form_blocks = _popybara_form_blocks(form_text, review, rejections)
 
+    # claude 수정 (2026-12-13): X 가 설정돼 있지 않으면 agent_only 여도 바로 LLM(사용자 결정). X 접수 실패만 agent_failed 로 알린다
     if not skip_agent and x_agent_client.is_configured():
         try:
-            session_id = x_agent_client.start(f'{POPYBARA_AGENT_INSTRUCTION}\n\n질문: {question}')
+            session_id = x_agent_client.start(
+                '\n\n'.join([POPYBARA_AGENT_INSTRUCTION, *form_blocks, f'질문: {question}'])
+            )
             job = signing.dumps({'s': session_id, 'u': request.user.pk}, salt=POPYBARA_JOB_SALT)
             return Response({'mode': POPYBARA_SOURCE_AGENT, 'job': job})
         except x_agent_client.XAgentError:
-            pass
-    if agent_only:
-        return Response({'mode': POPYBARA_MODE_AGENT_FAILED})
+            if agent_only:
+                return Response({'mode': POPYBARA_MODE_AGENT_FAILED})
 
     # claude 수정 (2026-12-11): 포피바라 5단계 — 설명서·지금 상황·채팅 기록을 근거로 붙이고, 근거가 없어도 LLM 을 부른다
     history, history_trimmed = _popybara_clean_history(request.data.get('history'))
@@ -5672,8 +5891,11 @@ def popybara_ask(request):
         return Response(payload)
 
     previous_questions = [h['content'] for h in reversed(history) if h['role'] == POPYBARA_ROLE_USER]
+    # 검토는 질문 문구('검토해 줘')만으로는 맞는 설명서가 없어 반려·검증 관련 항목을 함께 찾는다.
+    review_query = [POPYBARA_REVIEW_KNOWLEDGE_QUERY] if review else []
     knowledge = _popybara_find_knowledge(
-        [' '.join([question] + error_messages)] + previous_questions[:POPYBARA_KNOWLEDGE_PREVIOUS_QUESTIONS]
+        [' '.join([question] + review_query + error_messages)]
+        + previous_questions[:POPYBARA_KNOWLEDGE_PREVIOUS_QUESTIONS]
     )
     situation = [f'지금 화면·단계: {step_label or "알 수 없음"} / 작성 중인 요청 목적: {purpose or "미선택"}']
     if error_messages:
@@ -5685,7 +5907,7 @@ def popybara_ask(request):
         situation.append(document_summary)
     try:
         payload['answer'] = llm_client.chat(
-            _popybara_llm_messages(question, history, knowledge, guides, situation)
+            _popybara_llm_messages(question, history, knowledge, guides, situation, form_blocks)
         )
         payload['llm_used'] = True
     except llm_client.LLMError:
@@ -5699,7 +5921,8 @@ def popybara_ask_status(request, job):
     """X 에 접수한 질문의 결과를 돌려준다.
 
     응답 `status`: `running`(분석 중) / `done`(`answer`, `source: 'agent'`) / `fallback`(실패·중단·빈 답·조회 오류·
-    답변에 코드·구현 내용이 보임 — 화면이 `skip_agent` 로 LLM 에 다시 묻는다). 끝난 세션은 X 에서 지운다.
+    답변에 비밀값·비밀 형식·SQL·코드·구현 내용이 보임 — 화면은 AI 분석 실패를 알리고 [LLM으로 분석] 버튼을 보인다,
+    2026-12-13). 끝난 세션은 X 에서 지운다.
     서명이 틀리거나 만료됐거나 다른 사용자의 작업이면 404.
     """
     session_id = _popybara_load_job(request, job)
@@ -5721,7 +5944,15 @@ def popybara_ask_status(request, job):
     except x_agent_client.XAgentError:
         answer = ''
     x_agent_client.discard(session_id)
-    if not answer or _popybara_leaks_code(answer):
+    if not answer:
+        return fallback
+    # claude 수정 (2026-12-13): 비밀 유출이 보이면 경고 로그(사용자 id·종류만 — 답변·질문·비밀값은 남기지 않음) 후 fallback(화면은 AI 분석 실패 안내)
+    secret_kind = _popybara_leaks_secret(answer)
+    if secret_kind:
+        logging.getLogger(__name__).warning(
+            '[POPYBARA] X 답변 비밀 유출 차단 user=%s kind=%s', request.user.pk, secret_kind)
+        return fallback
+    if _popybara_leaks_code(answer):
         return fallback
     return Response({'status': POPYBARA_STATUS_DONE, 'answer': answer, 'source': POPYBARA_SOURCE_AGENT})
 

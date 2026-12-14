@@ -5889,24 +5889,23 @@ tr.row-auto-change-flash {
 .popy-ai-tag.agent { background: var(--success-light); color: var(--success); }
 .popy-analyzing .popy-dots { margin-right: 6px; vertical-align: middle; }
 .popy-guides a { font-size: 12.5px; color: var(--accent); }
-/* claude 수정 (2026-12-11): 채팅창 답변 방식 토글(X 분석/LLM)·설명, 오래 걸림 안내, 크기 조절 손잡이 */
-.popy-mode { display: flex; margin-top: 8px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.popy-mode button {
-  flex: 1;
-  padding: 4px 8px;
-  border: 0;
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.popy-mode button + button { border-left: 1px solid var(--border); }
-.popy-mode button.on { background: var(--accent); color: #fff; }
-.popy-mode button:disabled { cursor: not-allowed; opacity: 0.5; }
-.popy-mode-desc { margin-top: 4px; font-size: 11px; color: var(--text-muted); }
-.popy-mode-off { color: var(--warning, #d97706); }
+/* claude 수정 (2026-12-13): 답변 방식 토글(.popy-mode*)을 없앴다. 오래 걸림 안내, 크기 조절 손잡이 */
 .popy-slow { font-style: normal; }
+/* claude 수정 (2026-12-13): 답의 [#번호] 자리에 그리는 의뢰서 칸·행 바로가기 버튼 */
+.popy-goto {
+  display: inline;
+  margin: 0 2px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.6;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.popy-goto:hover { background: var(--accent-light); }
 .popy-resize {
   position: absolute;
   top: 0;
@@ -5928,7 +5927,6 @@ tr.row-auto-change-flash {
 }
 .popy-resize:hover, .popy-buddy.resizing .popy-resize { opacity: 1; }
 .popy-resize:hover { background-color: var(--accent-light, rgba(37, 99, 235, 0.08)); }
-.popy-mode-lock { color: var(--text-secondary); }
 .popy-buddy.resizing { user-select: none; }
 .popy-buddy.resizing, .popy-buddy.resizing * { cursor: nwse-resize; }
 .popy-ask { display: flex; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-light); }

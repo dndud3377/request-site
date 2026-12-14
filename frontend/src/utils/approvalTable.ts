@@ -778,6 +778,31 @@ export const getStagePendingEnteredAt = (doc: RequestDocument, stageAgent: strin
   return times.length > 0 ? times.reduce((min, t) => (t < min ? t : min)) : '';
 };
 
+// claude 수정 (2026-12-14): 결재 현황 '도착일' 칸 — 문서가 지금 있는 구역(2·3구역)에 도착한 시각 하나만 구한다(사용자 결정: 구역별 두 줄 → 현재 구역 1개)
+/** 도착일을 보여주는 가장 앞 구역의 zone_index(0-based) — 2구역. 1구역(zone_index 0)은 상신일과 같아 보여주지 않는다. */
+const ARRIVAL_MIN_ZONE_INDEX = 1;
+
+/**
+ * 최신 회차에서 문서가 지금 있는 구역(2구역 이상 중 가장 뒤 구역)에 도착한 시각(ISO).
+ * 구역 단계는 그 구역이 열릴 때 만들어지므로, 그 구역에 속한 단계(zone_index — 서버 pause_zones() 기준이라
+ * MAP 삭제·ADI CD 변경 등 문서 유형별 구역 구성이 그대로 반영된다)의 created_at 중 가장 이른 값을 쓴다.
+ * 1구역 진행 중·임시저장 문서는 빈 문자열(화면에는 '-').
+ */
+export const getCurrentZoneArrivedAt = (doc: RequestDocument): string => {
+  if (doc.status === 'draft') return '';
+  const round = getCurrentRound(doc);
+  const steps = (doc.approval_steps ?? []).filter(
+    (s) => (s.round ?? 1) === round && (s.zone_index ?? -1) >= ARRIVAL_MIN_ZONE_INDEX,
+  );
+  if (steps.length === 0) return '';
+  const currentZone = Math.max(...steps.map((s) => s.zone_index ?? -1));
+  const times = steps
+    .filter((s) => s.zone_index === currentZone)
+    .map((s) => s.created_at)
+    .filter((v): v is string => !!v);
+  return times.length > 0 ? times.reduce((min, v) => (v < min ? v : min)) : '';
+};
+
 /**
  * 검토 항목 때문에 MY 에 떠야 하는 문서인지.
  * 조건: 진행 중 + 현재 회차 J 단계가 대기 + 내가 검토자인 미확인 항목이 1건 이상.

@@ -1,7 +1,7 @@
 """VM 의 X 에이전트 서버(자체 JSON API) 호출 — 포피바라 질문을 비동기로 접수하고 결과를 조회한다.
 
 claude 수정 (2026-12-11): 포피바라 질문을 X 가 먼저 분석하도록 신설 — 접수(세션 생성 + 질문 전송)·조회·중단·정리.
-설정은 settings.X_BASE_URL / X_API_KEY / X_AGENT_ID / X_PROJECT_DIR(.env).
+설정은 settings.X_BASE_URL / X_API_KEY / X_AGENT_ID / X_PROJECT_DIR(.env). X_API_KEY 는 필수다(2026-12-13).
 질문·답변·토큰은 로그에 남기지 않는다(실패 종류·HTTP 코드만).
 """
 import logging
@@ -30,17 +30,15 @@ class XAgentError(Exception):
     """X 호출 실패(설정 없음·네트워크·HTTP 오류·응답 형식 오류). 메시지에 질문·답변·토큰을 담지 않는다."""
 
 
+# claude 수정 (2026-12-13): X_API_KEY 필수 — 토큰 없이 도는 X 는 내부망에서 직접 불려 backend 방어를 모두 건너뛸 수 있어 쓰지 않는다
 def is_configured():
-    """X 주소와 X 가 읽을 프로젝트 경로가 모두 설정돼 있는가."""
-    return bool((settings.X_BASE_URL or '').strip() and (settings.X_PROJECT_DIR or '').strip())
+    """X 주소, X 가 읽을 프로젝트 경로, X 접속 토큰(X_API_KEY)이 모두 설정돼 있는가."""
+    return bool((settings.X_BASE_URL or '').strip() and (settings.X_PROJECT_DIR or '').strip()
+                and (settings.X_API_KEY or '').strip())
 
 
 def _headers():
-    headers = {'Content-Type': 'application/json'}
-    token = (settings.X_API_KEY or '').strip()
-    if token:
-        headers['Authorization'] = f'Bearer {token}'
-    return headers
+    return {'Content-Type': 'application/json', 'Authorization': f'Bearer {settings.X_API_KEY.strip()}'}
 
 
 def _session_url(session_id='', suffix=''):

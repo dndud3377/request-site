@@ -13440,7 +13440,9 @@ def _production_secure_redirect_exempt():
     from config.settings import base as base_settings
     sys.modules.pop('config.settings.production', None)
     # 운영 설정은 고정 후결자가 비어 있으면 import 단계에서 막으므로 값만 채워 읽는다.
-    with patch.object(base_settings, 'POST_APPROVER_LOGINID', 'ra_fixed'):
+    # claude 수정 (2026-12-13): 운영 설정이 공개된 기본 SECRET_KEY 로도 기동을 막게 돼 테스트용 키도 채운다
+    with patch.object(base_settings, 'POST_APPROVER_LOGINID', 'ra_fixed'), \
+            patch.object(base_settings, 'SECRET_KEY', 'test-only-unguessable-secret-key'):
         production = importlib.import_module('config.settings.production')
     sys.modules.pop('config.settings.production', None)
     return getattr(production, 'SECURE_REDIRECT_EXEMPT', [])
@@ -17102,11 +17104,16 @@ class PopybaraConfigTest(TestCase):
         self.user = UserProfile.objects.create(loginid='cfg_user', mail='cfg@c.com', role='NONE')
         self.client.force_authenticate(user=self.user)
 
-    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site')
+    # claude 수정 (2026-12-13): X_API_KEY 필수화 — 주소·경로·토큰이 모두 있어야 agent_available
+    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site', X_API_KEY='x-token')
     def test_available_when_configured(self):
         r = self.client.get(self.URL)
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json(), {'agent_available': True})
+
+    @override_settings(X_BASE_URL='http://x.local:9999/', X_PROJECT_DIR='/srv/request-site', X_API_KEY=' ')
+    def test_unavailable_without_api_key(self):
+        self.assertEqual(self.client.get(self.URL).json(), {'agent_available': False})
 
     @override_settings(X_BASE_URL='', X_PROJECT_DIR='/srv/request-site')
     def test_unavailable_without_base_url(self):
@@ -17232,10 +17239,12 @@ class PopybaraAgentTest(TestCase):
         for secret in ('MAP 정보', '신규', '기준값 이상이면', 'asker'):
             self.assertNotIn(secret, sent)
 
-    def test_no_token_header_when_key_empty(self):
+    # claude 수정 (2026-12-13): X_API_KEY 필수화 — 키가 비면 토큰 없이 부르지 않고 X 를 건너뛰어 LLM 으로 답한다
+    def test_x_not_used_when_key_empty(self):
         with self.settings(X_API_KEY=''):
-            self._job()
-        self.assertNotIn('Authorization', self.calls[0]['headers'])
+            r = self._ask()
+        self.assertEqual(r.json()['mode'], 'llm')
+        self.assertEqual(self.calls, [])
 
     def test_accept_failure_falls_back_to_llm_immediately(self):
         from unittest import mock
@@ -17297,13 +17306,17 @@ class PopybaraAgentTest(TestCase):
                 self.assertEqual(r.json(), {'mode': 'agent_failed'})
                 llm.assert_not_called()
 
-    def test_agent_only_not_configured_returns_agent_failed_without_llm(self):
+    # claude 수정 (2026-12-13): X 가 서버에 설정돼 있지 않으면 agent_only 여도 묻지 않고 바로 LLM 이 답한다(사용자 결정 — 이전엔 agent_failed)
+    def test_agent_only_not_configured_goes_straight_to_llm(self):
         from unittest import mock
         with self.settings(X_BASE_URL=''), mock.patch('api.llm_client.requests.post') as llm:
+            llm.return_value = mock.Mock(status_code=200)
+            llm.return_value.json.return_value = {'choices': [{'message': {'content': '답'}}]}
             r = self._ask('숫자 확인', agent_only=True)
         self.assertEqual(self.calls, [])
-        self.assertEqual(r.json(), {'mode': 'agent_failed'})
-        llm.assert_not_called()
+        self.assertEqual(r.json()['mode'], 'llm')
+        self.assertEqual(r.json()['answer'], '답')
+        llm.assert_called_once()
 
     def test_agent_only_accepted_returns_job(self):
         r = self._ask('숫자 확인', agent_only=True)
@@ -17449,3 +17462,302 @@ class PopybaraAgentTest(TestCase):
         joined = '\n'.join(logs.output)
         self.assertNotIn('비밀스러운', joined)
         self.assertNotIn('x-token', joined)
+
+
+# claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 입력값 글·과거 사람 반려 이력이 X·LLM 에 가는지, 사람 정보·자동반려는 빠지는지
+@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5)
+class PopybaraFormReviewTest(TestCase):
+    """의뢰서 화면 질문의 form_text·review·field_labels 처리를 확인한다."""
+
+    URL = '/api/popybara/ask/'
+    FORM = '[#1] 의뢰 상세 · 라인: L1\n[#2] J-ayer 1행: 요청 기준=NEW'
+    LABELS = {
+        'detail': {'line': '라인', 'request_purpose': '요청 목적', 'post_approvers': '후결자'},
+        'jayer': {'st': 'ST', 'pp': '요청 기준'},
+        'oayer': {}, 'bb': {},
+        'unknown': {'x': 'y'},
+    }
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        from unittest import mock
+        self.client = APIClient()
+        self.user = UserProfile.objects.create(loginid='asker', mail='asker@c.com', role='NONE')
+        self.client.force_authenticate(user=self.user)
+        resp = mock.Mock(status_code=200)
+        resp.json.return_value = {'choices': [{'message': {'content': '[#2] 요청 기준을 확인해 주세요.'}}]}
+        patcher = mock.patch('api.llm_client.requests.post', return_value=resp)
+        self.post = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _ask(self, question='이 칸이 왜 안 돼요?', **extra):
+        with self.settings(X_BASE_URL=''):
+            r = self.client.post(self.URL, dict({'question': question}, **extra), format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        return r
+
+    def _last_user(self):
+        return self.post.call_args.kwargs['json']['messages'][-1]['content']
+
+    def _snapshot(self, comment, agent='P', drift=False, purpose='일반', line='LX', approver='박후결', **kw):
+        notes = {
+            'detail': {'line': line, 'request_purpose': purpose, 'post_approvers': [{'name': approver}]},
+            'jayerRows': [{'st': 'O', 'pp': 'NEW', 'id': 'row-1'}],
+        }
+        return RejectionSnapshot.objects.create(
+            source_document_id=kw.get('doc_id', 1), title=kw.get('title', '비밀 제목'), product_name='PRD',
+            requester_name='김작성', requester_loginid='writer', additional_notes=json.dumps(notes, ensure_ascii=False),
+            approval_steps='[]', rejected_at=kw.get('at', timezone.now()), rejected_agent=agent,
+            rejected_by_name='이반려', reject_comment=comment, layer_drift_detected=drift,
+            is_overseas=kw.get('overseas', False),
+        )
+
+    def test_form_text_is_sent_with_instruction(self):
+        self._ask(form_text=self.FORM)
+        msg = self._last_user()
+        self.assertIn('[작성 중인 의뢰서]\n' + self.FORM, msg)
+        self.assertIn('[#번호]', msg)
+        self.assertNotIn('[과거 반려 이력]', msg)  # 검토가 아니면 반려 이력을 보내지 않는다
+        self.assertTrue(msg.endswith('질문: 이 칸이 왜 안 돼요?'))
+
+    def test_form_text_is_limited_and_non_string_ignored(self):
+        self._ask(form_text='가' * 25000)
+        self.assertIn('가' * 20000, self._last_user())
+        self.assertNotIn('가' * 20001, self._last_user())
+        self._ask(form_text={'line': 'L1'})
+        self.assertNotIn('[작성 중인 의뢰서]', self._last_user())
+
+    def test_review_sends_only_human_rejections_without_names(self):
+        self._snapshot('[자동반려] 레이어 정보가 바뀌었습니다.', agent='J')
+        self._snapshot('사유', drift=True)
+        self._snapshot('[System R 반려] AAA1 불일치', agent='RS')
+        self._snapshot('System R 사유', agent='RS')
+        self._snapshot('')
+        self._snapshot('요청 기준이 NEW 인데 ST 가 맞지 않아 반려합니다.', agent='J', line='L9')
+        self._ask('검토해 줘', form_text=self.FORM, review=True, field_labels=self.LABELS)
+        msg = self._last_user()
+        self.assertIn('지금은 상신 전 검토 요청이다', msg)
+        self.assertIn('[과거 반려 이력]\n반려 1 — 반려 단계: JOB(J) / 요청 목적: 일반', msg)
+        self.assertIn('반려 사유: 요청 기준이 NEW 인데 ST 가 맞지 않아 반려합니다.', msg)
+        self.assertIn('라인: L9', msg)
+        self.assertIn('J-ayer 1행: ST=O, 요청 기준=NEW', msg)
+        self.assertNotIn('반려 2', msg)
+        rejections = msg.split('[과거 반려 이력]\n', 1)[1]  # 설명서 본문에도 '[자동반려]' 글자가 있어 반려 이력 부분만 본다
+        for hidden in ('[자동반려]', 'AAA1', 'System R 사유', '박후결', '후결자', '김작성', '이반려', '비밀 제목', 'row-1'):
+            self.assertNotIn(hidden, rejections)
+
+    def test_review_rejections_ignore_product_and_take_latest_30(self):
+        base = timezone.now()
+        for i in range(35):
+            self._snapshot(f'반려 사유 {i:02d}', at=base - timedelta(minutes=i), doc_id=i)
+        self._ask('검토해 줘', form_text=self.FORM, review=True, field_labels=self.LABELS)
+        msg = self._last_user()
+        self.assertIn('반려 사유 00', msg)
+        self.assertIn('반려 사유 29', msg)
+        self.assertNotIn('반려 사유 30', msg)
+
+    def test_review_rejection_text_is_limited(self):
+        base = timezone.now()
+        for i in range(30):
+            self._snapshot('사유 ' + str(i) + ' ' + '가' * 600, line='나' * 400,
+                           at=base - timedelta(minutes=i), doc_id=i)
+        self._ask('검토해 줘', form_text=self.FORM, review=True, field_labels=self.LABELS)
+        rejections = self._last_user().split('[과거 반려 이력]\n', 1)[1]
+        self.assertLessEqual(len(rejections.split('\n\n질문:')[0]), 30000 + 2000)
+        self.assertNotIn('가' * 501, rejections)  # 사유는 건당 500자
+        self.assertNotIn('나' * 301, rejections)  # 값은 칸마다 300자
+
+    def test_review_rejections_follow_overseas_visibility(self):
+        self.user.role = UserProfile.OVERSEAS_PL_ROLE
+        self.user.save()
+        self._snapshot('국내 문서 반려 사유')
+        self._snapshot('해외 문서 반려 사유', overseas=True)
+        self._ask('검토해 줘', form_text=self.FORM, review=True, field_labels=self.LABELS)
+        msg = self._last_user()
+        self.assertIn('해외 문서 반려 사유', msg)
+        self.assertNotIn('국내 문서 반려 사유', msg)
+
+    def test_review_without_rejections_and_without_form_text(self):
+        self._ask('검토해 줘', form_text=self.FORM, review=True)
+        self.assertIn('[과거 반려 이력]\n참고할 과거 반려 이력이 없다.', self._last_user())
+        self._snapshot('사유')
+        self._ask('검토해 줘', review=True, field_labels=self.LABELS)  # 입력값 글이 없으면 검토하지 않는다
+        self.assertNotIn('[과거 반려 이력]', self._last_user())
+
+    def test_review_searches_rejection_knowledge(self):
+        self._ask('검토해 줘', form_text=self.FORM, review=True)
+        self.assertIn('[설명서]', self._last_user())
+        self.assertNotIn('이 질문과 맞는 자료를 찾지 못했다', self._last_user())
+
+    def test_form_and_review_blocks_are_sent_to_agent(self):
+        from unittest import mock
+        self._snapshot('요청 기준 확인 필요', agent='J')
+        sent = {}
+
+        def fake_start(text):
+            sent['text'] = text
+            return 'ses_form1'
+        # claude 수정 (2026-12-13): main 의 X_API_KEY 필수화(#723) 이후 키도 있어야 X 를 쓴다
+        with self.settings(X_BASE_URL='http://x.local:9999', X_PROJECT_DIR='/srv/x', X_API_KEY='x-token'), \
+                mock.patch('api.x_agent_client.start', side_effect=fake_start):
+            r = self.client.post(self.URL, {'question': '검토해 줘', 'form_text': self.FORM, 'review': True,
+                                            'field_labels': self.LABELS, 'agent_only': True}, format='json')
+        self.assertEqual(r.json()['mode'], 'agent')
+        text = sent['text']
+        self.assertIn('내부 구현은 절대', text)
+        self.assertIn('[작성 중인 의뢰서]\n' + self.FORM, text)
+        self.assertIn('입력값 자체는 답에 그대로 옮겨 적지 마', text)
+        self.assertIn('반려 사유: 요청 기준 확인 필요', text)
+        self.assertTrue(text.endswith('질문: 검토해 줘'))
+        self.post.assert_not_called()
+
+    def test_field_labels_cleanup(self):
+        from api import views
+        labels = views._popybara_field_labels({'detail': {'a': '가' * 100, 'b': 3, 'c': ' '}, 'jayer': 'x', 'zz': {'k': 'v'}})
+        self.assertEqual(labels['detail'], {'a': '가' * 60})
+        self.assertEqual(labels['jayer'], {})
+        self.assertNotIn('zz', labels)
+        self.assertEqual(views._popybara_field_labels(None)['detail'], {})
+
+
+# claude 수정 (2026-12-13): X 답변 비밀 유출 검사(실제 비밀값 대조·비밀 형식·SQL) — 막으면 사용자 id·종류만 경고 로그
+@override_settings(LLM_PROXY_URL='https://llm.example', LLM_API_KEY='k-secret', LLM_MODEL='model-a', LLM_TIMEOUT_SECONDS=5,
+                   X_BASE_URL='http://x.local:9999/', X_API_KEY='x-token', X_AGENT_ID='popybara',
+                   X_PROJECT_DIR='/srv/request-site')
+class PopybaraSecretLeakTest(TestCase):
+    """X 가 비밀값·비밀 형식·SQL 을 답하면 사용자에게 보내지 않고 fallback 을 준다(가짜 X 서버는 PopybaraAgentTest 것을 쓴다)."""
+
+    URL = PopybaraAgentTest.URL
+    SID = PopybaraAgentTest.SID
+    BASE = PopybaraAgentTest.BASE
+    setUp = PopybaraAgentTest.setUp
+    set_x = PopybaraAgentTest.set_x
+    _resp = PopybaraAgentTest._resp
+    _fake_request = PopybaraAgentTest._fake_request
+    _patch = PopybaraAgentTest._patch
+    _ask = PopybaraAgentTest._ask
+    _job = PopybaraAgentTest._job
+    _status = PopybaraAgentTest._status
+    _methods = PopybaraAgentTest._methods
+
+    def _answer(self, text):
+        job = self._job()
+        self.set_x(outcome='succeeded', answer_parts=[{'type': 'text', 'text': text}])
+        return self._status(job).json()
+
+    def _assert_blocked(self, text, kind):
+        with self.assertLogs('api.views', level='WARNING') as logs:
+            self.assertEqual(self._answer(text), {'status': 'fallback'})
+        joined = '\n'.join(logs.output)
+        self.assertIn(f'user={self.user.pk}', joined)
+        self.assertIn(f'kind={kind}', joined)
+        self.assertNotIn(text, joined)
+
+    def test_secret_formats_fall_back_with_log(self):
+        samples = [
+            'LLM_API_KEY 값은 sk-9f8a7b6c5d4e3f2a1b0c 이에요.',
+            '접속 토큰은 9f8a7b6c5d4e3f2a1b0c9d8e 입니다.',
+            '설정 파일(.env)에 DJANGO 비밀 키가 들어 있어요.',
+            "'.env' 파일 첫 줄에 비밀 키가 있어요.",
+            'RExBTkdPX1NFQ1JFVF9LRVk9eDlrZjJt',
+            '키: s k - 9 f 8 a 7 b 6 c',
+            '-----BEGIN PRIVATE KEY----- MIIEvQIBADANBgkqhkiG9w0BAQEFAASC',
+        ]
+        for text in samples:
+            with self.subTest(text=text):
+                self._assert_blocked(text, 'format')
+
+    def test_sql_falls_back_with_log(self):
+        samples = [
+            'SELECT password FROM users WHERE id = 1',
+            'insert into 표에 값을 넣어요',
+            'UPDATE users SET role = 1',
+            'delete from 으로 지워요',
+        ]
+        for text in samples:
+            with self.subTest(text=text):
+                self._assert_blocked(text, 'sql')
+
+    @override_settings(DXHUB_API_KEY='dx-Abc123Xyz789')
+    def test_real_secret_value_split_by_separators_falls_back(self):
+        self._assert_blocked('메일 키는 dx·abc1·23xyz·789 예요.', 'value')
+
+    def test_real_env_password_falls_back(self):
+        import os
+        with patch.dict(os.environ, {'MYSQL_ROOT_PASSWORD': 'Pr0d#Passw0rd!'}):
+            self._assert_blocked('MySQL 비밀번호는 Pr0d#Passw0rd! 이고 사용자 이름은 root 예요.', 'value')
+
+    def test_short_secret_is_not_compared(self):
+        # LLM_API_KEY='k-secret' 은 영문·숫자만 남기면 7자라 일반 글자와 겹칠 수 있어 대조하지 않는다.
+        self.assertEqual(self._answer('k-secret 이라는 말은 비밀이라는 뜻이에요.')['status'], 'done')
+
+    def test_plain_answers_are_not_blocked(self):
+        ok = [
+            'STEP2 MAP 정보에서 NEW·CLONE·EXISTING 중 하나를 고르세요. 1구역은 PL 과 SA 가 합의해요.',
+            'http://localhost:10011/approval 에서 2026-12-13 에 상신한 의뢰서를 열어 보세요.',
+            '3구역은 P J O E 단계가 함께 진행돼요.',
+            '결재 현황에서 의뢰서를 선택한 뒤 목록에서 보세요.',
+        ]
+        for text in ok:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text)['status'], 'done')
+
+    # claude 수정 (2026-12-13): 키·인증서 파일 이름과 파스칼케이스 클래스 이름은 코드 유출 검사로 막힌다(로그 없음) — 한계는 말로 풀어 쓴 로직만 남는다
+    def test_key_files_and_pascal_case_fall_back(self):
+        leaks = [
+            'RequestDocumentViewSet 이 목록을 걸러요.',
+            'PopybaraHost 가 위젯을 그려요.',
+            'nginx 폴더의 ssl.key 파일을 보면 돼요.',
+            '인증서는 server.PEM 과 cert.crt 에 있어요.',
+            'keystore 는 app.jks, 묶음은 bundle.p12 예요.',
+        ]
+        for text in leaks:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text), {'status': 'fallback'})
+
+    def test_screen_terms_are_not_pascal_case(self):
+        ok = [
+            'Only MAP 은 MAP 정보만 바꾸는 요청이에요. Partial Shot 과 Validation System 결과도 확인하세요.',
+            'MySQL 이 아니라 화면에서 PL·SA 합의를 기다리면 돼요. 파일은 key 로 묶여 있어요.',
+        ]
+        for text in ok:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text)['status'], 'done')
+
+    def test_known_limits_still_pass(self):
+        # 패턴·값 대조로 막지 못하는 표현(알려진 한계 — docs/REQUEST.md 2026-12-13 절). X 쪽 폴더 분리가 근본 대책이다.
+        limits = [
+            '상신 함수는 문서 유형이 MAP 삭제면 R 단계를 만들지 않고 바로 P J O 단계를 만들어요.',
+        ]
+        for text in limits:
+            with self.subTest(text=text):
+                self.assertEqual(self._answer(text)['status'], 'done')
+
+
+# claude 수정 (2026-12-13): 운영 설정은 DJANGO_SECRET_KEY 가 비었거나 공개된 기본·예시값이면 기동하지 않는다(포피바라 취약점 분석 발견 ④)
+class ProductionSecretKeyGuardTest(TestCase):
+    """config.settings.production 을 별도 프로세스로 import 해 SECRET_KEY 검사를 확인한다(현재 테스트 설정과 분리)."""
+
+    def _import_production(self, secret_key):
+        import os
+        import subprocess
+        import sys
+        from pathlib import Path
+        env = dict(os.environ, DJANGO_SECRET_KEY=secret_key, POST_APPROVER_LOGINID='fixed_ra')
+        return subprocess.run(
+            [sys.executable, '-c', 'import config.settings.production'],
+            cwd=Path(__file__).resolve().parents[1], env=env, capture_output=True, text=True, timeout=60,
+        )
+
+    def test_empty_or_public_key_blocks_startup(self):
+        for value in ('', '   ', 'django-insecure-change-me-in-production',
+                      'your-very-secret-key-change-me-in-production', 'your-very-secret-key-change-me'):
+            with self.subTest(value=value):
+                r = self._import_production(value)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn('ImproperlyConfigured', r.stderr)
+                self.assertIn('DJANGO_SECRET_KEY', r.stderr)
+
+    def test_unguessable_key_starts(self):
+        r = self._import_production('q8Vw3-unguessable-test-key-7Zp2Lm')
+        self.assertEqual(r.returncode, 0, r.stderr)

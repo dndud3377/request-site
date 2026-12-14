@@ -32,7 +32,7 @@ import {
   hasActiveStageStep, getStagePendingEnteredAt, isMyDocument,
   getDocDetailFields, getMapPurposeKey, getDocSubmittedDate, MAP_PURPOSE_NA,
   LAYER_DRIFT_FILTER_OPTION, isLayerDriftVisible, SYSTEM_R_AGENT, hasInvolvedConfirmTarget,
-  isSubmittedByMe, isApprovalTargetForMe, MyFilterUser,
+  isSubmittedByMe, isApprovalTargetForMe, MyFilterUser, getCurrentZoneArrivedAt,
 } from '../utils/approvalTable';
 import { OPTION_LINE, OPTION_REQUEST_PURPOSE, MAP_TYPE_CLONE, MAP_TYPE_EXISTING, MAP_TYPE_DELETE_REQ } from './RequestPage/constants';
 import { TOUR_APPROVAL_DOCS, TOUR_APPROVAL_MY_IDS, TOUR_APPROVAL_DETAIL_DOC, TOUR_APPROVAL_ASSIGN_DOC, TOUR_ASSIGN_MEMBERS, TOUR_REVIEW_ITEM_CANDIDATES, TOUR_PAUSE_REASON } from './approvalTourSeed';
@@ -2629,6 +2629,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 >
                   {t('approval.col_submitted')}{colSortIndicator('submitted')}
                 </th>
+                {/* claude 수정 (2026-12-14): 상신일 옆에 현재 구역 도착일 칸 추가 */}
+                <th>{t('approval.col_zone_arrived')}</th>
                 <th>{t('approval.col_requester')}</th>
                 <th>{t('approval.col_current_stage')}</th>
                 <th>{t('approval.col_final_completion')}</th>
@@ -2731,6 +2733,11 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                     <td>
                       <div>{formatDate(getDocSubmittedDate(doc))}</div>
                       <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{formatTime(getDocSubmittedDate(doc))}</div>
+                    </td>
+                    {/* claude 수정 (2026-12-14): 현재 구역(2·3구역) 도착 시각 — 상신일과 같은 날짜/시:분 두 줄, 1구역·임시저장은 '-' */}
+                    <td>
+                      <div>{formatDate(getCurrentZoneArrivedAt(doc))}</div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{formatTime(getCurrentZoneArrivedAt(doc))}</div>
                     </td>
                     <td>
                       <div>{doc.requester_name}</div>

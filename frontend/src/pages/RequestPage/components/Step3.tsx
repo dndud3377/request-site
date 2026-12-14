@@ -345,7 +345,8 @@ const Step3: React.FC<Step3Props> = ({
                     } as React.CSSProperties,
                   });
                   return (
-                    <tr key={row.id} className={autoChangeFlashRowIds.has(row.id) ? AUTO_CHANGE_FLASH_CLASS : undefined}>
+                    // claude 수정 (2026-12-13): 포피바라 답의 [#번호] 이동 버튼이 이 행을 찾도록 행 id 를 단다
+                    <tr key={row.id} data-popy-row={row.id} className={autoChangeFlashRowIds.has(row.id) ? AUTO_CHANGE_FLASH_CLASS : undefined}>
                       <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>{idx + 1}</td>
                       <td style={{ backgroundColor: greyBg ? regBg : undefined }}><input value={row.updated ?? ''} readOnly style={{ background: greyBg ? regBg : undefined, color: '#666' }} /></td>
                       <td {...cellProps('process_id', greyBg ? regBg : undefined)}><input value={row.process_id} readOnly={rowInactive || isRegistered || row.loaded} disabled={rowInactive || isRegistered} onChange={(e) => handleOayerChange(row.id, 'process_id', e.target.value)} style={{ backgroundColor: greyBg ? regBg : undefined }} /></td>

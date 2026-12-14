@@ -216,8 +216,10 @@ const Step2: React.FC<Step2Props> = ({
                 } as React.CSSProperties,
               });
               return (
+                // claude 수정 (2026-12-13): 포피바라 답의 [#번호] 이동 버튼이 이 행을 찾도록 행 id 를 단다
                 <tr
                   key={row.id}
+                  data-popy-row={row.id}
                   className={[mappedJayerRowIds.has(row.id) ? 'row-mapped' : '', autoChangeFlashRowIds.has(row.id) ? AUTO_CHANGE_FLASH_CLASS : ''].filter(Boolean).join(' ')}
                 >
                   <td style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.85rem' }}>{idx + 1}</td>

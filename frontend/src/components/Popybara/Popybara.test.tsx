@@ -2,6 +2,7 @@
  * claude 수정 (2026-12-10): 포피바라 테스트 — 앱 전역 위젯으로 바뀌어 의뢰서 정보(request)를 따로 넘기고,
  * 화면별 인사말·의뢰서 밖에서 경로 미리보기 숨김·드래그·전역 등록(Provider/Host) 테스트를 더했다.
  * 단계 안내·결재 경로 미리보기 표시·요청 목적 변경 예고·오류 안내·가이드 질문·숨기기.
+ * claude 수정 (2026-12-13): 답변 방식 고르기·화면/단계 안내 제거, AI 분석 실패 시 [LLM으로 분석], 작성 중 의뢰서 글·[#번호] 이동·상신 전 검토.
  *
  * ⚠️ CRA jest 설정은 resetMocks: true 라 jest.mock 은 평범한 함수 + mockState 로 쓴다.
  */
@@ -17,6 +18,7 @@ import {
   usePopybaraRequest,
 } from './PopybaraProvider';
 import { RoutePreviewState } from './useRoutePreview';
+import { EMPTY_POPYBARA_FORM_SNAPSHOT, PopybaraFormSnapshot, PopybaraFormTarget } from './formSnapshot';
 import i18n from '../../i18n';
 
 // claude 수정 (2026-12-11): X 에이전트 경로 추가 — agentJob 이 있으면 첫 질문(skip_agent 없음)은 접수 응답을 주고,
@@ -31,6 +33,9 @@ type AskParams = {
   history?: { role: string; content: string }[];
   error_messages?: string[];
   document_id?: number;
+  form_text?: string;
+  review?: boolean;
+  field_labels?: unknown;
 };
 const mockState: {
   params: AskParams | null;
@@ -44,15 +49,13 @@ const mockState: {
   jobPolls: number;
   cancelled: string[];
   trimmed: boolean;
-  agentAvailable: boolean;
-  configFail: boolean;
   hold: boolean;
   release: (() => void) | null;
   agentStartFail: boolean;
 } = {
   params: null, calls: [], answer: null, guides: [], fail: false,
   agentJob: null, jobStatuses: [], jobFail: false, jobPolls: 0, cancelled: [], trimmed: false,
-  agentAvailable: true, configFail: false, hold: false, release: null, agentStartFail: false,
+  hold: false, release: null, agentStartFail: false,
 };
 
 // claude 수정 (2026-12-11): 홈 첫 인사 — 전역 Host 가 useAuth 로 로그인 사용자 이름을 읽는다
@@ -63,12 +66,9 @@ jest.mock('../../contexts/AuthContext', () => ({
   useAuth: () => ({ currentUser: mockAuth.user }),
 }));
 
-// claude 수정 (2026-12-11): X/LLM 선택 — config(서버 X 사용 가능 여부) 목을 더하고, hold 면 LLM 답을 release() 할 때까지 붙잡아 둔다(오래 걸림 안내 검증)
+// claude 수정 (2026-12-13): 답변 방식 고르기를 없애 config 목을 뺐다. hold 면 LLM 답을 release() 할 때까지 붙잡아 둔다(오래 걸림 안내 검증)
 jest.mock('../../api/client', () => ({
   popybaraAPI: {
-    config: () => (mockState.configFail
-      ? Promise.reject(new Error('x'))
-      : Promise.resolve({ data: { agent_available: mockState.agentAvailable } })),
     ask: (params: AskParams) => {
       mockState.params = params;
       mockState.calls.push(params);
@@ -124,6 +124,8 @@ const makeRequest = (o: Partial<PopybaraRequestContext> = {}): PopybaraRequestCo
   errorEvent: null,
   errorTargetSelector: '.form-error',
   onOpenFeatureGuide: () => undefined,
+  getFormSnapshot: () => EMPTY_POPYBARA_FORM_SNAPSHOT,
+  goToFormTarget: () => undefined,
   ...o,
 });
 
@@ -168,8 +170,6 @@ beforeEach(() => {
   mockState.jobPolls = 0;
   mockState.cancelled = [];
   mockState.trimmed = false;
-  mockState.agentAvailable = true;
-  mockState.configFail = false;
   mockState.hold = false;
   mockState.release = null;
   mockState.agentStartFail = false;
@@ -186,11 +186,33 @@ const flush = () => act(() => { jest.runOnlyPendingTimers(); });
 const popyBox = () => screen.getByRole('complementary', { name: '포피바라' });
 const charButton = () => screen.getByRole('button', { name: /말풍선 열고 닫기/ });
 
-test('STEP1 안내와 빈 필수 칸을 말한다', () => {
-  renderPopy({ missingRequired: ['라인', '조리법'] });
+// claude 수정 (2026-12-13): 단계를 옮길 때마다 하던 안내(단계 소개·작성 단계 수·빈 필수 칸)를 없앴다(사용자 결정)
+test('단계 안내를 하지 않는다 — 단계를 옮겨도 단계 소개·작성 단계 수·빈 필수 칸을 말하지 않는다', () => {
+  const { rerenderWith } = renderPopy({ missingRequired: ['라인', '조리법'], requestPurpose: '신규' });
   flush();
-  expect(screen.getByText(/의뢰 상세 단계예요/)).toBeTruthy();
-  expect(screen.getByText('아직 비어 있는 필수 칸: 라인, 조리법')).toBeTruthy();
+  rerenderWith({ step: 2 });
+  flush();
+  expect(screen.queryByText(/단계예요/)).toBeNull();
+  expect(screen.queryByText(/아직 비어 있는 필수 칸/)).toBeNull();
+  expect(screen.queryByText(/단계를 모두 작성해요/)).toBeNull();
+  expect(screen.getByText('아직 나눈 대화가 없어요.')).toBeTruthy();
+});
+
+test('STEP1 필수 칸을 다 채운 순간에는 여전히 알려 준다', () => {
+  const { rerenderWith } = renderPopy({ missingRequired: ['라인'] });
+  flush();
+  rerenderWith({ missingRequired: [] });
+  flush();
+  expect(screen.getByText(/필수 칸을 모두 채웠어요/)).toBeTruthy();
+});
+
+test('1단계가 마지막 단계(ADI CD 변경)면 필수 칸을 다 채워도 "다음" 안내를 하지 않고 검토 권유만 남는다', () => {
+  const { rerenderWith } = renderPopy({ missingRequired: ['요청 목적'], lastStep: 1 });
+  flush();
+  rerenderWith({ missingRequired: [] });
+  flush();
+  expect(screen.queryByText(/필수 칸을 모두 채웠어요/)).toBeNull();
+  expect(screen.getByText(/제게 검토를 맡겨 보세요/)).toBeTruthy();
 });
 
 test('결재 경로 미리보기: 구역별 agent 와 빈 구역 "없음"을 보여 준다', () => {
@@ -206,10 +228,125 @@ test('요청 목적을 고르기 전에는 경로 대신 안내 문구', () => {
   expect(screen.getByText('요청 목적을 고르면 결재 구역이 여기 나타나요.')).toBeTruthy();
 });
 
-test('짧은 경로 목적은 마지막 작성 단계를 알려 준다', () => {
-  renderPopy({ requestPurpose: 'Only MAP', lastStep: 2 });
+// ----- 상신 전 검토(2026-12-13) -----
+
+test('마지막 단계에 오면 검토를 맡겨 보라고 말하고 [검토 맡기기] 버튼을 단다(짧은 경로는 그 목적의 마지막 단계)', () => {
+  const { rerenderWith } = renderPopy({ requestPurpose: 'Only MAP', lastStep: 2 });
   flush();
-  expect(screen.getByText(/2단계\(MAP 정보\)까지만 작성/)).toBeTruthy();
+  expect(screen.queryByText(/제게 검토를 맡겨 보세요/)).toBeNull();
+  rerenderWith({ step: 2 });
+  flush();
+  expect(screen.getByText(/마지막 단계예요! 상신하기 전에 제게 검토를 맡겨 보세요/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '검토 맡기기' })).toBeTruthy();
+});
+
+test('마지막 단계를 떠났다 다시 오면 또 권유하고, 같은 단계에 머무는 동안은 한 번만 말한다', () => {
+  const { rerenderWith } = renderPopy({ step: 5 });
+  flush();
+  rerenderWith({ step: 5, requestPurpose: '신규' });
+  flush();
+  expect(screen.getAllByText(/제게 검토를 맡겨 보세요/)).toHaveLength(1);
+  rerenderWith({ step: 4 });
+  flush();
+  rerenderWith({ step: 5 });
+  flush();
+  expect(screen.getAllByText(/제게 검토를 맡겨 보세요/)).toHaveLength(2);
+});
+
+test('마지막 단계 검토 권유: StrictMode 로 effect 가 두 번 돌아도 한 번만 말한다', () => {
+  const request = makeRequest({ step: 5 });
+  render(
+    <React.StrictMode>
+      <Popybara pageKey="request" request={request} approvalDocId={null} onHide={() => undefined} />
+    </React.StrictMode>,
+  );
+  flush();
+  expect(screen.getAllByText(/제게 검토를 맡겨 보세요/)).toHaveLength(1);
+});
+
+const FORM: PopybaraFormSnapshot = {
+  text: '[#1] STEP1 의뢰 상세 · 라인: L1\n[#2] STEP3 · J-ayer 정보 1행: ST_J=O',
+  targets: {
+    1: { kind: 'field', step: 1, label: '라인', findText: '라인' },
+    2: { kind: 'row', step: 3, rowId: 'j-1', label: 'J-ayer 정보 1행' },
+  },
+  fieldLabels: { detail: { line: 'STEP1 의뢰 상세 · 라인' }, jayer: { st: 'ST_J' }, oayer: {}, bb: {} },
+};
+
+test('[검토 맡기기]를 누르면 검토 질문을 review·칸 이름표·입력값 글과 함께 보낸다', async () => {
+  mockState.answer = '반려될 만한 부분을 찾지 못했어요.';
+  const { rerenderWith } = renderPopy({ getFormSnapshot: () => FORM });
+  flush();
+  rerenderWith({ step: 5 });
+  flush();
+  fireEvent.click(screen.getByRole('button', { name: '검토 맡기기' }));
+  await screen.findByText('반려될 만한 부분을 찾지 못했어요.');
+  expect(screen.getByText('상신하기 전에 이 의뢰서를 검토해 주세요.')).toBeTruthy();
+  expect(mockState.calls[0]).toMatchObject({
+    question: '상신하기 전에 이 의뢰서를 검토해 주세요.', review: true, form_text: FORM.text,
+    field_labels: FORM.fieldLabels, agent_only: true,
+  });
+});
+
+test('의뢰서 화면에서 "검토해 줘" 같은 문장은 검토로, "검토자" 질문은 일반 질문으로 보낸다', async () => {
+  mockState.answer = '답이에요.';
+  renderPopy({ getFormSnapshot: () => FORM });
+  flush();
+  askQuestion('이거 검토 좀 해줘');
+  await screen.findByText('답이에요.');
+  expect(mockState.calls[0].review).toBe(true);
+  askQuestion('검토자는 누구예요?');
+  await waitFor(() => expect(mockState.calls).toHaveLength(2));
+  expect(mockState.calls[1].review).toBeUndefined();
+  expect(mockState.calls[1].form_text).toBe(FORM.text);
+});
+
+test('의뢰서 밖에서는 "검토해 줘"라고 해도 검토로 보내지 않고 입력값 글도 없다', async () => {
+  render(<Popybara pageKey="approval" request={null} approvalDocId={null} onHide={() => undefined} />);
+  flush();
+  askQuestion('검토해 줘');
+  await waitFor(() => expect(mockState.calls).toHaveLength(1));
+  expect(mockState.calls[0].review).toBeUndefined();
+  expect(mockState.calls[0].form_text).toBeUndefined();
+});
+
+// ----- 작성 중 의뢰서 원인 분석·[#번호] 이동(2026-12-13) -----
+
+test('의뢰서 화면의 질문에는 입력값 글을 함께 보내고(검토 아님), 입력값이 없으면 보내지 않는다', async () => {
+  mockState.answer = '답이에요.';
+  renderPopy({ getFormSnapshot: () => FORM });
+  flush();
+  askQuestion('라인을 못 고르겠어요. 왜 그래요?');
+  await screen.findByText('답이에요.');
+  expect(mockState.calls[0].form_text).toBe(FORM.text);
+  expect(mockState.calls[0].review).toBeUndefined();
+  expect(mockState.calls[0].field_labels).toBeUndefined();
+});
+
+test('답의 [#번호]는 그 칸·행 바로가기 버튼이 되고, 누르면 그 위치로 이동을 부탁한다. 모르는 번호는 글자 그대로 둔다', async () => {
+  mockState.answer = '[#1] 라인이 비어 있어요. [#2] ST 를 확인하세요. [#99] 는 없어요.';
+  const moved: PopybaraFormTarget[] = [];
+  renderPopy({ getFormSnapshot: () => FORM, goToFormTarget: (target) => { moved.push(target); } });
+  flush();
+  askQuestion('왜 안 돼요?');
+  const lineButton = await screen.findByRole('button', { name: '→ 라인 바로가기' });
+  expect(screen.getByRole('button', { name: '→ J-ayer 정보 1행 바로가기' })).toBeTruthy();
+  expect(screen.getByText(/\[#99\] 는 없어요\./)).toBeTruthy();
+  expect(screen.queryByText(/\[#1\]/)).toBeNull();
+  fireEvent.click(lineButton);
+  fireEvent.click(screen.getByRole('button', { name: '→ J-ayer 정보 1행 바로가기' }));
+  expect(moved).toEqual([FORM.targets[1], FORM.targets[2]]);
+});
+
+test('AI 분석(X) 답의 [#번호]도 바로가기 버튼이 된다', async () => {
+  mockState.agentJob = 'job-t';
+  mockState.jobStatuses = [{ status: 'done', answer: '[#2] 행을 보세요.', source: 'agent' }];
+  renderPopy({ getFormSnapshot: () => FORM });
+  flush();
+  askQuestion('검토해 주세요');
+  await screen.findByText(/분석하고 있어요/);
+  await pollOnce();
+  expect(await screen.findByRole('button', { name: '→ J-ayer 정보 1행 바로가기' })).toBeTruthy();
 });
 
 test('J-ayer 단계에서 요청 기준으로 계산한 목적이 다르면 변경을 예고한다', () => {
@@ -239,6 +376,11 @@ const GUIDE = { id: 3, title: '숫자 확인 필수', feature_key: 'step2_num_ch
 const askQuestion = (q: string) => {
   fireEvent.change(screen.getByLabelText(/포피바라에게 묻기/), { target: { value: q } });
   fireEvent.submit(screen.getByLabelText(/포피바라에게 묻기/).closest('form') as HTMLFormElement);
+};
+
+/** 폴링 타이머를 한 번 돌리고 그 안의 비동기 조회가 끝나기를 기다린다. */
+const pollOnce = async () => {
+  await act(async () => { jest.advanceTimersByTime(2000); });
 };
 
 test('LLM 답변이 오면 LLM 답변 표시와 근거 가이드를 보여 주고, 단계·요청 목적 이름만 보낸다', async () => {
@@ -285,11 +427,6 @@ test('질문 API 가 실패하면 오류 문구를 보여 준다', async () => {
 
 // ----- X 에이전트 분석(2026-12-11) -----
 
-/** 폴링 타이머를 한 번 돌리고 그 안의 비동기 조회가 끝나기를 기다린다. */
-const pollOnce = async () => {
-  await act(async () => { jest.advanceTimersByTime(2000); });
-};
-
 test('X 가 접수하면 분석 중 표시를 하고, 끝나면 AI 분석 답변 배지로 답을 보여 준다', async () => {
   mockState.agentJob = 'job-1';
   mockState.jobStatuses = [{ status: 'running' }, { status: 'done', answer: '다음 버튼을 누르면 돼요.', source: 'agent' }];
@@ -308,20 +445,43 @@ test('X 가 접수하면 분석 중 표시를 하고, 끝나면 AI 분석 답변
   expect(mockState.cancelled).toEqual([]);
 });
 
-// claude 수정 (2026-12-11): AI 분석(X)으로 고정한 채팅에서는 X 가 실패해도 LLM 으로 넘기지 않는다 — [새 채팅]에서 LLM 을 고르라고 알린다
-test('X 가 fallback 을 주면 LLM 에 다시 묻지 않고, 새 채팅에서 LLM 을 고르라고 알린다', async () => {
+// claude 수정 (2026-12-13): X 가 답하지 못하면 실패를 알리고 [LLM으로 분석] 버튼을 단다 — 누를 때만 LLM 에 묻는다(사용자 결정)
+test('X 가 fallback 을 주면 실패를 알리고, [LLM으로 분석]을 누르면 같은 질문을 skip_agent 로 다시 묻는다', async () => {
   mockState.agentJob = 'job-2';
   mockState.jobStatuses = [{ status: 'fallback' }];
   mockState.answer = '사진 2장이 필요해요.';
-  renderPopy({ step: 2, requestPurpose: '신규' });
+  renderPopy({ step: 2, requestPurpose: '신규', getFormSnapshot: () => FORM });
   flush();
   askQuestion('숫자 확인');
   await screen.findByText(/분석하고 있어요/);
   await pollOnce();
-  expect(await screen.findByText('AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요.')).toBeTruthy();
+  expect(await screen.findByText('AI 분석이 답하지 못했어요. LLM으로 분석해 볼까요?')).toBeTruthy();
   expect(screen.queryByText('사진 2장이 필요해요.')).toBeNull();
   expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
   expect(mockState.calls).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'LLM으로 분석' }));
+  expect(await screen.findByText('사진 2장이 필요해요.')).toBeTruthy();
+  expect(screen.getByText('LLM 답변')).toBeTruthy();
+  expect(mockState.calls).toHaveLength(2);
+  expect(mockState.calls[1]).toMatchObject({ question: '숫자 확인', skip_agent: true, form_text: FORM.text, history: [] });
+  expect(mockState.calls[1].agent_only).toBeUndefined();
+});
+
+test('[LLM으로 분석]으로 다시 물어도 질문은 채팅 기록에 한 번만 남는다', async () => {
+  mockState.agentStartFail = true;
+  mockState.answer = 'LLM 답이에요.';
+  renderPopy();
+  flush();
+  askQuestion('첫 질문');
+  fireEvent.click(await screen.findByRole('button', { name: 'LLM으로 분석' }));
+  await screen.findByText('LLM 답이에요.');
+  mockState.agentStartFail = false;
+  askQuestion('둘째 질문');
+  await waitFor(() => expect(mockState.calls).toHaveLength(3));
+  expect(mockState.calls[2].history).toEqual([
+    { role: 'user', content: '첫 질문' },
+    { role: 'assistant', content: 'LLM 답이에요.' },
+  ]);
 });
 
 // claude 수정 (2026-12-11): 'LLM 으로 바로 답 받기' 버튼을 없앴다 — 분석 중에는 경과 시간만 보인다
@@ -344,6 +504,7 @@ test('X 결과 조회가 실패하면 중단을 알리고, LLM 에 다시 묻지
   await screen.findByText(/분석하고 있어요/);
   await pollOnce();
   expect(await screen.findByText(/AI 분석이 답하지 못했어요/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'LLM으로 분석' })).toBeTruthy();
   expect(screen.queryByText('대신 답해요.')).toBeNull();
   expect(mockState.calls).toHaveLength(1);
   expect(mockState.cancelled).toEqual(['job-4']);
@@ -518,10 +679,15 @@ test('숨기기 버튼은 onHide 를 부른다', () => {
 
 // ----- 앱 전역 표시(2026-12-10) -----
 
-test('의뢰서 밖 화면에서는 화면별 인사말을 하고 결재 경로 미리보기는 보이지 않는다', () => {
-  render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
+// claude 수정 (2026-12-13): 화면별 인사말을 없앴다(사용자 결정)
+test('의뢰서 밖 화면에서는 화면 소개를 하지 않고 결재 경로 미리보기도 보이지 않는다', () => {
+  const { rerender } = render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   flush();
-  expect(screen.getByText(/이력 조회예요/)).toBeTruthy();
+  rerender(<Popybara pageKey="voc" request={null} approvalDocId={null} onHide={() => undefined} />);
+  flush();
+  expect(screen.queryByText(/이력 조회예요/)).toBeNull();
+  expect(screen.queryByText(/VOC예요/)).toBeNull();
+  expect(screen.getByText('아직 나눈 대화가 없어요.')).toBeTruthy();
   expect(screen.queryByText('결재 경로 미리보기')).toBeNull();
 });
 
@@ -606,7 +772,7 @@ const FakeRequestPage: React.FC = () => {
   return <Link to="/history">go-history</Link>;
 };
 
-test('전역 Host: 의뢰서 화면이 등록한 단계를 안내하고, 다른 화면으로 가면 경로 미리보기를 걷고 그 화면 인사말을 한다', () => {
+test('전역 Host: 의뢰서 화면이 등록하면 경로 미리보기를 보이고(단계 안내 없음), 다른 화면으로 가면 걷는다(화면 소개 없음)', () => {
   render(
     <MemoryRouter initialEntries={['/request']}>
       <PopybaraProvider>
@@ -616,11 +782,11 @@ test('전역 Host: 의뢰서 화면이 등록한 단계를 안내하고, 다른 
     </MemoryRouter>,
   );
   flush();
-  expect(screen.getByText(/MAP 정보 단계예요/)).toBeTruthy();
+  expect(screen.queryByText(/MAP 정보 단계예요/)).toBeNull();
   expect(screen.getByText('결재 경로 미리보기')).toBeTruthy();
   fireEvent.click(screen.getByText('go-history'));
   flush();
-  expect(screen.getByText(/이력 조회예요/)).toBeTruthy();
+  expect(screen.queryByText(/이력 조회예요/)).toBeNull();
   expect(screen.queryByText('결재 경로 미리보기')).toBeNull();
 });
 
@@ -803,61 +969,31 @@ test('홈 첫 인사 자리: 제목을 찾지 못하면 원래 자리(오른쪽 
   expect(popyBox().style.right).toBe('');
 });
 
-// ----- 채팅창 다듬기(2026-12-11): X/LLM 선택·대화 쌓기·오래 걸림 안내·크기 조절 -----
+// ----- 채팅창 다듬기(2026-12-11): 대화 쌓기·오래 걸림 안내·크기 조절 -----
 
-const modeButton = (name: string) => screen.getByRole('button', { name });
 /** 대화 영역 — 키운 높이(inline style)를 확인하려고 DOM 으로 찾는다. */
 // eslint-disable-next-line testing-library/no-node-access
 const msgsBox = () => document.querySelector('.popy-msgs') as HTMLElement;
 
-test('답변 방식: 기본은 AI 분석이 골라져 있고 설명이 보이며, X 로 물으면 skip_agent 없이 보낸다', async () => {
+// claude 수정 (2026-12-13): 답변 방식 고르기(X/LLM)를 없앴다 — 질문은 늘 X 먼저(agent_only), 서버에 X 가 없으면 서버가 바로 LLM 으로 답한다
+test('답변 방식 고르기가 없고, 질문은 늘 agent_only 로 보낸다(skip_agent 없음)', async () => {
   mockState.answer = '답이에요.';
   renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
-  expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('false');
-  expect(screen.getByText(/AI 분석: 문서를 살펴보며 자세히 분석해요/)).toBeTruthy();
-  askQuestion('질문');
+  flush();
+  expect(screen.queryByRole('button', { name: 'AI 분석' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'LLM' })).toBeNull();
+  expect(screen.queryByRole('group', { name: '답변 방식' })).toBeNull();
+  askQuestion('첫 질문');
   await screen.findByText('답이에요.');
-  expect(mockState.calls[0].skip_agent).toBeUndefined();
+  askQuestion('둘째 질문');
+  await waitFor(() => expect(mockState.calls).toHaveLength(2));
+  mockState.calls.forEach((c) => {
+    expect(c.agent_only).toBe(true);
+    expect(c.skip_agent).toBeUndefined();
+  });
 });
 
-test('답변 방식: LLM 을 고르면 X 를 건너뛰고(skip_agent) 바로 LLM 에 묻는다', async () => {
-  mockState.agentJob = 'job-9';
-  mockState.answer = 'LLM 답이에요.';
-  renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  fireEvent.click(modeButton('LLM'));
-  expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByText(/LLM: 빠르게 답해요/)).toBeTruthy();
-  askQuestion('질문');
-  expect(await screen.findByText('LLM 답이에요.')).toBeTruthy();
-  expect(mockState.calls[0].skip_agent).toBe(true);
-  expect(screen.queryByText(/분석하고 있어요/)).toBeNull();
-});
-
-test('답변 방식: 서버에 X 가 없으면 X 를 끄고 LLM 으로 고르며 쓸 수 없다고 알린다', async () => {
-  mockState.agentAvailable = false;
-  mockState.answer = 'LLM 답이에요.';
-  renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(true);
-  expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByText(/지금은 AI 분석을 쓸 수 없어요/)).toBeTruthy();
-  askQuestion('질문');
-  await screen.findByText('LLM 답이에요.');
-  expect(mockState.calls[0].skip_agent).toBe(true);
-});
-
-test('답변 방식: X 사용 여부를 확인하지 못하면 X 를 고를 수 있게 둔다', async () => {
-  mockState.configFail = true;
-  renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(false);
-  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
-});
-
-test('대화 쌓기: 대화 기록 버튼이 없고, 질문·답·화면 안내가 지워지지 않고 아래로 쌓인다', async () => {
+test('대화 쌓기: 대화 기록 버튼이 없고, 화면을 옮겨도 질문·답이 지워지지 않고 아래로 쌓인다', async () => {
   mockState.answer = '첫 답이에요.';
   const { rerender } = render(<Popybara pageKey="approval" request={null} approvalDocId={null} onHide={() => undefined} />);
   flush();
@@ -872,7 +1008,7 @@ test('대화 쌓기: 대화 기록 버튼이 없고, 질문·답·화면 안내�
   // 말이 쌓인 순서는 말풍선 DOM 순서로만 확인할 수 있다.
   // eslint-disable-next-line testing-library/no-node-access
   const texts = Array.from(document.querySelectorAll('.popy-mb')).map((el) => el.textContent ?? '');
-  const order = ['결재 현황이에요', '첫 질문', '첫 답이에요.', '이력 조회예요', '둘째 질문', '둘째 답이에요.']
+  const order = ['첫 질문', '첫 답이에요.', '둘째 질문', '둘째 답이에요.']
     .map((x) => texts.findIndex((tx) => tx.includes(x)));
   expect(order.every((i) => i >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
@@ -883,13 +1019,12 @@ test('대화 쌓기: 답을 기다리는 동안 다른 화면으로 가도 답�
   mockState.answer = '늦은 답이에요.';
   const { rerender } = render(<Popybara pageKey="approval" request={null} approvalDocId={null} onHide={() => undefined} />);
   flush();
-  fireEvent.click(modeButton('LLM'));
   askQuestion('질문');
   rerender(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   flush();
   await act(async () => { mockState.release?.(); });
   expect(await screen.findByText('늦은 답이에요.')).toBeTruthy();
-  expect(screen.getByText(/이력 조회예요/)).toBeTruthy();
+  expect(screen.getByText('질문')).toBeTruthy();
 });
 
 test('오래 걸림 안내: LLM 답을 10초 넘게 기다리면 사과 안내를 띄우고, 답이 오면 걷는다', async () => {
@@ -897,7 +1032,6 @@ test('오래 걸림 안내: LLM 답을 10초 넘게 기다리면 사과 안내�
   mockState.answer = '찾았어요.';
   renderPopy();
   await act(async () => { await Promise.resolve(); });
-  fireEvent.click(modeButton('LLM'));
   askQuestion('질문');
   act(() => { jest.advanceTimersByTime(9000); });
   expect(screen.queryByText(/오래 걸려서 죄송해요/)).toBeNull();
@@ -980,48 +1114,6 @@ test('크기 조절: 옮겨 둔 위젯은 포피바라(오른쪽 아래) 자리�
   expect(box.style.left).toBe('');
 });
 
-// ----- 한 채팅에 답변 방식 하나(2026-12-11) -----
-
-test('답변 방식 고정: 첫 질문을 보내면 고르지 않은 쪽이 꺼지고 [새 채팅]에서 바꿀 수 있다고 알린다', async () => {
-  mockState.answer = '답이에요.';
-  renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  expect(screen.queryByText(/답변 방식은 \[새 채팅\]에서 바꿀 수 있어요/)).toBeNull();
-  askQuestion('질문');
-  await screen.findByText('답이에요.');
-  expect((modeButton('LLM') as HTMLButtonElement).disabled).toBe(true);
-  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(false);
-  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
-  expect(screen.getByText(/답변 방식은 \[새 채팅\]에서 바꿀 수 있어요/)).toBeTruthy();
-  fireEvent.click(modeButton('LLM'));
-  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
-});
-
-test('답변 방식 고정: 답을 기다리는 도중에도 바꿀 수 없다', async () => {
-  mockState.agentJob = 'job-11';
-  renderPopy();
-  flush();
-  askQuestion('질문');
-  await screen.findByText(/분석하고 있어요/);
-  expect((modeButton('LLM') as HTMLButtonElement).disabled).toBe(true);
-});
-
-test('답변 방식 고정: [새 채팅]을 누르면 풀리고 마지막에 고른 방식이 그대로 남는다', async () => {
-  mockState.answer = '답이에요.';
-  renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  fireEvent.click(modeButton('LLM'));
-  askQuestion('질문');
-  await screen.findByText('답이에요.');
-  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: '새 채팅' }));
-  expect((modeButton('AI 분석') as HTMLButtonElement).disabled).toBe(false);
-  expect(modeButton('LLM').getAttribute('aria-pressed')).toBe('true');
-  expect(screen.queryByText(/답변 방식은 \[새 채팅\]에서 바꿀 수 있어요/)).toBeNull();
-  fireEvent.click(modeButton('AI 분석'));
-  expect(modeButton('AI 분석').getAttribute('aria-pressed')).toBe('true');
-});
-
 test('버튼 이름: [채팅 접기]·[포피바라 숨기기]', () => {
   render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   expect(screen.getByRole('button', { name: '채팅 접기' })).toBeTruthy();
@@ -1030,29 +1122,14 @@ test('버튼 이름: [채팅 접기]·[포피바라 숨기기]', () => {
 
 // ----- AI 분석 접수 실패(2026-12-13): 서버가 LLM 으로 넘기지 않고 agent_failed 를 준다 -----
 
-test('AI 분석으로 물으면 agent_only 를 보내고, LLM 으로 물으면 skip_agent 만 보낸다', async () => {
-  mockState.answer = '답이에요.';
-  renderPopy();
-  await act(async () => { await Promise.resolve(); });
-  askQuestion('첫 질문');
-  await screen.findByText('답이에요.');
-  expect(mockState.calls[0].agent_only).toBe(true);
-  expect(mockState.calls[0].skip_agent).toBeUndefined();
-  fireEvent.click(screen.getByRole('button', { name: '새 채팅' }));
-  fireEvent.click(modeButton('LLM'));
-  askQuestion('둘째 질문');
-  await waitFor(() => expect(mockState.calls).toHaveLength(2));
-  expect(mockState.calls[1].skip_agent).toBe(true);
-  expect(mockState.calls[1].agent_only).toBeUndefined();
-});
-
-test('AI 분석 접수가 실패하면(agent_failed) LLM 답 없이 새 채팅에서 LLM 을 고르라고 알린다', async () => {
+test('AI 분석 접수가 실패하면(agent_failed) LLM 답 없이 실패를 알리고 [LLM으로 분석]을 권한다', async () => {
   mockState.agentStartFail = true;
   mockState.answer = 'LLM 이 답했어요.';
   renderPopy();
   await act(async () => { await Promise.resolve(); });
   askQuestion('질문');
-  expect(await screen.findByText('AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요.')).toBeTruthy();
+  expect(await screen.findByText('AI 분석이 답하지 못했어요. LLM으로 분석해 볼까요?')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'LLM으로 분석' })).toBeTruthy();
   expect(screen.queryByText('LLM 이 답했어요.')).toBeNull();
   expect(mockState.calls).toHaveLength(1);
   expect(screen.queryByText(/오래 걸려서 죄송해요/)).toBeNull();

@@ -1,7 +1,10 @@
 import ExcelJS from 'exceljs';
 import type { TFunction } from 'i18next';
 import { RequestDocument, PersonalMarkCategory, Status } from '../types';
-import { getCurrentRound, getDocDetailFields, getDocTableRows, getDocSubmittedDate, hasActiveStageStep } from './approvalTable';
+import {
+  getCurrentRound, getDocDetailFields, getDocTableRows, getDocSubmittedDate, hasActiveStageStep,
+  getCurrentZoneArrivedAt,
+} from './approvalTable';
 import { formatDateTime } from './date';
 import { downloadWorkbook, getNowString } from './detailExport';
 
@@ -18,7 +21,8 @@ export type ExportTeam = typeof EXPORT_TEAMS[number];
 const EXCLUDED_STATUS = 'draft';
 
 const HEADER_FILL = 'FFE5E7EB';
-const COLUMN_WIDTHS = [10, 18, 14, 36, 18, 22, 12, 24, 24, 20, 16];
+// claude 수정 (2026-12-14): 상신일 옆에 '도착일'(현재 구역 도착 시각, 상신일과 같은 형식) 칸을 추가해 폭 18 을 끼워 넣음
+const COLUMN_WIDTHS = [10, 18, 14, 36, 18, 18, 22, 12, 24, 24, 20, 16];
 const STATUS_REJECTED = 'rejected';
 const STATUS_PAUSE = 'pause';
 const STATUS_IN_PROGRESS: Status = 'under_review';
@@ -114,6 +118,7 @@ const addListSheet = (
     t('approval.col_map_purpose'),
     t('approval.col_product_combo'),
     t('approval.col_submitted'),
+    t('approval.col_zone_arrived'),
     t('approval.col_requester'),
     t('approval.export_col_status'),
     t('approval.export_col_waiting'),
@@ -139,6 +144,7 @@ const addListSheet = (
       detail.isAdiCd ? t('approval.step_na') : (detail.mapType || '-'),
       [detail.processSelection, detail.partidSelection, detail.processId].filter(Boolean).join(' · ') || '-',
       formatDateTime(getDocSubmittedDate(doc)),
+      formatDateTime(getCurrentZoneArrivedAt(doc)),
       [doc.requester_name, doc.requester_department].filter(Boolean).join('\n'),
       statusText(doc, t),
       stage.waiting.join('\n'),
