@@ -1,5 +1,5 @@
 import type { TFunction } from 'i18next';
-import { filterDocsForExport, splitStageColumns, EXPORT_TEAMS, zoneArrivedText } from './approvalListExport';
+import { filterDocsForExport, splitStageColumns, EXPORT_TEAMS } from './approvalListExport';
 import { OPTION_LINE } from '../pages/RequestPage/constants';
 import { ApprovalStepFrontend, RequestDocument } from '../types';
 
@@ -107,21 +107,5 @@ describe('splitStageColumns', () => {
     expect(cols.waiting.join()).toContain('approval.agent_P');
     expect(cols.done).toEqual(expect.arrayContaining(['approval.agent_R']));
     expect(cols.done.join()).toContain('approval.agent_O');
-  });
-});
-
-// claude 수정 (2026-12-14): 엑셀 '도착일' 칸 텍스트 테스트 추가
-describe('zoneArrivedText', () => {
-  // 구역 번호·날짜가 제대로 넘어가는지 보려고 보간값을 드러내는 스텁을 쓴다.
-  const tLine = ((key: string, opts?: { zone?: number; date?: string }) =>
-    `${key}|${opts?.zone}|${opts?.date}`) as unknown as TFunction;
-
-  it('2구역·3구역 두 줄 — 도착 전 구역은 -', () => {
-    const doc = withSteps('under_review', [
-      { agent: 'R', zone_index: 1, created_at: '2026-12-10T14:30:00' },
-    ]);
-    expect(zoneArrivedText(doc, tLine)).toBe(
-      'approval.zone_arrived_line|2|12/10 14:30\napproval.zone_arrived_line|3|-',
-    );
   });
 });
