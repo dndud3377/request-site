@@ -703,17 +703,46 @@ test('의뢰서 밖에서 질문하면 단계 대신 화면 이름을 보내고,
 });
 
 
+// claude 수정 (2026-12-14): 옮긴 자리를 포피바라(오른쪽 아래 모서리) 기준 right/bottom 으로 확인한다 — jsdom 은 위젯 크기·자리가 0 이라 처음 오른쪽 끝 거리는 화면 폭이다
 test('캐릭터를 끌면 그 자리로 옮겨지고, 끈 직후의 클릭으로는 말풍선이 펼쳐지지 않는다', () => {
   render(<Popybara pageKey="home" request={null} approvalDocId={null} onHide={() => undefined} />);
   const box = popyBox();
-  expect(box.style.left).toBe('');
+  expect(box.style.right).toBe('');
   fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
   fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: 150, clientY: 130 });
   fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: 150, clientY: 130 });
   fireEvent.click(charButton());
-  expect(box.style.left).toBe('50px');
-  expect(box.style.top).toBe('30px');
+  expect(box.style.right).toBe(`${window.innerWidth - 50}px`);
+  expect(box.style.bottom).toBe(`${window.innerHeight - 30}px`);
+  expect(box.style.left).toBe('');
+  expect(box.style.top).toBe('');
   expect(box.classList.contains('mini')).toBe(true);
+});
+
+test('옮긴 뒤 채팅창을 펼치고 접어도 포피바라 자리(right/bottom)는 그대로이고 left/top 으로 바뀌지 않는다', () => {
+  render(<Popybara pageKey="home" request={null} approvalDocId={null} onHide={() => undefined} />);
+  const box = popyBox();
+  box.getBoundingClientRect = () => ({ left: 400, top: 300, right: 500, bottom: 400, width: 100, height: 100, x: 400, y: 300, toJSON: () => ({}) });
+  fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
+  fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: 90, clientY: 80 });
+  fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: 90, clientY: 80 });
+  // 끈 직후 브라우저가 보내는 클릭(무시된다)
+  fireEvent.click(charButton());
+  const right = `${window.innerWidth - 500 + 10}px`;
+  const bottom = `${window.innerHeight - 400 + 20}px`;
+  expect(box.style.right).toBe(right);
+  expect(box.style.bottom).toBe(bottom);
+  fireEvent.click(charButton());
+  flush();
+  expect(box.classList.contains('mini')).toBe(false);
+  expect(box.style.right).toBe(right);
+  expect(box.style.bottom).toBe(bottom);
+  fireEvent.click(screen.getByRole('button', { name: '채팅 접기' }));
+  expect(box.classList.contains('mini')).toBe(true);
+  expect(box.style.right).toBe(right);
+  expect(box.style.bottom).toBe(bottom);
+  expect(box.style.left).toBe('');
+  expect(box.style.top).toBe('');
 });
 
 test('조금만 움직인 클릭은 드래그가 아니라 말풍선을 펼친다', () => {
@@ -723,7 +752,7 @@ test('조금만 움직인 클릭은 드래그가 아니라 말풍선을 펼친�
   fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: 102, clientY: 101 });
   fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: 102, clientY: 101 });
   fireEvent.click(charButton());
-  expect(box.style.left).toBe('');
+  expect(box.style.right).toBe('');
   expect(box.classList.contains('mini')).toBe(false);
 });
 
@@ -733,8 +762,8 @@ test('화면 밖으로 끌어도 화면 안에 붙잡힌다', () => {
   fireEvent.pointerDown(charButton(), { button: 0, pointerId: 1, clientX: 100, clientY: 100 });
   fireEvent.pointerMove(charButton(), { pointerId: 1, clientX: -500, clientY: 99999 });
   fireEvent.pointerUp(charButton(), { pointerId: 1, clientX: -500, clientY: 99999 });
-  expect(box.style.left).toBe('8px');
-  expect(box.style.top).toBe(`${window.innerHeight - 8}px`);
+  expect(box.style.right).toBe(`${window.innerWidth - 8}px`);
+  expect(box.style.bottom).toBe('8px');
 });
 
 /** 의뢰서 화면 흉내 — 단계 정보를 등록만 한다. */
@@ -789,6 +818,8 @@ const renderHostAt = (path: string) => render(
 );
 
 const GREETING = /안녕하세요 김의뢰님! 저는 포피바라예요\. 모르는게 있으면 질문해주세요/;
+// claude 수정 (2026-12-14): 이름 인사 다음에 끌어 옮기기·크기 조절 안내 말풍선을 하나 더 띄운다
+const GREETING_GUIDE = '저를 끌어서 원하는 곳으로 자유롭게 옮겨 보세요. 말풍선 왼쪽 위 모서리를 끌면 크기도 바꿀 수 있어요.';
 
 // claude 수정 (2026-12-11): 인사하는 날에는 홈 소개를 하지 않는다(인사말만)
 test('홈 첫 인사: 그날 처음 홈에 오면 말풍선을 펼치고 이름을 불러 인사만 하고(홈 소개 없음), 손을 흔든다', () => {
@@ -798,6 +829,7 @@ test('홈 첫 인사: 그날 처음 홈에 오면 말풍선을 펼치고 이름�
   expect(popyBox().classList.contains('mini')).toBe(false);
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
+  expect(screen.getByText(GREETING_GUIDE)).toBeTruthy();
   expect(screen.queryByText(/홈이에요/)).toBeNull();
   // 손 흔들기는 SVG 의 CSS 클래스로만 드러나 DOM 으로 확인한다.
   // eslint-disable-next-line testing-library/no-container, testing-library/no-node-access
@@ -900,17 +932,20 @@ const renderHomeWithTitle = () => render(
   </MemoryRouter>,
 );
 
-test('홈 첫 인사 자리: 인사할 때 제목 오른쪽 끝 + 간격, 제목 높이에 나타나고, 다른 화면으로 가도 그 자리에 있다', () => {
+// claude 수정 (2026-12-14): 펼친 채팅창 왼쪽 위가 제목 옆에 오도록 포피바라 자리(right/bottom)를 정한다 — jsdom 은 위젯 크기가 0 이라 화면 폭·높이에서 그 점까지의 거리가 된다
+test('홈 첫 인사 자리: 인사할 때 제목 오른쪽 끝 + 간격, 제목 높이에 채팅창이 펼쳐지고, 다른 화면으로 가도 그 자리에 있다', () => {
   localStorage.removeItem('popybara_hidden');
   renderHomeWithTitle();
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
-  expect(popyBox().style.left).toBe('524px');
-  expect(popyBox().style.top).toBe('120px');
+  const right = `${window.innerWidth - 524}px`;
+  const bottom = `${window.innerHeight - 120}px`;
+  expect(popyBox().style.right).toBe(right);
+  expect(popyBox().style.bottom).toBe(bottom);
   fireEvent.click(screen.getByText('go-history'));
   flush();
-  expect(popyBox().style.left).toBe('524px');
-  expect(popyBox().style.top).toBe('120px');
+  expect(popyBox().style.right).toBe(right);
+  expect(popyBox().style.bottom).toBe(bottom);
 });
 
 test('홈 첫 인사 자리: 같은 날 다시 오면(인사 안 함) 원래 자리(오른쪽 아래)에 있다', () => {
@@ -922,8 +957,8 @@ test('홈 첫 인사 자리: 같은 날 다시 오면(인사 안 함) 원래 자
   renderHomeWithTitle();
   flush();
   expect(screen.queryByText(GREETING)).toBeNull();
-  expect(popyBox().style.left).toBe('');
-  expect(popyBox().style.top).toBe('');
+  expect(popyBox().style.right).toBe('');
+  expect(popyBox().style.bottom).toBe('');
 });
 
 test('홈 첫 인사 자리: 제목을 찾지 못하면 원래 자리(오른쪽 아래)에서 인사한다', () => {
@@ -931,7 +966,7 @@ test('홈 첫 인사 자리: 제목을 찾지 못하면 원래 자리(오른쪽 
   renderHostAt('/');
   flush();
   expect(screen.getByText(GREETING)).toBeTruthy();
-  expect(popyBox().style.left).toBe('');
+  expect(popyBox().style.right).toBe('');
 });
 
 // ----- 채팅창 다듬기(2026-12-11): 대화 쌓기·오래 걸림 안내·크기 조절 -----
@@ -1055,7 +1090,8 @@ test('크기 조절: 기본 크기보다 작게 줄일 수는 없다', () => {
   expect(msgsBox().style.height).toBe(`${minHeight}px`);
 });
 
-test('크기 조절: 옮겨 둔 위젯은 오른쪽 아래 끝을 붙잡고 왼쪽 위로 늘어난다', () => {
+// claude 수정 (2026-12-14): 옮겨 둔 위젯도 포피바라 기준 right/bottom 으로 놓여, 크기를 바꿔도 그 값이 그대로다
+test('크기 조절: 옮겨 둔 위젯은 포피바라(오른쪽 아래) 자리를 그대로 두고 왼쪽 위로 늘어난다', () => {
   render(<Popybara pageKey="history" request={null} approvalDocId={null} onHide={() => undefined} />);
   fireEvent.click(charButton());
   const box = popyBox();
@@ -1063,14 +1099,19 @@ test('크기 조절: 옮겨 둔 위젯은 오른쪽 아래 끝을 붙잡고 왼�
   fireEvent.pointerDown(charButton(), { button: 0, pointerId: 5, clientX: 10, clientY: 10 });
   fireEvent.pointerMove(charButton(), { pointerId: 5, clientX: 20, clientY: 20 });
   fireEvent.pointerUp(charButton(), { pointerId: 5, clientX: 20, clientY: 20 });
-  expect(box.style.left).toBe('410px');
+  const right = `${window.innerWidth - 780 - 10}px`;
+  const bottom = `${window.innerHeight - 700 - 10}px`;
+  expect(box.style.right).toBe(right);
+  expect(box.style.bottom).toBe(bottom);
   const handle = screen.getByRole('button', { name: '끌어서 채팅창 크기 바꾸기' });
   fireEvent.pointerDown(handle, { button: 0, pointerId: 6, clientX: 400, clientY: 300 });
   fireEvent.pointerMove(handle, { pointerId: 6, clientX: 300, clientY: 250 });
   fireEvent.pointerUp(handle, { pointerId: 6, clientX: 300, clientY: 250 });
+  // 폭은 0(jsdom) → 100 이지만 가장 작은 폭 380 으로 붙잡힌다.
   expect(box.style.width).toBe('380px');
-  // 폭은 0(jsdom) → 100 이지만 가장 작은 폭 380 으로 붙잡힌다. 오른쪽 끝 780 을 지키도록 왼쪽은 780-380=400.
-  expect(box.style.left).toBe('400px');
+  expect(box.style.right).toBe(right);
+  expect(box.style.bottom).toBe(bottom);
+  expect(box.style.left).toBe('');
 });
 
 test('버튼 이름: [채팅 접기]·[포피바라 숨기기]', () => {

@@ -2,22 +2,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { DRAG_THRESHOLD_PX, VIEWPORT_MARGIN_PX } from './constants';
 
+// claude 수정 (2026-12-14): 위치를 위젯 왼쪽 위(x, y)가 아니라 포피바라가 있는 오른쪽 아래 모서리(화면 오른쪽·아래에서의 거리)로 기억한다 — 채팅창을 접고 펼쳐도 포피바라가 움직이지 않는다
+/** 포피바라(위젯 오른쪽 아래 모서리)가 화면 오른쪽·아래 끝에서 떨어진 거리. 채팅창은 여기서 왼쪽 위로 펼쳐진다. */
 export interface PopybaraPosition {
-  x: number;
-  y: number;
+  right: number;
+  bottom: number;
 }
 
 interface DragState {
   pointerId: number;
   startX: number;
   startY: number;
-  originX: number;
-  originY: number;
+  originRight: number;
+  originBottom: number;
   moved: boolean;
 }
 
 interface Result {
-  /** 옮긴 자리(왼쪽 위 기준). 아직 옮기지 않았으면 null — CSS 기본 자리(오른쪽 아래)에 있다. */
+  /** 옮긴 자리(포피바라 = 오른쪽 아래 모서리 기준). 아직 옮기지 않았으면 null — CSS 기본 자리(오른쪽 아래 12px)에 있다. */
   position: PopybaraPosition | null;
   dragging: boolean;
   handlers: {
@@ -30,8 +32,8 @@ interface Result {
   consumeDrag: () => boolean;
   /** 크기가 바뀐 뒤(말풍선 펼침 등) 화면 밖으로 나갔으면 안으로 밀어 넣는다. */
   keepInView: () => void;
-  // claude 수정 (2026-12-11): 홈 첫 인사 때 제목 옆으로 옮기려고, 끌어 옮긴 것과 같은 방식으로 자리를 정하는 함수를 더했다
-  /** 위젯 왼쪽 위를 (x, y) 로 옮긴다. 끌어 옮긴 것과 같아서 화면 안으로 붙잡히고, 다른 화면으로 가도 그 자리에 있다. */
+  // claude 수정 (2026-12-14): 홈 첫 인사 때 제목 옆으로 옮기는 함수 — 위치를 포피바라 기준으로 기억하게 되어, 받은 왼쪽 위 자리를 지금 크기로 포피바라 자리로 바꿔 정한다
+  /** 지금 크기의 위젯 왼쪽 위가 (x, y) 에 오도록 포피바라 자리를 정한다. 끌어 옮긴 것과 같아서 화면 안으로 붙잡히고, 다른 화면으로 가도 그 자리에 있다. */
   placeAt: (x: number, y: number) => void;
 }
 
@@ -39,6 +41,7 @@ function clamp(value: number, max: number): number {
   return Math.round(Math.max(VIEWPORT_MARGIN_PX, Math.min(value, max)));
 }
 
+// claude 수정 (2026-12-14): 끌기·화면 안 붙잡기·placeAt 을 포피바라(오른쪽 아래 모서리) 기준 거리로 계산한다
 /** boxRef 가 가리키는 위젯 전체를 손잡이(handlers 를 단 요소)로 끌어 옮긴다. */
 export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
   const [position, setPosition] = useState<PopybaraPosition | null>(null);
@@ -46,13 +49,14 @@ export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
   const dragRef = useRef<DragState | null>(null);
   const justDraggedRef = useRef(false);
 
-  const fit = useCallback((x: number, y: number): PopybaraPosition => {
+  /** 위젯이 화면 안에 들어오도록 오른쪽·아래 거리를 붙잡는다(채팅창이 들어갈 자리가 없을 때만 포피바라가 밀린다). */
+  const fit = useCallback((right: number, bottom: number): PopybaraPosition => {
     const box = boxRef.current;
     const w = box?.offsetWidth ?? 0;
     const h = box?.offsetHeight ?? 0;
     return {
-      x: clamp(x, window.innerWidth - w - VIEWPORT_MARGIN_PX),
-      y: clamp(y, window.innerHeight - h - VIEWPORT_MARGIN_PX),
+      right: clamp(right, window.innerWidth - w - VIEWPORT_MARGIN_PX),
+      bottom: clamp(bottom, window.innerHeight - h - VIEWPORT_MARGIN_PX),
     };
   }, [boxRef]);
 
@@ -63,8 +67,8 @@ export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
       pointerId: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      originX: rect.left,
-      originY: rect.top,
+      originRight: window.innerWidth - rect.right,
+      originBottom: window.innerHeight - rect.bottom,
       moved: false,
     };
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -80,7 +84,7 @@ export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
       d.moved = true;
       setDragging(true);
     }
-    setPosition(fit(d.originX + dx, d.originY + dy));
+    setPosition(fit(d.originRight - dx, d.originBottom - dy));
   }, [fit]);
 
   const end = useCallback((e: React.PointerEvent<HTMLElement>) => {
@@ -103,14 +107,17 @@ export function usePopybaraDrag(boxRef: React.RefObject<HTMLElement>): Result {
   const keepInView = useCallback(() => {
     setPosition((prev) => {
       if (!prev) return prev;
-      const next = fit(prev.x, prev.y);
-      return next.x === prev.x && next.y === prev.y ? prev : next;
+      const next = fit(prev.right, prev.bottom);
+      return next.right === prev.right && next.bottom === prev.bottom ? prev : next;
     });
   }, [fit]);
 
   const placeAt = useCallback((x: number, y: number) => {
-    setPosition(fit(x, y));
-  }, [fit]);
+    const box = boxRef.current;
+    const w = box?.offsetWidth ?? 0;
+    const h = box?.offsetHeight ?? 0;
+    setPosition(fit(window.innerWidth - (x + w), window.innerHeight - (y + h)));
+  }, [boxRef, fit]);
 
   useEffect(() => {
     window.addEventListener('resize', keepInView);
