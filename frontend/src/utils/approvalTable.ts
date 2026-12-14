@@ -1,7 +1,7 @@
 // 결재 현황 테이블 계산 헬퍼 — ApprovalPage 와 HomePage(최근 의뢰 현황)가 동일한 표를 그리도록 공유한다.
 import type { TFunction } from 'i18next';
 import { RequestDocument, ApprovalStepFrontend, AgentType, AdiCdTargetSummary, isPlRole } from '../types';
-import { formatDate, formatTime } from './date';
+import { formatDate } from './date';
 import { MAP_DELETE_EDIT_PURPOSE, ADI_CD_CHANGE_PURPOSE } from '../pages/RequestPage/constants';
 
 /* ===================== 결재 현황 목록 컬럼 분리(2026-08) =====================
@@ -778,47 +778,29 @@ export const getStagePendingEnteredAt = (doc: RequestDocument, stageAgent: strin
   return times.length > 0 ? times.reduce((min, t) => (t < min ? t : min)) : '';
 };
 
-// claude 수정 (2026-12-14): 결재 현황 '도착일' 칸 — 2·3구역에 도착한 시각을 구하는 헬퍼 추가
-/** 도착일 칸에 보여주는 구역의 zone_index(0-based) — 2구역=1, 3구역=2 */
-export const ARRIVAL_ZONE_INDEXES = [1, 2] as const;
-
-export interface ZoneArrival {
-  /** 사람이 부르는 구역 번호(1-based) — 2 또는 3 */
-  zone: number;
-  /** 그 구역에 도착한 시각(ISO). 아직 도착하지 않았거나 이 문서 유형에 없는 구역이면 빈 문자열 */
-  arrivedAt: string;
-}
+// claude 수정 (2026-12-14): 결재 현황 '도착일' 칸 — 문서가 지금 있는 구역(2·3구역)에 도착한 시각 하나만 구한다(사용자 결정: 구역별 두 줄 → 현재 구역 1개)
+/** 도착일을 보여주는 가장 앞 구역의 zone_index(0-based) — 2구역. 1구역(zone_index 0)은 상신일과 같아 보여주지 않는다. */
+const ARRIVAL_MIN_ZONE_INDEX = 1;
 
 /**
- * 최신 회차에서 2구역·3구역에 도착한 시각.
- * 구역 단계는 그 구역이 열릴 때 만들어지므로, 구역에 속한 단계(zone_index — 서버 pause_zones() 기준이라
+ * 최신 회차에서 문서가 지금 있는 구역(2구역 이상 중 가장 뒤 구역)에 도착한 시각(ISO).
+ * 구역 단계는 그 구역이 열릴 때 만들어지므로, 그 구역에 속한 단계(zone_index — 서버 pause_zones() 기준이라
  * MAP 삭제·ADI CD 변경 등 문서 유형별 구역 구성이 그대로 반영된다)의 created_at 중 가장 이른 값을 쓴다.
- * 임시저장 문서는 결재가 시작되지 않았으므로 모두 빈 값이다.
+ * 1구역 진행 중·임시저장 문서는 빈 문자열(화면에는 '-').
  */
-export const getZoneArrivals = (doc: RequestDocument): ZoneArrival[] => {
+export const getCurrentZoneArrivedAt = (doc: RequestDocument): string => {
+  if (doc.status === 'draft') return '';
   const round = getCurrentRound(doc);
-  const steps = doc.status === 'draft'
-    ? []
-    : (doc.approval_steps ?? []).filter((s) => (s.round ?? 1) === round);
-  return ARRIVAL_ZONE_INDEXES.map((zoneIndex) => {
-    const times = steps
-      .filter((s) => s.zone_index === zoneIndex)
-      .map((s) => s.created_at)
-      .filter((v): v is string => !!v);
-    return {
-      zone: zoneIndex + 1,
-      arrivedAt: times.length > 0 ? times.reduce((min, v) => (v < min ? v : min)) : '',
-    };
-  });
-};
-
-/** 도착 시각 표시(MM/DD HH:mm, 로컬 시간). 값이 없으면 '-' */
-export const formatZoneArrivedAt = (iso: string): string => {
-  if (!iso) return '-';
-  const dt = new Date(iso);
-  const mm = String(dt.getMonth() + 1).padStart(2, '0');
-  const dd = String(dt.getDate()).padStart(2, '0');
-  return `${mm}/${dd} ${formatTime(iso)}`;
+  const steps = (doc.approval_steps ?? []).filter(
+    (s) => (s.round ?? 1) === round && (s.zone_index ?? -1) >= ARRIVAL_MIN_ZONE_INDEX,
+  );
+  if (steps.length === 0) return '';
+  const currentZone = Math.max(...steps.map((s) => s.zone_index ?? -1));
+  const times = steps
+    .filter((s) => s.zone_index === currentZone)
+    .map((s) => s.created_at)
+    .filter((v): v is string => !!v);
+  return times.length > 0 ? times.reduce((min, v) => (v < min ? v : min)) : '';
 };
 
 /**
