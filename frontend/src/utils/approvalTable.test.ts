@@ -3,7 +3,7 @@ import {
   getDocTableRows, getFinalCompletionDate, getLastRejectionInfo, isMyDocument,
   hasActiveStageStep, getStagePendingEnteredAt, getDocDetailFields, StageCell, StageCellSlot,
   buildAdiCdTargets, groupAdiTargetsByProcessId, isLayerDriftVisible, getDisplayStatus,
-  hasInvolvedConfirmTarget, getZoneArrivals, formatZoneArrivedAt,
+  hasInvolvedConfirmTarget, getCurrentZoneArrivedAt,
 } from './approvalTable';
 import { ApprovalStepFrontend, RequestDocument } from '../types';
 
@@ -1183,17 +1183,16 @@ describe('hasInvolvedConfirmTarget', () => {
   });
 });
 
-// claude 수정 (2026-12-14): 결재 현황 '도착일' 칸(2·3구역 도착 시각) 헬퍼 테스트 추가
-describe('getZoneArrivals', () => {
-  const arrivals = (doc: RequestDocument) => getZoneArrivals(doc).map((a) => [a.zone, a.arrivedAt]);
+// claude 수정 (2026-12-14): 결재 현황 '도착일' 칸(현재 구역 도착 시각) 헬퍼 테스트 추가
+describe('getCurrentZoneArrivedAt', () => {
   const T0 = '2026-12-01T09:00:00Z';
   const T1 = '2026-12-02T10:00:00Z';
   const T2 = '2026-12-03T11:00:00Z';
   const T3 = '2026-12-04T12:00:00Z';
 
-  it('1구역 진행 중이면 2·3구역 모두 빈 값이다', () => {
+  it('1구역 진행 중이면 빈 값이다', () => {
     const doc = makeDoc([makeStep({ agent: 'PL', zone_index: 0, created_at: T0 })]);
-    expect(arrivals(doc)).toEqual([[2, ''], [3, '']]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe('');
   });
 
   it('2구역: R·RS 중 가장 이른 생성 시각이고, 나중에 붙은 검토자(RV)는 도착 시각을 바꾸지 않는다', () => {
@@ -1203,42 +1202,42 @@ describe('getZoneArrivals', () => {
       makeStep({ agent: 'R', zone_index: 1, created_at: T1 }),
       makeStep({ agent: 'RV', zone_index: 1, created_at: T3 }),
     ]);
-    expect(arrivals(doc)).toEqual([[2, T1], [3, '']]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe(T1);
   });
 
-  it('3구역까지 도착하면 두 구역 시각이 모두 나온다', () => {
+  it('3구역에 도착하면 2구역이 아니라 3구역 도착 시각을 보여준다', () => {
     const doc = makeDoc([
       makeStep({ agent: 'R', action: 'approved', zone_index: 1, created_at: T1 }),
       makeStep({ agent: 'P', zone_index: 2, created_at: T2 }),
       makeStep({ agent: 'RA', zone_index: 2, created_at: T2 }),
     ]);
-    expect(arrivals(doc)).toEqual([[2, T1], [3, T2]]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe(T2);
   });
 
-  it('MAP 삭제: 서버 zone_index 를 그대로 따른다(2구역=P/J/O, 3구역=R)', () => {
+  it('MAP 삭제: 서버 zone_index 를 그대로 따른다(3구역=R)', () => {
     const doc = makeMdeDoc([
       makeStep({ agent: 'P', action: 'approved', zone_index: 1, created_at: T1 }),
       makeStep({ agent: 'J', action: 'approved', zone_index: 1, created_at: T1 }),
       makeStep({ agent: 'R', zone_index: 2, created_at: T3 }),
     ]);
-    expect(arrivals(doc)).toEqual([[2, T1], [3, T3]]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe(T3);
   });
 
-  it('ADI CD 변경: 3구역이 없으므로 3구역은 빈 값이다', () => {
+  it('ADI CD 변경: 3구역이 없으므로 2구역(P·J) 도착 시각이다', () => {
     const doc = makeDoc([
       makeStep({ agent: 'P', zone_index: 1, created_at: T1 }),
       makeStep({ agent: 'J', zone_index: 1, created_at: T1 }),
     ]);
-    expect(arrivals(doc)).toEqual([[2, T1], [3, '']]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe(T1);
   });
 
-  it("'Overlay만 변경' + EXISTING: 2구역(R)이 없으면 2구역은 빈 값, 3구역만 나온다", () => {
+  it("'Overlay만 변경' + EXISTING: 2구역 없이 곧바로 3구역 도착 시각이다", () => {
     const doc = makeDoc([
       makeStep({ agent: 'PL', action: 'approved', zone_index: 0, created_at: T0 }),
       makeStep({ agent: 'P', zone_index: 2, created_at: T1 }),
       makeStep({ agent: 'O', zone_index: 2, created_at: T1 }),
     ]);
-    expect(arrivals(doc)).toEqual([[2, ''], [3, T1]]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe(T1);
   });
 
   it('재상신: 최신 회차만 본다 — 새 회차가 1구역이면 이전 회차 도착 시각을 보여주지 않는다', () => {
@@ -1247,22 +1246,11 @@ describe('getZoneArrivals', () => {
       makeStep({ agent: 'P', action: 'rejected', round: 1, zone_index: 2, created_at: T1 }),
       makeStep({ agent: 'PL', round: 2, zone_index: 0, created_at: T2 }),
     ]);
-    expect(arrivals(doc)).toEqual([[2, ''], [3, '']]);
+    expect(getCurrentZoneArrivedAt(doc)).toBe('');
   });
 
-  it('임시저장 문서는 단계가 남아 있어도 모두 빈 값이다', () => {
+  it('임시저장 문서는 단계가 남아 있어도 빈 값이다', () => {
     const doc = { ...makeDoc([makeStep({ agent: 'R', zone_index: 1, created_at: T1 })]), status: 'draft' } as RequestDocument;
-    expect(arrivals(doc)).toEqual([[2, ''], [3, '']]);
-  });
-});
-
-describe('formatZoneArrivedAt', () => {
-  it('MM/DD HH:mm(로컬 시간)로 표시한다', () => {
-    // 오프셋 없는 ISO 문자열은 로컬 시간으로 해석되므로 테스트 환경의 시간대와 무관하다.
-    expect(formatZoneArrivedAt('2026-01-05T09:07:00')).toBe('01/05 09:07');
-  });
-
-  it("값이 없으면 '-'", () => {
-    expect(formatZoneArrivedAt('')).toBe('-');
+    expect(getCurrentZoneArrivedAt(doc)).toBe('');
   });
 });
