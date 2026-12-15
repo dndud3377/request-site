@@ -5341,6 +5341,13 @@ POPYBARA_AGENT_INSTRUCTION = (
     '소스 코드, 파일 경로·파일 이름, 함수·클래스·변수·필드 이름, 쿼리, 설정값, 내부 구현은 절대 언급하거나 인용하지 마. '
     '모르는 내용은 추측하지 말고 담당자에게 문의하라고 안내해.'
 )
+# claude 수정 (2026-12-15): X 에도 [지금 상황](열람 의뢰서 결재 상태·화면 오류 문구)을 보낸다 — 결재 현황을 근거로 답하게(채팅 기록은 보내지 않음, 사용자 결정)
+POPYBARA_AGENT_SITUATION_INSTRUCTION = (
+    '[지금 상황]은 사용자가 보고 있는 화면의 오류 문구와, 결재 현황에서 열어 둔 의뢰서의 결재 상태다. '
+    '질문이 이와 관련되면 그 내용에 맞춰 원인 → 해결 방법 순서로 설명해.'
+)
+# claude 수정 (2026-12-15): X 도구 기록 감사 로그에 남기는 경로·패턴 최대 길이(줄바꿈 등은 repr 로 이스케이프)
+POPYBARA_AUDIT_LOG_VALUE_MAX_LENGTH = 200
 # claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 화면이 만든 입력값 글([#번호] 칸 이름: 값)과
 # 과거 사람 반려 이력을 X·LLM 에 함께 보낸다(사용자 결정: 입력값 전체, 작성자 등 사람 정보 제외). 답은 값을 옮기지 않고 [#번호]·칸 이름으로 말한다.
 POPYBARA_FORM_TEXT_MAX_LENGTH = 20000
@@ -5787,6 +5794,35 @@ def _popybara_form_blocks(form_text, review, rejections):
     return blocks
 
 
+# claude 수정 (2026-12-15): 화면 오류·열람 의뢰서 결재 상태 줄을 X·LLM 이 같은 문구로 쓰도록 분리
+def _popybara_status_lines(error_messages, document_summary):
+    """[지금 상황] 중 화면 오류 문구·열람 의뢰서 결재 상태 줄(없으면 빈 목록)."""
+    lines = []
+    if error_messages:
+        lines.append("가장 최근 '다음'·상신 때 화면에 나온 오류(그 뒤 이미 고쳤을 수 있음):")
+        lines.extend(f'- {m}' for m in error_messages)
+    if document_summary:
+        lines.append('결재 현황에서 열어 둔 의뢰서의 결재 상태:')
+        lines.append(document_summary)
+    return lines
+
+
+def _popybara_agent_text(question, status_lines, form_blocks):
+    """X 에 보낼 글 — 금지 지시, (있으면) 지금 상황, 작성 중 의뢰서 블록, 질문."""
+    blocks = [POPYBARA_AGENT_INSTRUCTION]
+    if status_lines:
+        blocks.append(POPYBARA_AGENT_SITUATION_INSTRUCTION)
+        blocks.append('[지금 상황]\n' + '\n'.join(status_lines))
+    blocks.extend(form_blocks)
+    blocks.append(f'질문: {question}')
+    return '\n\n'.join(blocks)
+
+
+def _popybara_log_value(value):
+    """감사 로그에 남길 값 — 길이를 자르고 repr 로 줄바꿈·제어문자를 이스케이프한다."""
+    return repr(value[:POPYBARA_AUDIT_LOG_VALUE_MAX_LENGTH])
+
+
 def _popybara_llm_messages(question, history, knowledge, guides, situation_lines, form_blocks=()):
     """LLM 에 보낼 메시지 — 시스템 지시, 채팅 기록, 그리고 근거 자료·지금 상황·작성 중 의뢰서·질문을 담은 마지막 사용자 메시지."""
     blocks = []
@@ -5831,7 +5867,8 @@ def popybara_ask(request):
     `review`(선택 — true 면 상신 전 검토: 과거 사람 반려 이력을 함께 보내 반려될 수 있는 부분을 짚게 한다. `form_text` 가 있을 때만),
     `field_labels`(선택, 검토 때 과거 반려 당시 의뢰서를 글로 바꿀 칸 이름표 `{detail|jayer|oayer|bb: {키: 화면 이름}}`).
     X 접수 성공: `{mode: 'agent', job}` — 화면은 `GET /popybara/ask/<job>/` 로 결과를 기다린다.
-    X 에는 금지 지시 + (작성 중 의뢰서·검토 지시·과거 반려 이력) + 질문을 보낸다(2026-12-13 — 이전엔 금지 지시와 질문만).
+    X 에는 금지 지시 + (지금 상황: 화면 오류 문구·열람 의뢰서 결재 상태 — 2026-12-15) + (작성 중 의뢰서·검토 지시·과거 반려 이력)
+    + 질문을 보낸다(2026-12-13 — 이전엔 금지 지시와 질문만). 채팅 기록은 X 에 보내지 않는다.
     접수 실패(30초 무응답·연결 거부·HTTP 오류)면 바로 LLM 으로 답한다 — 단 `agent_only` 면 LLM 을 부르지 않고 `{mode: 'agent_failed'}`.
     LLM 에 보내는 것(사용자 결정 2026-12-10·12-11): 질문, 사용자용 설명서 항목, 가이드 글, 화면·단계 이름, 요청 목적 이름,
     채팅 기록(합 3만 자 초과분은 오래된 것부터 뺌), 화면 오류 문구, 열람 의뢰서 결재 상태 요약(이름·라인·제품·작성자 제외),
@@ -5858,13 +5895,14 @@ def popybara_ask(request):
         _popybara_past_rejections(request, _popybara_field_labels(request.data.get('field_labels'))) if review else ''
     )
     form_blocks = _popybara_form_blocks(form_text, review, rejections)
+    error_messages = _popybara_error_messages(request.data.get('error_messages'))
+    status_lines = _popybara_status_lines(
+        error_messages, _popybara_document_summary(request, request.data.get('document_id')))
 
     # claude 수정 (2026-12-13): X 가 설정돼 있지 않으면 agent_only 여도 바로 LLM(사용자 결정). X 접수 실패만 agent_failed 로 알린다
     if not skip_agent and x_agent_client.is_configured():
         try:
-            session_id = x_agent_client.start(
-                '\n\n'.join([POPYBARA_AGENT_INSTRUCTION, *form_blocks, f'질문: {question}'])
-            )
+            session_id = x_agent_client.start(_popybara_agent_text(question, status_lines, form_blocks))
             job = signing.dumps({'s': session_id, 'u': request.user.pk}, salt=POPYBARA_JOB_SALT)
             return Response({'mode': POPYBARA_SOURCE_AGENT, 'job': job})
         except x_agent_client.XAgentError:
@@ -5873,7 +5911,6 @@ def popybara_ask(request):
 
     # claude 수정 (2026-12-11): 포피바라 5단계 — 설명서·지금 상황·채팅 기록을 근거로 붙이고, 근거가 없어도 LLM 을 부른다
     history, history_trimmed = _popybara_clean_history(request.data.get('history'))
-    error_messages = _popybara_error_messages(request.data.get('error_messages'))
     guides = _popybara_find_guides(question)
     payload = {
         'mode': POPYBARA_SOURCE_LLM,
@@ -5898,13 +5935,7 @@ def popybara_ask(request):
         + previous_questions[:POPYBARA_KNOWLEDGE_PREVIOUS_QUESTIONS]
     )
     situation = [f'지금 화면·단계: {step_label or "알 수 없음"} / 작성 중인 요청 목적: {purpose or "미선택"}']
-    if error_messages:
-        situation.append("가장 최근 '다음'·상신 때 화면에 나온 오류(그 뒤 이미 고쳤을 수 있음):")
-        situation.extend(f'- {m}' for m in error_messages)
-    document_summary = _popybara_document_summary(request, request.data.get('document_id'))
-    if document_summary:
-        situation.append('결재 현황에서 열어 둔 의뢰서의 결재 상태:')
-        situation.append(document_summary)
+    situation.extend(status_lines)
     try:
         payload['answer'] = llm_client.chat(
             _popybara_llm_messages(question, history, knowledge, guides, situation, form_blocks)
@@ -5921,8 +5952,8 @@ def popybara_ask_status(request, job):
     """X 에 접수한 질문의 결과를 돌려준다.
 
     응답 `status`: `running`(분석 중) / `done`(`answer`, `source: 'agent'`) / `fallback`(실패·중단·빈 답·조회 오류·
-    답변에 비밀값·비밀 형식·SQL·코드·구현 내용이 보임 — 화면은 AI 분석 실패를 알리고 [LLM으로 분석] 버튼을 보인다,
-    2026-12-13). 끝난 세션은 X 에서 지운다.
+    답변에 비밀값·비밀 형식·SQL·코드·구현 내용이 보임, X 가 금지 경로를 read 하거나 허용 밖 도구를 실행 완료함(2026-12-15)
+    — 화면은 AI 분석 실패를 알리고 [LLM으로 분석] 버튼을 보인다, 2026-12-13). 끝난 세션은 X 에서 지운다.
     서명이 틀리거나 만료됐거나 다른 사용자의 작업이면 404.
     """
     session_id = _popybara_load_job(request, job)
@@ -5939,11 +5970,21 @@ def popybara_ask_status(request, job):
     if outcome != x_agent_client.OUTCOME_SUCCEEDED:
         x_agent_client.discard(session_id)
         return fallback
+    # claude 수정 (2026-12-15): 도구 기록 감사 — 금지 경로 read·허용 밖 도구가 실행 완료됐으면 답을 버리고, 시도만 했으면 기록만 한다
     try:
-        answer = x_agent_client.get_answer(session_id)
+        messages = x_agent_client.get_messages(session_id)
     except x_agent_client.XAgentError:
-        answer = ''
+        messages = []
     x_agent_client.discard(session_id)
+    violations = x_agent_client.audit_tools(messages)
+    for v in violations:
+        logging.getLogger(__name__).warning(
+            '[POPYBARA] X 금지 접근 %s user=%s kind=%s tool=%s path=%s pattern=%s',
+            '차단' if v['blocked'] else '시도', request.user.pk, v['kind'], _popybara_log_value(v['tool']),
+            _popybara_log_value(v['path']), _popybara_log_value(v['pattern']))
+    if any(v['blocked'] for v in violations):
+        return fallback
+    answer = x_agent_client.answer_text(messages)
     if not answer:
         return fallback
     # claude 수정 (2026-12-13): 비밀 유출이 보이면 경고 로그(사용자 id·종류만 — 답변·질문·비밀값은 남기지 않음) 후 fallback(화면은 AI 분석 실패 안내)

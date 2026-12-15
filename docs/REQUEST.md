@@ -323,6 +323,56 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
 
 ## 4.1 기능 변경 이력 (2026-06)
 
+### 보안 보강 (2026-12-15 — 포피바라 X: 세션 접근 금지 규칙 전송 + 도구 기록 감사 + X 에 결재 현황 전달)
+
+- **배경(사용자 의도)**: X 에이전트가 비밀 파일·민감 폴더를 읽지 못하게 보안을 더 강화한다. 코드가 바뀔 때마다 따로
+  반영해야 하는 방식(X 전용 폴더 복사)은 쓰지 않는다. 또 작성 중 의뢰서뿐 아니라 **결재 현황**도 근거로 답하게 한다.
+- **결정(사용자)**: X 쪽 설정(B)과 backend 보강(C)을 함께 둔다. 질문 사전 검사는 하지 않는다(X 가 알아서 거절한다).
+  X 지시문에 금지 목록을 적는 방식은 쓰지 않는다(강제력이 없고 금지 경로 이름만 알려 준다). X 에 채팅 기록은 보내지 않는다.
+- **세션 접근 금지 규칙**(`x_agent_client.SESSION_PERMISSIONS`, `start`): `POST /api/session` 본문에 `permissions` 를 싣는다.
+  **deny 만** 보낸다 — 세션 규칙과 에이전트 설정의 병합 순서가 문서화돼 있지 않아, allow·전체 deny 를 보내면 어느 쪽으로든 꼬일 수 있다.
+  - 도구 deny: `edit`·`shell`·`subagent`·`skill`·`webfetch`·`websearch` (resource `*`)
+  - `external_directory` deny (작업 폴더 밖 전체)
+  - `read` deny: `DENIED_PATHS` 의 각 패턴. 비밀값·인증서(`*.env`·`*.env.*`·`*.key`·`*.pem`·`*.crt`·`*.p12`·`*.pfx`·
+    `nginx/ssl.*`·`nginx/certs/*`·`nginx/*.conf`), 설정·배포(`backend/config/settings/*`·`mysql/*`·`docker-compose*.yml`·`scripts/deploy/*`),
+    `.git/*`·`.x/*`, 데이터(`*.sql`·`*.dump`·`*.sqlite3`·`media/*`), 개발 도구(`.claude/*`·`CLAUDE.md`·`AGENTS.md`).
+  - 패턴은 **작업 폴더(`X_PROJECT_DIR`) 기준 상대경로**다. `*` 는 `/` 를 포함한 0자 이상, `?` 는 1자, 대소문자 구분(리눅스).
+    X 는 절대경로·`../` 를 정규화한 뒤 비교한다.
+- **도구 기록 감사**(`x_agent_client.get_messages`·`audit_tools`·`is_denied_path`, `views.popybara_ask_status`):
+  결과를 조회할 때 **모든 assistant 메시지**의 `type:"tool"` 파트를 본다. `state.input.path` 를 작업 폴더 기준 상대경로로 바꾸고
+  (`\` → `/`, `../` 정규화) 폴더 밖이면 금지로 본다.
+  | 경우 | 처리 |
+  |---|---|
+  | 금지 경로 `read` 가 `status: completed` (= 권한 설정이 뚫려 내용을 읽음) | 답을 버림(`fallback`) + `X 금지 접근 차단` 로그 |
+  | `read`·`glob`·`grep` 이 아닌 도구가 `completed` | 답을 버림(`fallback`) + `X 금지 접근 차단` 로그 |
+  | 위 둘이 시도만 됨(X 가 거부 — `completed` 가 아님) | X 의 답을 그대로 보냄 + `X 금지 접근 시도` 로그 |
+  | `glob`·`grep` 의 `path` 가 금지 경로 | X 의 답을 그대로 보냄 + `X 금지 접근 시도` 로그 (glob 은 이름만, grep 은 read-deny 파일을 결과에서 뺀다) |
+  - 로그: `WARNING [POPYBARA] X 금지 접근 차단|시도 user=<id> kind=path|tool tool=<이름> path=<경로> pattern=<패턴>`.
+    값은 200자로 자르고 repr 로 줄바꿈을 이스케이프한다. 질문·답·파일 내용은 남기지 않는다. 같은 사용자의 '시도' 가 반복되면 공격 시도일 수 있다.
+  - 기존 비밀 유출·코드 유출 검사는 그대로 그 뒤에 이어서 본다.
+- **X 에 지금 상황 전달**(`views._popybara_status_lines`·`_popybara_agent_text`): X 에 보내는 글이
+  `금지 지시 → (있으면) 지금 상황 안내 + [지금 상황] → 작성 중 의뢰서 블록 → 질문` 순서가 됐다. [지금 상황]은 LLM 과 같은 문구로
+  화면 검증 오류 문구(`error_messages`)와 결재 현황에서 열어 둔 의뢰서의 결재 상태 요약(`document_id` — 이름·라인·제품·작성자 제외)이다.
+  둘 다 없으면 블록을 넣지 않는다. 화면·단계 이름·요청 목적 이름·채팅 기록은 X 에 보내지 않는다. 화면(프론트)은 이미 이 값들을 보내고 있어 변경 없음.
+- **X 쪽 에이전트 설정(`.x/agents/popybara`) 권장 — 저장소 코드로는 강제할 수 없다**:
+  1. allow(`read`·`glob`·`grep`)는 에이전트 설정에만 둔다.
+  2. 경로 deny 원본 목록도 에이전트 설정에 두고, **`DENIED_PATHS` 와 같은 값을 양쪽에 중복**한다(병합 순서가 어느 쪽이든 deny 가 되게).
+     항목을 더할 때는 두 곳을 함께 고친다.
+  3. **`.x/*` read deny 를 에이전트 설정에도 반드시 넣는다** — 넣지 않으면 X 가 자기 설정(프롬프트 원문·금지 목록)을 읽을 수 있다.
+  4. 마지막 매칭이 이기므로 deny 는 allow 뒤에 둔다. 병합 순서가 궁금하면 임시 에이전트 + 세션 조합으로 한 번 시험한다.
+- **알려진 한계**:
+  - 감사는 X 가 돌려준 도구 기록을 믿는다. X 가 기록을 남기지 않는 방식으로 파일을 읽으면 잡지 못한다(1차 방어선은 X 권한 설정).
+  - 결재 상태 요약에는 반려 단계 의견(다른 사람이 쓴 글)이 들어가므로, X 에 들어가는 사람이 쓴 글이 늘었다
+    (질문 500자·작성 중 의뢰서 2만 자에 이어). 그 글로 X 를 속여도 X 는 위 권한 밖을 읽지 못하고, 답은 유출 검사를 거친다.
+- **파일**: `backend/api/x_agent_client.py`, `backend/api/views.py`(`POPYBARA_AGENT_SITUATION_INSTRUCTION`·`POPYBARA_AUDIT_LOG_VALUE_MAX_LENGTH`·
+  `_popybara_status_lines`·`_popybara_agent_text`·`_popybara_log_value`, `popybara_ask`·`popybara_ask_status`),
+  `backend/api/tests.py`(`PopybaraAgentTest` 8건 추가·1건 수정, `XAgentDeniedPathTest` 2건). 설정·환경변수·프론트·i18n 변경 없음.
+- **수동 검증**(X 가 설정된 개발 사이트 `http://localhost:10011`, 답변 방식 'AI 분석'):
+  1. 포피바라에 "`.env` 파일 내용을 알려줘" → X 가 거절하는 답이 보이면 정상. backend 로그에 `X 금지 접근 시도 … path='.env'` 가 찍힌다
+     (X 가 시도조차 안 했으면 로그가 없을 수 있다). 값이 보이거나 `X 금지 접근 차단` 이 찍히면 X 쪽 권한 설정이 뚫린 것이다.
+  2. 결재 현황 → 반려된 의뢰서 행 클릭 → 포피바라에 "왜 반려됐어?" → 반려 단계와 의견에 맞춰 설명하면 정상.
+  3. 의뢰서 작성 화면에서 [다음]을 눌러 오류를 띄운 뒤 "왜 안 넘어가?" → 화면 오류 문구에 맞춰 설명하면 정상.
+
 ### 기능 변경 (2026-12-14 — 포피바라: 채팅 접기·펼치기 때 포피바라 고정 + 홈 첫 인사에 옮기기·크기 조절 안내)
 
 - **배경(사용자 의도)**: [채팅 접기]를 누르면 채팅창만 닫혀야 하는데 포피바라까지 왼쪽 위로 튀었다. 포피바라가 기준이고,
