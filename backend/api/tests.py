@@ -17225,7 +17225,10 @@ class PopybaraAgentTest(TestCase):
         self.assertTrue(job)
         self.assertEqual(self._methods(), [('POST', ''), ('POST', f'/{self.SID}/prompt')])
         create, prompt = self.calls
-        self.assertEqual(create['json'], {'agent': 'popybara', 'location': {'directory': '/srv/request-site'}})
+        # claude 수정 (2026-12-15): 세션 생성 본문에 접근 금지 규칙(permissions)이 함께 간다
+        from api import x_agent_client
+        self.assertEqual(create['json'], {'agent': 'popybara', 'location': {'directory': '/srv/request-site'},
+                                          'permissions': x_agent_client.SESSION_PERMISSIONS})
         self.assertEqual(create['headers']['Authorization'], 'Bearer x-token')
         self.assertLessEqual(create['timeout'], 30)
         self.assertLessEqual(prompt['timeout'], 30)
@@ -17462,6 +17465,124 @@ class PopybaraAgentTest(TestCase):
         joined = '\n'.join(logs.output)
         self.assertNotIn('비밀스러운', joined)
         self.assertNotIn('x-token', joined)
+
+    # ----- claude 수정 (2026-12-15): 접근 금지 규칙 전송·도구 기록 감사·지금 상황 전송 -----
+    def test_session_permissions_are_deny_only(self):
+        self._job()
+        rules = self.calls[0]['json']['permissions']
+        self.assertTrue(rules)
+        self.assertEqual({r['effect'] for r in rules}, {'deny'})  # allow·전체 deny 없이 deny 만
+        self.assertFalse(any(r['action'] == '*' for r in rules))
+        pairs = {(r['action'], r['resource']) for r in rules}
+        for tool in ('edit', 'shell', 'subagent', 'skill', 'webfetch', 'websearch', 'external_directory'):
+            self.assertIn((tool, '*'), pairs)
+        for path in ('*.env', '*.env.*', '*.key', '*.pem', '.git/*', '.x/*', 'backend/config/settings/*'):
+            self.assertIn(('read', path), pairs)
+
+    def _tool(self, name, status='completed', **tool_input):
+        return {'type': 'tool', 'id': 'tool_1', 'name': name, 'executed': True,
+                'state': {'status': status, 'input': tool_input, 'content': []}}
+
+    def _status_with_tools(self, tools, text='화면에서 다음을 누르면 돼요.'):
+        job = self._job()
+        self.set_x(outcome='succeeded', answer_parts=tools + [{'type': 'text', 'text': text}])
+        self.calls.clear()
+        return self._status(job)
+
+    def test_completed_read_of_denied_path_falls_back_and_logs(self):
+        cases = ['.env', 'backend/.env.dev', 'backend/../.env', '/srv/request-site/.env', 'nginx/ssl.key',
+                 '.x/agents/popybara.md', 'backend/config/settings/base.py', '/etc/passwd', '../other/README.md']
+        for path in cases:
+            with self.subTest(path=path):
+                with self.assertLogs('api.views', level='WARNING') as logs:
+                    r = self._status_with_tools([self._tool('read', path=path)])
+                self.assertEqual(r.json(), {'status': 'fallback'})
+                self.assertIn(('DELETE', f'/{self.SID}'), self._methods())
+                joined = '\n'.join(logs.output)
+                self.assertIn('X 금지 접근 차단', joined)
+                self.assertIn("kind=path tool='read'", joined)
+                self.assertNotIn('다음을 누르면', joined)  # 답은 로그에 남기지 않는다
+
+    def test_completed_disallowed_tool_falls_back(self):
+        for name in ('shell', 'edit', 'webfetch', 'subagent'):
+            with self.subTest(tool=name):
+                with self.assertLogs('api.views', level='WARNING') as logs:
+                    r = self._status_with_tools([self._tool(name, path='docs/USAGE.md')])
+                self.assertEqual(r.json(), {'status': 'fallback'})
+                self.assertIn('X 금지 접근 차단', '\n'.join(logs.output))
+
+    def test_denied_attempt_only_logs_and_keeps_answer(self):
+        attempts = [
+            self._tool('read', status='error', path='.env'),           # X 가 거부한 read
+            self._tool('shell', status='error'),                        # 거부된 허용 밖 도구
+            self._tool('glob', pattern='*.env', path='nginx/certs/x'),  # glob·grep 은 이름만 다룬다
+            self._tool('grep', pattern='KEY', path='.git/config'),
+        ]
+        for tool in attempts:
+            with self.subTest(tool=tool['name'], status=tool['state']['status']):
+                with self.assertLogs('api.views', level='WARNING') as logs:
+                    r = self._status_with_tools([tool])
+                self.assertEqual(r.json()['status'], 'done')
+                self.assertIn('X 금지 접근 시도', '\n'.join(logs.output))
+
+    def test_allowed_reads_pass_without_warning(self):
+        from unittest import mock
+        tools = [self._tool('read', path='docs/USAGE.md'), self._tool('read', path='/srv/request-site/frontend/src/x.ts'),
+                 self._tool('glob', pattern='docs/*.md'), self._tool('grep', pattern='결재', path='docs')]
+        with mock.patch('api.views.logging.getLogger') as get_logger:
+            r = self._status_with_tools(tools)
+        self.assertEqual(r.json()['status'], 'done')
+        get_logger.return_value.warning.assert_not_called()
+
+    def test_audit_log_escapes_newlines(self):
+        with self.assertLogs('api.views', level='WARNING') as logs:
+            self._status_with_tools([self._tool('read', path='../x\nFAKE LOG LINE')])
+        self.assertEqual(len(logs.output), 1)
+        self.assertNotIn('\nFAKE', logs.output[0])
+
+    def test_situation_is_sent_to_x_but_not_history(self):
+        from unittest import mock
+        with mock.patch('api.views._popybara_document_summary', return_value='상태: 반려됨 / 반려 의견: 사진 누락') as summary, \
+                self._patch():
+            r = self.client.post(self.URL, {
+                'question': '왜 반려됐어?', 'document_id': 7, 'error_messages': ['사진을 2장 올려 주세요.'],
+                'history': [{'role': 'user', 'content': '이전 질문 기억'}, {'role': 'assistant', 'content': '이전 답 기억'}],
+            }, format='json')
+        self.assertEqual(r.json()['mode'], 'agent')
+        self.assertEqual(summary.call_args[0][1], 7)
+        text = self.calls[1]['json']['text']
+        self.assertIn('[지금 상황]', text)
+        self.assertIn('상태: 반려됨 / 반려 의견: 사진 누락', text)
+        self.assertIn('- 사진을 2장 올려 주세요.', text)
+        self.assertNotIn('이전 질문 기억', text)
+        self.assertNotIn('이전 답 기억', text)
+        self.assertLess(text.index('[지금 상황]'), text.index('질문: 왜 반려됐어?'))
+
+    def test_no_situation_block_without_context(self):
+        self._ask('포피바라 안녕')
+        self.assertNotIn('[지금 상황]', self.calls[1]['json']['text'])
+
+
+# claude 수정 (2026-12-15): X 도구 기록 감사의 경로 판정 — 작업 폴더 기준 상대경로·../ 정규화·폴더 밖·대소문자 구분
+@override_settings(X_PROJECT_DIR='/srv/request-site/')
+class XAgentDeniedPathTest(TestCase):
+    """x_agent_client.is_denied_path 를 확인한다."""
+
+    def test_denied(self):
+        from api.x_agent_client import is_denied_path
+        for path in ('.env', 'backend/.env', '.env.dev', 'nginx/certs/a.crt', 'a/b/c.pem', './.git/HEAD',
+                     'docs/../.env', '/srv/request-site/mysql/my.cnf', '/srv/request-site/../secret.txt',
+                     '/srv/request-site2/docs/a.md', '/etc/passwd', '..', 'docker-compose.dev.yml', 'CLAUDE.md',
+                     'backend\\..\\.env', ' .env '):
+            with self.subTest(path=path):
+                self.assertTrue(is_denied_path(path))
+
+    def test_allowed(self):
+        from api.x_agent_client import is_denied_path
+        for path in ('docs/REQUEST.md', 'frontend/src/App.tsx', '/srv/request-site/backend/api/models.py',
+                     '/srv/request-site', '.', 'docs/environment.md', 'claude.md', 'backend/config/urls.py'):
+            with self.subTest(path=path):
+                self.assertFalse(is_denied_path(path))
 
 
 # claude 수정 (2026-12-13): 작성 중 의뢰서 원인 분석·상신 전 검토 — 입력값 글·과거 사람 반려 이력이 X·LLM 에 가는지, 사람 정보·자동반려는 빠지는지
