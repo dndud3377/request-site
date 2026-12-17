@@ -10446,12 +10446,13 @@ class ShouldSkipOStageTest(TestCase):
             doc = self._round1_o_approved_rejected_by('P', snap_kw=snap_kw, doc_kw=doc_kw)
             self.assertFalse(self.viewset._should_skip_o_stage(doc, 2), name)
 
-    def test_jayer_only_change_still_skips(self):
-        """(2026-11-30) Jayer 는 J팀 내용이라 O 생략 비교 대상이 아니다 — Jayer 만 바뀌면 O 를 다시 거치지 않는다."""
+    # claude 수정 (2026-12-17): Jayer 를 O 생략 비교에 다시 넣었다 — Jayer 만 바뀌어도 O 를 다시 거친다(사용자 결정)
+    def test_jayer_only_change_recreates_o(self):
+        """(2026-12-17) Jayer 가 바뀌면 O 도 확인해야 한다 — Jayer 만 바뀌어도 O 를 생략하지 않는다."""
         doc = self._round1_o_approved_rejected_by(
             'P', snap_kw={'jayer': [{'id': 'j1', 'pp': 'A'}]}, doc_kw={'jayer': [{'id': 'j1', 'pp': 'B'}]},
         )
-        self.assertTrue(self.viewset._should_skip_o_stage(doc, 2))
+        self.assertFalse(self.viewset._should_skip_o_stage(doc, 2))
 
     def test_uncompared_section_change_still_skips(self):
         """의뢰 상세 line~process_id·Backbone 은 O 의 비교 대상이 아니다."""
@@ -15004,17 +15005,62 @@ class LayerNpSkipIntegrationTest(TestCase):
         r = self._act('P', doc, 'approve')
         self.assertEqual(r.data['status'], 'approved', 'J 없이 나머지가 끝나면 최종 승인돼야 한다')
 
-    def test_both_tables_all_keyword_skip_j_and_o(self):
+    # claude 수정 (2026-12-17): O 의 Case V 폐지 — 두 표가 전부 키워드 행이어도 J 만 건너뛰고 O 는 만든다(사용자 결정)
+    def test_both_tables_all_keyword_skip_j_only_and_keep_o(self):
         self._master_j(('S1', 'DUMMYSD', 'R1'))
         self._master_o(('O1', 'A_OVDUM', 'R'))
         doc = self._make_doc([_np_row('a', 'S1', sd='DUMMYSD', pp='R1')],
                              [_np_row('o1', 'O1', sd='A_OVDUM', pp='R')])
         self._submit(doc)
         self._approve_r(doc)
-        self.assertEqual(self._agents(doc), {'PL', 'R', 'RS', 'P'})
-        self.assertTrue(doc.is_o_skipped(1))
+        self.assertEqual(self._agents(doc), {'PL', 'R', 'RS', 'P', 'O'})
+        self.assertTrue(doc.is_j_skipped(1))
+        self.assertFalse(doc.is_o_skipped(1))
+        self.assertIn('O', mailer.route_agents_for(doc))
         r = self._act('P', doc, 'approve')
+        self.assertEqual(r.data['status'], 'under_review', 'O 합의 전에는 최종 승인되면 안 된다')
+        r = self._act('O', doc, 'approve')
         self.assertEqual(r.data['status'], 'approved')
+
+    # claude 수정 (2026-12-17): O 표가 0행이고 마스터도 0건이어도 O 를 만든다(O 의 Case V 폐지, 사용자 결정)
+    def test_zero_o_rows_with_empty_master_keeps_o(self):
+        self._master_j(('S1', 'NORMAL', 'R1'))
+        doc = self._make_doc([_np_row('a', 'S1', sd='NORMAL', pp='R1', st='O', noc='신규')], [])
+        self._submit(doc)
+        self._approve_r(doc)
+        self.assertEqual(self._agents(doc), {'PL', 'R', 'RS', 'P', 'J', 'O'})
+        self.assertFalse(doc.is_o_skipped(1))
+
+    # claude 수정 (2026-12-17): O 생략 회차(Case U)에 O 표가 0행·전부 키워드 행으로 바뀌어도 O 를 만든다(사용자 결정)
+    def test_o_skipped_round_change_to_empty_or_keyword_rows_creates_o(self):
+        from .models import PhotoStepS1Ov
+        from .views import RequestDocumentViewSet
+        keyword_rows = [_np_row('o1', 'O1', sd='A_OVDUM', pp='R')]
+        # 바뀐 뒤 마스터도 종전 Case V 건너뛰기 조건(0건 / 키워드 행 일치)에 맞춘다 — 예전 규칙이면 O 를 만들지 않았을 상황
+        for label, new_rows, new_master in (('0행', [], []), ('전부 키워드 행', keyword_rows, [('O1', 'A_OVDUM', 'R')])):
+            with self.subTest(label):
+                ApprovalStep.objects.all().delete()
+                RequestDocument.objects.all().delete()
+                PhotoStepS1Ov.objects.all().delete()
+                self._master_o(('O1', 'NORMAL', 'R'))
+                doc = self._make_doc([], [_np_row('o1', 'O1', sd='NORMAL', pp='R', st='O', noc='신규')])
+                self._submit(doc)
+                self._approve_r(doc)
+                self._act('O', doc, 'approve')
+                self._act('P', doc, 'reject')
+                self._post(self.requester, doc, 'resubmit', {'designated_pl_loginid': self.pl_user.loginid})
+                self._post(self.pl_user, doc, 'peer-approve')
+                self.assertTrue(doc.is_o_skipped(2), '전제: 내용이 같아 2회차 O 생략(Case U)')
+                doc.refresh_from_db()
+                prev = json.loads(doc.additional_notes)
+                curr = dict(prev, oayerRows=new_rows)
+                doc.additional_notes = json.dumps(curr, ensure_ascii=False)
+                doc.save()
+                PhotoStepS1Ov.objects.all().delete()
+                self._master_o(*new_master)
+                step = RequestDocumentViewSet()._create_o_if_skipped_and_changed(doc, prev, 2)
+                self.assertIsNotNone(step, f'O 표가 {label}으로 바뀌어도 O 단계를 만들어야 한다')
+                self.assertIn('O', self._agents(doc, 2))
 
     def test_zero_rows_with_empty_master_skip(self):
         doc = self._make_doc([], self._normal_o())
@@ -15055,16 +15101,25 @@ class LayerNpSkipIntegrationTest(TestCase):
         self._approve_r(doc)
         self.assertIn('J', self._agents(doc), 'MASTER 가 키워드 행을 바꿔 둔 문서는 J 를 그대로 거친다')
 
-    def test_overlay_only_route_skips_o(self):
-        self._master_o(('O1', 'A_OVDUM', 'R'))
-        # claude 수정 (2026-12-07): R 이 없는 'Overlay만 변경' 경로를 보려는 테스트라 MAP 목적을 EXISTING 으로 둔다
-        doc = self._make_doc([], [_np_row('o1', 'O1', sd='A_OVDUM', pp='R')],
-                             {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
-                              'map_type': RequestDocument.MAP_TYPE_EXISTING})
-        self._submit(doc)
-        self.assertEqual(self._agents(doc), {'PL', 'P'})
-        r = self._act('P', doc, 'approve')
-        self.assertEqual(r.data['status'], 'approved')
+    # claude 수정 (2026-12-17): 'Overlay만 변경' 단독도 O 표가 전부 키워드 행·0행이어도 O 를 만든다(O 의 Case V 폐지, 사용자 결정)
+    def test_overlay_only_route_keeps_o_even_if_keyword_or_empty(self):
+        from .models import PhotoStepS1Ov
+        overlay_existing = {'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
+                            'map_type': RequestDocument.MAP_TYPE_EXISTING}
+        # 마스터도 종전 Case V 건너뛰기 조건(키워드 행 일치 / 0건)에 맞춰 둔다 — 예전 규칙이면 O 가 빠졌을 상황
+        cases = (('전부 키워드 행', [_np_row('o1', 'O1', sd='A_OVDUM', pp='R')], [('O1', 'A_OVDUM', 'R')]),
+                 ('0행', [], []))
+        for label, oayer, master in cases:
+            with self.subTest(label):
+                PhotoStepS1Ov.objects.all().delete()
+                self._master_o(*master)
+                doc = self._make_doc([], oayer, overlay_existing)
+                self._submit(doc)
+                self.assertEqual(self._agents(doc), {'PL', 'P', 'O'})
+                r = self._act('P', doc, 'approve')
+                self.assertEqual(r.data['status'], 'under_review')
+                r = self._act('O', doc, 'approve')
+                self.assertEqual(r.data['status'], 'approved')
 
     def test_map_delete_route_is_not_affected(self):
         doc = self._make_doc([], [], {'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE})

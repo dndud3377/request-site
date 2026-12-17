@@ -77,8 +77,10 @@
 근거: `views.py:1625` `_advance_to_parallel`, `views.py:1582` `_create_map_delete_edit_parallel`,
 `views.py:1715` `_open_stage_after_pl`.
 
-> **보충 (2026-11-16, Case V)**: RT-1~RT-4 에서 J 표(RT-1·2)·O 표(RT-1~4)가 **전부 '자동 미진행' 키워드 X·미진행 행이거나 0행**이면
-> 3구역을 열 때 마스터 DB 와 대조해 그 단계를 만들지 않는다 — 결재선에서 `J` 또는 `O`(둘 다일 수도)가 빠지고 종단 조건에서도 빠진다.
+> **보충 (2026-11-16, Case V)**: RT-1·RT-2 에서 J 표가 **전부 '자동 미진행' 키워드 X·미진행 행이거나 0행**이면
+> 3구역을 열 때 마스터 DB 와 대조해 J 단계를 만들지 않는다 — 결재선에서 `J` 가 빠지고 종단 조건에서도 빠진다.
+> **(2026-12-17) O 는 이 규칙에서 빠졌다** — O 표가 0행이거나 전부 키워드 행이어도 O 단계를 만든다(O팀이 확인할 것이 있다, 사용자 결정).
+> O 가 빠지는 경우는 반려 후 재상신의 O 재합의 생략(Case U)뿐이다.
 > RT-5·RT-6(Only MAP·MAP 삭제)과 ADI CD 변경은 대상이 아니다. 규칙은 `docs/APPROVAL.md` "Case V", 러너 케이스는 §3.12 그룹 V.
 
 ### 2.2 상신 시점에 확정되는 조합 24가지 (골격 × SA × 지정 PL 수)
@@ -160,12 +162,12 @@
  + 반려 지점 9 (§2.4)
  + 진행 중 이벤트 9 (§2.5)
  + 권한·인가·동시성 분기 (§3.10, §3.11)
-→ 동작이 갈리는 지점으로 압축한 실행 케이스 163건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신)
+→ 동작이 갈리는 지점으로 압축한 실행 케이스 164건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신, 2026-12-17 X-18 추가)
 ```
 
 ---
 
-## 3. 검증 케이스 163건 (러너 케이스 ID 와 1:1)
+## 3. 검증 케이스 164건 (러너 케이스 ID 와 1:1)
 
 각 케이스는 `python3 -m scripts.approval_cases.run_cases --case <ID>` 로 **개별 실행**된다.
 표의 "기대 결과"가 러너의 판정 기준이고, "근거"는 코드 대조 지점이다.
@@ -317,6 +319,7 @@
 | X-15 | O 합의 후 반려 → 편집 저장으로 Partial Shot 변경 → 재상신 (2026-11-30 변경) | 편집 **200**, 재상신 2회차에 O **다시 생성**(Case U 비교에 Partial Shot 포함) | REQUEST.md 2026-11-30 |
 | X-16 | 3구역 O 합의 → 진행 중 Partial Shot 변경 버튼 (2026-11-30 변경) | **200**, `o_reset=true`, O **대기중(담당자 없음)** | APPROVAL.md Case U |
 | X-17 | O 생략 회차 → 진행 중 Partial Shot 변경 버튼 (2026-11-30) | **200**, `o_reset=true`, 그 회차에 O 단계 **새로 생성(대기중)** | APPROVAL.md Case U |
+| X-18 | O 합의 후 P 반려 → **Jayer 만** 변경 재상신 (2026-12-17) | O 재생성(대기) — Case U 비교에 Jayer 재포함 | APPROVAL.md Case U |
 
 ### 3.8 그룹 M — 중단(PAUSE) 16건 / 3.9 그룹 W — 철회 22건
 
@@ -397,13 +400,13 @@ ST 'X'·'미진행'으로 만든다 — 키워드를 켜도 기존 139건의 전
 | ID | 케이스 | 기대 결과 | 필요한 조합 | 근거 |
 |---|---|---|---|---|
 | V-01 | J 표 전부 키워드 행(전체 행 상신) | J 미생성, 나머지 합의로 approved | J 행 전부 키워드 + O 행 있음 | `_should_skip_layer_stage`, `is_j_skipped` |
-| V-02 | O 표 전부 키워드 행 | O 미생성, J 생성, approved | O 행 전부 키워드 | 〃, `is_o_skipped` |
-| V-03 | O-layer 마스터 0건 + O 표 0행 | O 미생성 | O 마스터 0건 | `layer_rows_allow_skip` (0행) |
-| V-04 | J 표 0행인데 마스터에 행 있음 | **J 생성**(안전장치) | 기본 조합 | 〃 |
+| V-02 | O 표 전부 키워드 행 | **O 생성**(2026-12-17 — O 는 건너뛰지 않음), J 생성, 전원 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel`(O 는 Case U 만 판정) |
+| V-03 | O-layer 마스터 0건 + O 표 0행 | **O 생성**(2026-12-17 — O 는 건너뛰지 않음) | O 마스터 0건 | 〃 |
+| V-04 | J 표 0행인데 마스터에 행 있음 | **J 생성**(안전장치) | 기본 조합 | `layer_rows_allow_skip` (0행) |
 | V-05 | J 표 일부만 키워드 행 | 그 행만 X·미진행 저장, J 생성 | 키워드 행·아닌 행 혼재 | 〃 |
 | V-06 | 키워드 행 미적용 상신(일반 사용자) | 400 '자동 미진행' | 키워드 행 1개 이상 | `_validate_np_keyword_rows` |
 | V-07 | MASTER 가 키워드 행 미적용 상신 | 200, J 생성 | J 에 키워드 행 | 〃 (MASTER 예외) |
-| V-08 | 'Overlay만 변경'(MAP 목적 EXISTING) + O 표 전부 키워드 행 | R·J·O 미생성, P 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
+| V-08 | 'Overlay만 변경'(MAP 목적 EXISTING) + O 표 전부 키워드 행 | R·J 미생성, **O 생성**(2026-12-17), P·O 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
 | V-09 | 'MAP 삭제' + J/O 0행 | P·J·O 생성(대상 아님) | 기본 조합 | `_create_map_delete_edit_parallel` |
 
 - **실행 기록(2026-11-16, 로컬 sqlite 개발 서버 — 시드 조합 5개, 키워드 J SD=`DUMMYSD` / O PP=`OVDUM`)**: 전체
@@ -455,7 +458,7 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 
 ### 4-2. 실행
 ```bash
-python3 -m scripts.approval_cases.run_cases --list                  # 163건 목록
+python3 -m scripts.approval_cases.run_cases --list                  # 164건 목록
 python3 -m scripts.approval_cases.run_cases                         # 전체
 python3 -m scripts.approval_cases.run_cases --group F --group PE    # 그룹만
 python3 -m scripts.approval_cases.run_cases --case F-05 --case X-09 # 개별
@@ -602,7 +605,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 ## 9. 보고 형식
 
-### 9-1. 케이스 결과표(163행)
+### 9-1. 케이스 결과표(164행)
 러너의 `--report` 출력을 그대로 붙이고, SKIP 은 사유까지 남긴다.
 
 | ID | 판정 | 근거(실행 출력) | 비고 |
@@ -632,7 +635,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 1. `CLAUDE.md` → `docs/APPROVAL.md` → 이 문서 순으로 읽는다.
 2. §5 로 백엔드 전체 테스트를 돌려 기준선을 잡는다.
-3. §4 러너로 **163건을 전부** 실행하고 `--report` 로 결과를 남긴다.
+3. §4 러너로 **164건을 전부** 실행하고 `--report` 로 결과를 남긴다.
 4. FAIL·SKIP 은 §9 형식으로 보고한다. **SKIP 을 통과로 바꿔 적지 않는다.**
 5. §6 수동 시나리오로 화면 표시를 확인한다(러너가 만든 문서를 그대로 쓴다).
 6. **버그를 발견해도 고치지 않는다.** §9-2 로 보고하고 사용자의 결정을 기다린다.

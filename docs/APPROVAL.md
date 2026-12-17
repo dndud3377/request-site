@@ -807,7 +807,7 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 > | 재개 예외 | **합의한 J·O 의 자기 화면 내용이 중단 중에 바뀌었으면 그 팀만 대기중**(담당자·처리자 비움, `was_involved=True`). J = 'Step 3 · J-ayer 정보'의 Jayer 표(Validation System 은 E팀 값이라 제외) / O = 'Step 4 · O-ayer 정보' 전체(Oayer 표·Partial Shot·TBV/TLV). 비교 기준은 중단 확정 시점 스냅샷(`PauseRequest.content_snapshot`), 스냅샷이 없는 옛 중단 건은 바뀐 것으로 본다 — `_reset_jo_if_content_changed`, `RequestDocument.j_page_content_same`/`o_page_content_same`. 검토중(합의 전) J·O 는 바뀐 내용을 보고 판단하므로 그대로 | 재개 시 O 만 Case U 비교로 유지 |
 > | R | MAP 정보는 R 합의 뒤 잠겨(`map_info_locked`) 바뀌지 않으므로 해당 없음. 바꾸려면 MAP 삭제 후 새 요청서 | — |
 > | System R | 이번 회차 **합의한 RS** 의 판정 입력(MAP 정보 Step 2 전체·요청 목적·라인~조리법)이 스냅샷과 다르면 RS 를 **대기로 되돌려** 스케줄러가 다시 판정한다(`_reset_system_r_if_map_changed`, 발견 보고 1 — 사용자 결정 2026-11-30). R 합의 뒤엔 MAP 정보가 잠겨 실제로는 R 합의 전 중단에서만 일어난다 | 구역 초기화로 늘 재판정 |
-> | O 생략 회차 | 이번 회차가 O 생략 회차(Case U, P 는 있는데 O 없음)이고 O-ayer 화면 내용이 스냅샷과 다르면 **O 단계를 대기중으로 새로 만든다**(`_create_o_if_skipped_and_changed`, 기한 6영업일, 재개 알림에 포함). 바뀐 뒤에도 O 표가 Case V(전부 미진행·0행)면 만들지 않는다 | 생성하지 않음(O 가 바뀐 내용을 못 봤다) |
+> | O 생략 회차 | 이번 회차가 O 생략 회차(Case U, P 는 있는데 O 없음)이고 O-ayer 화면 내용이 스냅샷과 다르면 **O 단계를 대기중으로 새로 만든다**(`_create_o_if_skipped_and_changed`, 기한 6영업일, 재개 알림에 포함). (2026-12-17) 바뀐 O 표가 0행·전부 미진행이어도 만든다(Case V 에서 O 제외) | 생성하지 않음(O 가 바뀐 내용을 못 봤다) |
 > | 'MAP 삭제' | J/O 표를 쓰지 않으므로(작성 화면에서 J-ayer·O-ayer 단계 진입 불가, 저장 시 빈 표) 재합의 판정·O 생성이 일어나지 않는다 | — |
 > | 재개 메일 | 구역 전체(합의 팀 포함, 중단 요청 메일과 같은 범위). 문구 "결재가 재개되었습니다. 중단 전 상태 그대로 이어서 진행해 주세요. (합의 후 내용이 바뀐 J/O 단계는 대기중으로 돌아가 다시 합의가 필요합니다.)" | "재개되었습니다. 확인 후 재합의 부탁드립니다." |
 >
@@ -1343,7 +1343,7 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 | 항목 | Case T (R 생략) | Case U (O 생략) |
 |---|---|---|
 | 적용 경로 | 일반만 | **O 가 있는 모든 경로** — 일반 · 'Overlay만 변경' 단독 · 'MAP 삭제' |
-| 비교 구간 | Jayer + MAP 정보 + 의뢰 상세 line~process_id | **Oayer + MAP 정보 + Partial Shot·TBV/TLV** (2026-11-30: Jayer 제외·Partial Shot·TBV/TLV 추가. line~process_id·Backbone 등은 보지 않음) |
+| 비교 구간 | Jayer + MAP 정보 + 의뢰 상세 line~process_id | **Oayer + Jayer + MAP 정보 + Partial Shot·TBV/TLV** (2026-11-30: Jayer 제외·Partial Shot·TBV/TLV 추가 → 2026-12-17: Jayer 재포함. line~process_id·Backbone 등은 보지 않음) |
 | 항상 다시 거치는 반려 | R 본인 · 고정 후결자 · PL/SA | **O 본인만** (고정 후결자 반려도 생략 가능) |
 | 판정 시점 | 재상신(`resubmit`·`requester_resubmit`) 시점 | **O 가 생성될 시점**(일반: 3구역, MAP 삭제: 2구역) — PL 이 고친 내용도 반영 |
 | 중단 → 재개 | 해당 없음 | 적용(아래) |
@@ -1353,13 +1353,16 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
   또는 이미 O 가 생략된 회차)는 건너뛴다(사용자 결정 2026-11-04 — "O 가 마지막으로 합의한 회차까지 거슬러 비교").
   - 그 회차의 O 가 `approved` 가 아니면(O 본인 반려, 다른 단계가 먼저 반려해 O 는 대기 중) → 생략하지 않는다.
   - `approved` 였으면 그 회차의 `RejectionSnapshot` 과 지금 내용을 비교해 비교 구간이 모두 같을 때만 생략한다.
-  - ✅ **(2026-11-30) Jayer 제외(사용자 결정)**: O 관련 내용은 'Step 4 · O-ayer 정보' 화면(Oayer 표·Partial Shot·TBV/TLV)만 본다 —
+  - ✅ **(2026-12-17) Jayer 재포함(사용자 결정)**: 반려 후 재상신에서 **Jayer 가 바뀌어도 O 를 다시 거친다**(`O_REVIEW_ROW_KEYS = ('oayerRows', 'jayerRows')`).
+    O팀도 Jayer 변경을 확인해야 하기 때문이다. **중단→재개(Case M)의 O 재합의 기준은 그대로**(O-ayer 화면만 — Jayer 만 바뀌면 J 만 대기중,
+    러너 M-15) — 이번 결정은 반려 후 재상신에만 적용한다. 테스트 `ShouldSkipOStageTest.test_jayer_only_change_recreates_o`, 러너 X-18.
+  - ~~(2026-11-30) Jayer 제외(사용자 결정)~~ → 2026-12-17 되돌림: O 관련 내용은 'Step 4 · O-ayer 정보' 화면(Oayer 표·Partial Shot·TBV/TLV)만 본다 —
     재개 시 J/O 재합의 기준(Case M)과 같다. Jayer 만 바뀌면 O 를 다시 거치지 않는다(J 는 새 회차에 원래 다시 생성된다).
-    테스트 `ShouldSkipOStageTest.test_jayer_only_change_still_skips`.
+    (당시 테스트 `test_jayer_only_change_still_skips` 는 2026-12-17 `test_jayer_only_change_recreates_o` 로 바뀌었다.)
   - ✅ **(2026-11-30) O 생략 회차에도 O-ayer 내용이 바뀌면 O 단계 생성(발견 보고 2, 사용자 결정)**: 생략 회차는 O 단계가 없어
     중단 중 편집·진행 중 Partial Shot 변경 버튼으로 O-ayer 화면 내용이 바뀌어도 O 가 볼 기회가 없었다(재현 확인). 이제 그 회차에
     O 단계를 대기중(담당자 없음, 6영업일)으로 만든다 — 진행 중 버튼은 즉시 + O팀 도착 메일(응답 `o_reset: true`), 중단은 재개 때
-    스냅샷 비교(재개 알림에 포함). 'MAP 삭제'와 Case V(O 표 전부 미진행·0행)는 만들지 않는다. O 단계가 생기면 최종 승인도
+    스냅샷 비교(재개 알림에 포함). 'MAP 삭제'는 만들지 않는다(2026-12-17 부터 O 표가 0행·전부 키워드 행이어도 만든다 — Case V 에서 O 제외). O 단계가 생기면 최종 승인도
     O 합의를 기다린다(`is_o_skipped` 가 거짓). 테스트 `ResumeSystemRAndOSkipRoundTest`, 러너 X-17.
     스냅샷이 없으면 생략하지 않는다. 'Only MAP'·'ADI CD 변경'은 O 가 원래 없어 항상 거짓이다.
   - 🐛→✅ **(2026-11-20)** Jayer·Oayer 는 `RequestDocument.layer_rows_content_same` 으로 **내용만** 비교한다
@@ -1391,14 +1394,24 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 - 테스트: `backend/api/tests.py::ShouldSkipOStageTest`, `OSkipStageIntegrationTest`, `OSkipPauseResumeTest`,
   `frontend/src/components/PagedDetailView.oSkipRoute.test.tsx`. 러너: `X-10`~`X-14`, `M-10`·`M-11`.
 
-### Case V — J/O 표 내용으로 J·O 단계 건너뛰기 ('자동 미진행' 키워드 · 0행, 2026-11-16)
+### Case V — J/O 표 내용으로 J·O 단계 건너뛰기 ('자동 미진행' 키워드 · 0행, 2026-11-16 / 2026-12-17 O 제외)
+
+> ⚠️ **(2026-12-17) O 는 이 규칙에서 빠졌다(사용자 결정)** — O팀은 O 표가 비어 있거나(0행, 마스터도 0건) 전부 '자동 미진행'
+> 키워드 행이어도 확인할 것이 있다. 이제 O 단계는 이 이유로 건너뛰지 않고, 일반 경로·'Overlay만 변경' 단독 모두 3구역이 열릴 때
+> 항상 만든다(`_advance_to_parallel` 의 `skip_o` 는 Case U `_should_skip_o_stage` 만 본다). O 생략 회차(Case U)에 O-ayer 화면 내용이
+> 바뀌어 O 를 새로 만들 때(`_create_o_if_skipped_and_changed`)도 바뀐 표가 0행·전부 키워드 행이라는 이유로 거르지 않는다.
+> **J 는 종전 그대로**(0행·전부 키워드 행이면 건너뛴다). 작성 화면의 O 키워드 행 자동 X·미진행 변경·잠금과 상신 서버 검증도 그대로다.
+> 이미 O 없이 3구역이 열린 진행 중 회차에는 소급하지 않는다(그 회차는 `is_o_skipped` 로 계속 '해당없음'). 아래 본문의 O 관련 설명은
+> 2026-11-16 당시 동작이다. 테스트: `LayerNpSkipIntegrationTest.test_both_tables_all_keyword_skip_j_only_and_keep_o`·
+> `test_zero_o_rows_with_empty_master_keeps_o`·`test_overlay_only_route_keeps_o_even_if_keyword_or_empty`·
+> `test_o_skipped_round_change_to_empty_or_keyword_rows_creates_o`. 러너: V-02·V-03·V-08 기대값 변경.
 
 - **의도(사용자)**: 작성자가 검토할 필요 없는 행(특정 SD·PP 문구가 든 행)을 X·미진행으로 바꾸지 않고 상신하는 일이 잦다.
   또 J(또는 O) 표의 ST 가 모두 X 라면 그 팀의 결재를 진행할 이유가 없다.
 - **키워드**: `.env` `JAYER_AUTO_NP_SD_KEYWORDS`·`JAYER_AUTO_NP_PP_KEYWORDS`·`OAYER_AUTO_NP_SD_KEYWORDS`·`OAYER_AUTO_NP_PP_KEYWORDS`
   (쉼표 구분, 대소문자 무관·부분 일치, 비우면 기능 꺼짐 → `settings.LAYER_NP_KEYWORDS`). **표마다 자기 키워드만** 본다(사용자 결정).
   작성 화면의 자동 변경·잠금은 `docs/REQUEST.md` 2026-11-16 항목.
-- **적용 경로**: 일반(J·O) · 'Overlay만 변경' 단독(O — 원래 J 가 없다). 'MAP 삭제'·'Only MAP'·'ADI CD 변경'은 대상 아님(사용자 결정).
+- **적용 경로**: 일반(J). ~~일반(O) · 'Overlay만 변경' 단독(O — 원래 J 가 없다)~~ → 2026-12-17 O 제외. 'MAP 삭제'·'Only MAP'·'ADI CD 변경'은 대상 아님(사용자 결정).
 - **판정(`RequestDocumentViewSet._should_skip_layer_stage(document, table)`, `_advance_to_parallel` 에서 J·O 를 만들기 직전)**:
   저장된 표만 믿지 않고 **그 시점 마스터 DB 를 다시 조회해 대조**한다(`layer_drift.get_job_file_layer_rows`/`get_ovl_layer_rows`,
   순수 판정은 `RequestDocument.layer_rows_allow_skip`). 화면 버그·조회 실패로 행이 사라진 채 상신돼도 J/O 가 빠지지 않게 하기 위해서다.
@@ -1411,7 +1424,8 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
   - MASTER 가 키워드 행을 X·미진행이 아닌 값으로 바꿔 둔 문서는 조건이 깨져 J/O 를 그대로 거친다.
   - 판정은 **단계 생성 시점**마다 다시 한다 — 반려 후 재상신·중단 후 재개로 3구역이 다시 열릴 때도 같다.
 - **동작**: 건너뛴 단계는 step·도착 메일을 만들지 않는다. J 를 건너뛰면 검토 항목 채우기(`fill_from_master`)도 하지 않는다.
-  O 는 Case U 와 같은 자리(`skip_o`)에서 함께 판정한다(`_should_skip_o_stage(...) or _should_skip_layer_stage(..., 'O')`).
+  ~~O 는 Case U 와 같은 자리(`skip_o`)에서 함께 판정한다(`_should_skip_o_stage(...) or _should_skip_layer_stage(..., 'O')`).~~
+  (2026-12-17) `skip_o = _should_skip_o_stage(...)` — O 는 Case U 로만 빠진다.
 - **건너뛴 회차 판정**: P 와 J·O 는 항상 함께 만들어지므로 **"P step 은 있는데 J(O) step 이 없다"**로 판정한다 —
   J 는 `RequestDocument.is_j_skipped(round)`(신설, 'Overlay만 변경'·Only MAP·MAP 삭제·ADI CD 변경은 False), O 는 기존 `is_o_skipped(round)`.
   별도 플래그·마이그레이션 없음. 2026-08 이전(J 가 P 뒤 순차 생성) 문서는 없다(사용자 확인 2026-11-16).
@@ -1428,7 +1442,7 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
   '확정'이 그 행을 ST 'O' 로 만들고, STEP3/4 '다음'이 다시 ST 'X'·'미진행'으로 바꿔 상신 때 `_validate_ref_doc_st`
   ("J-ayer/O-ayer 표의 ST 가 참조 요청서 내용과 다릅니다")에 막힌다. 키워드 행을 layer 추가 대상으로 적는 것 자체가 모순이므로
   막히는 것이 의도와 맞다 — 예외 처리를 두지 않는다.
-- 테스트: `backend/api/tests.py::LayerNpKeywordModelTest`(8)·`LayerNpSkipIntegrationTest`(12)·`LayerNpKeywordsApiTest`(1),
+- 테스트: `backend/api/tests.py::LayerNpKeywordModelTest`(8)·`LayerNpSkipIntegrationTest`(14, 2026-12-17 O 관련 2건 기대값 변경·2건 추가)·`LayerNpKeywordsApiTest`(1),
   `frontend/src/components/PagedDetailView.jSkipRoute.test.tsx`(2). 러너: **`V-01`~`V-09`**(`docs/APPROVAL_CASES_VALIDATION.md` §3.12).
 
 ### 영업일 계산 (`utils.py:158` `calculate_business_due_date`)
