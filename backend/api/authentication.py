@@ -86,6 +86,17 @@ class CookieJWTAuthentication(BaseAuthentication):
             logger.error(f"[Auth] Token authentication error: {e}")
             raise AuthenticationFailed(AUTH_ERROR_MESSAGE)
 
+    # claude 수정 (2026-12-17): 로그인 안 됨·토큰 만료를 403 이 아니라 401 로 응답한다 — 프론트가 401 에서만
+    # refresh 재발급·SSO 재로그인을 하므로, 403 이면 사용자는 'HTTP 403' 토스트만 보고 원인을 알 수 없었다
+    def authenticate_header(self, request):
+        """401 응답에 실을 WWW-Authenticate 스킴.
+
+        이 메서드가 없으면 DRF 는 NotAuthenticated·AuthenticationFailed 를 **403** 으로 낮춰 응답한다
+        (`rest_framework.views.APIView.permission_denied` / `exception_handler`).
+        로그인한 사용자의 권한 부족(PermissionDenied)은 그대로 403 이다.
+        """
+        return self.keyword
+
 
 class ExternalApiKeyAuthentication(BaseAuthentication):
     """외부 읽기 전용 API용 고정 키 인증.
