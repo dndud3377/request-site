@@ -1477,7 +1477,11 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
     ADI CD 변경은 2구역(P·J)까지만, '일반 + Overlay만 변경 단독 + EXISTING' 은 2구역 없이 곧바로 3구역.
   - 1구역 진행 중·임시저장 문서는 `-`. 재상신하면 새 회차 기준이라 1구역에 있는 동안은 `-` 다(이전 회차 시각은 안 보인다).
     반려·중단·완료 문서는 최신 회차에서 마지막으로 도달한 구역의 도착 시각을 보여준다(중단·재개는 단계를 다시 만들지 않는다).
-  - 정렬·필터는 없다. 백엔드 변경 없음(목록 응답에 이미 `approval_steps[].created_at`·`zone_index` 가 있다).
+  - ✅ **(2026-12-17) 헤더 클릭 정렬** — 상신일 등 다른 헤더와 같은 3단 토글(오름차순→내림차순→해제, §3.2.1 `colSort` 의
+    `zoneArrived` 키). 현재 구역에 오래 머문 문서를 먼저 찾기 위한 것이다. 값은 화면 표시와 같은 `getCurrentZoneArrivedAt`.
+    `-`(빈 값) 행은 다른 헤더와 동일하게 오름차순이면 맨 위, 내림차순이면 맨 아래(사용자 결정 — 양산일처럼 항상 아래로 보내지 않는다).
+    필터는 없다. 엑셀 다운로드 순서(상신일 오래된 순)는 바뀌지 않는다.
+    백엔드 변경 없음(목록 응답에 이미 `approval_steps[].created_at`·`zone_index` 가 있다).
   - i18n: `approval.col_zone_arrived`(도착일 / Arrived).
   - ⚠️ 전체 가이드 투어 샘플(`approvalTourSeed.ts`)에는 `zone_index` 가 없어 투어 화면에서는 이 칸이 모두 `-` 로 보인다.
 - ✅ **(2026-10) ADI CD 변경 '동일 변경 적용 대상' 전체 표시 + 검색** — 예전에는 제품(조합법-제품-조리법) 칸에
@@ -1730,6 +1734,7 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 - **단계별 필터(agent_R/P/J/O/E) 활성 시**: 기본을 대체 — 현재 회차의 해당 단계(담당자 또는 검토자, `getStagePendingEnteredAt` §3.2 참조) `pending` `ApprovalStep.created_at` 오름차순(그 단계로 먼저 넘어온 문서가 위).
 - **양산일(`col_production_date`) 헤더 클릭 3단 토글**: 오름차순→내림차순→원래 상태. 미입력(`production_date` 없음) 행은 방향 무관 **항상 맨 아래**. 켜져 있으면 **필터 탭과 무관하게** 양산일 기준이 우선(단계별 필터의 진입 순서보다 앞섬).
 - ✅ **(2026-08) 컬럼 헤더 정렬(`colSort`)** — 라인/목적/MAP 목적/요청일 헤더 클릭 3단 토글(오름차순→내림차순→해제).
+  ✅ **(2026-12-17)** 도착일 헤더도 추가(`zoneArrived`, 값은 `getCurrentZoneArrivedAt`, 빈 값은 오름차순 맨 위·내림차순 맨 아래, §3.1).
   값은 `approvalTable.getDocDetailFields`/`getMapPurposeKey`/`getDocSubmittedDate`로 뽑아 한글 로캘(`localeCompare(..., 'ko')`)로
   비교한다. **양산일 정렬과는 배타적**이다 — 어느 한쪽을 클릭하면 다른 쪽은 꺼진다(`toggleColSort`/`toggleProdDateSort`가
   서로 상대 상태를 초기화). 켜져 있으면 양산일 정렬보다 우선.
