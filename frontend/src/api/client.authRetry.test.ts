@@ -1,8 +1,7 @@
-// claude 수정 (2026-12-17): 토큰 만료(401) 시 refresh 재발급 → 같은 요청 재시도 → 실패 시 SSO 이동 검증
+// claude 수정 (2026-12-17): 토큰 만료(401) 시 refresh 재발급 → 같은 요청 재시도 → 실패 시 로그인 화면 이벤트 검증
 export {};
 type ClientModule = typeof import('./client');
 
-const REDIRECT_URL = 'https://sso.example/authorize';
 const PENDING = Symbol('pending');
 
 const jsonResponse = (status: number, body: unknown): Response =>
@@ -11,9 +10,12 @@ const jsonResponse = (status: number, body: unknown): Response =>
 const originalFetch = global.fetch;
 let fetchMock: jest.Mock;
 let calls: string[];
-let consoleErrorSpy: jest.SpyInstance;
+let expiredEvents: number;
+let client: ClientModule;
 
-// 모듈 상태(리다이렉트 중복 방지 플래그·진행 중 refresh)가 테스트마다 새로 시작되도록 매번 다시 불러온다
+const onExpired = () => { expiredEvents += 1; };
+
+// 모듈 상태(진행 중 refresh)가 테스트마다 새로 시작되도록 매번 다시 불러온다
 const loadClient = (): ClientModule => {
   let mod: ClientModule | undefined;
   jest.isolateModules(() => { mod = require('./client'); });
@@ -36,15 +38,16 @@ const settle = <T,>(p: Promise<T>): Promise<T | typeof PENDING> =>
 
 beforeEach(() => {
   calls = [];
+  expiredEvents = 0;
   fetchMock = jest.fn();
   global.fetch = fetchMock;
-  // jsdom 은 window.location.href 이동을 지원하지 않아 'Not implemented: navigation' 을 찍는다 — 검증 대상이 아니므로 숨긴다
-  consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+  client = loadClient();
+  window.addEventListener(client.SESSION_EXPIRED_EVENT, onExpired);
 });
 
 afterEach(() => {
+  window.removeEventListener(client.SESSION_EXPIRED_EVENT, onExpired);
   global.fetch = originalFetch;
-  consoleErrorSpy.mockRestore();
 });
 
 describe('client 401 처리', () => {
@@ -54,9 +57,9 @@ describe('client 401 처리', () => {
       '/auth/me/': [jsonResponse(401, { detail: '토큰이 만료되었습니다.' }), jsonResponse(200, { user })],
       '/auth/refresh/': [jsonResponse(200, { success: true })],
     });
-    const { authAPI } = loadClient();
-    await expect(authAPI.me()).resolves.toEqual({ user });
+    await expect(client.authAPI.me()).resolves.toEqual({ user });
     expect(calls).toEqual(['/auth/me/', '/auth/refresh/', '/auth/me/']);
+    expect(expiredEvents).toBe(0);
   });
 
   it('동시에 여러 요청이 401 을 받아도 refresh 는 한 번만 부른다', async () => {
@@ -65,47 +68,41 @@ describe('client 401 처리', () => {
       '/filter-presets/': [jsonResponse(401, {}), jsonResponse(200, [])],
       '/auth/refresh/': [jsonResponse(200, { success: true })],
     });
-    const { markCategoriesAPI, filterPresetsAPI } = loadClient();
-    await Promise.all([markCategoriesAPI.list(), filterPresetsAPI.list()]);
+    await Promise.all([client.markCategoriesAPI.list(), client.filterPresetsAPI.list()]);
     expect(calls.filter((c) => c === '/auth/refresh/')).toHaveLength(1);
   });
 
-  it('refresh 도 실패하면 재시도 없이 바로 SSO 로그인으로 이동하고 요청은 끝나지 않는다', async () => {
+  it('refresh 도 실패하면 SSO 로 이동하지 않고 로그인 화면 이벤트를 보내며, 요청은 끝나지 않는다(에러 토스트 없음)', async () => {
     route({
       '/auth/me/': [jsonResponse(401, {})],
       '/auth/refresh/': [jsonResponse(401, { error: '리프레시 토큰이 만료되었습니다.' })],
-      '/auth/oidc/login/': [jsonResponse(200, { redirect_url: REDIRECT_URL })],
     });
-    const { authAPI } = loadClient();
-    expect(await settle(authAPI.me())).toBe(PENDING);
-    expect(calls).toEqual(['/auth/me/', '/auth/refresh/', '/auth/oidc/login/']);
+    expect(await settle(client.authAPI.me())).toBe(PENDING);
+    expect(calls).toEqual(['/auth/me/', '/auth/refresh/']);
+    expect(expiredEvents).toBe(1);
   });
 
-  it('재발급 후 재시도도 401 이면 SSO 로 이동한다', async () => {
+  it('재발급 후 재시도도 401 이면 로그인 화면 이벤트를 보낸다', async () => {
     route({
       '/auth/me/': [jsonResponse(401, {})],
       '/auth/refresh/': [jsonResponse(200, { success: true })],
-      '/auth/oidc/login/': [jsonResponse(200, { redirect_url: REDIRECT_URL })],
     });
-    const { authAPI } = loadClient();
-    expect(await settle(authAPI.me())).toBe(PENDING);
-    expect(calls).toEqual(['/auth/me/', '/auth/refresh/', '/auth/me/', '/auth/oidc/login/']);
+    expect(await settle(client.authAPI.me())).toBe(PENDING);
+    expect(calls).toEqual(['/auth/me/', '/auth/refresh/', '/auth/me/']);
+    expect(expiredEvents).toBe(1);
   });
 
-  it('/auth/refresh/ 자체가 401 이면 재발급을 다시 시도하지 않고 SSO 로 이동한다', async () => {
-    route({
-      '/auth/refresh/': [jsonResponse(401, {})],
-      '/auth/oidc/login/': [jsonResponse(200, { redirect_url: REDIRECT_URL })],
-    });
-    const { authAPI } = loadClient();
-    expect(await settle(authAPI.refresh())).toBe(PENDING);
-    expect(calls).toEqual(['/auth/refresh/', '/auth/oidc/login/']);
+  it('/auth/refresh/ 자체가 401 이면 재발급을 다시 시도하지 않고 로그인 화면 이벤트를 보낸다', async () => {
+    route({ '/auth/refresh/': [jsonResponse(401, {})] });
+    expect(await settle(client.authAPI.refresh())).toBe(PENDING);
+    expect(calls).toEqual(['/auth/refresh/']);
+    expect(expiredEvents).toBe(1);
   });
 
-  it('권한 부족(403)은 재발급·이동 없이 서버 사유를 담은 에러로 끝난다', async () => {
+  it('권한 부족(403)은 재발급·로그인 화면 없이 서버 사유를 담은 에러로 끝난다', async () => {
     route({ '/auth/me/': [jsonResponse(403, { detail: '권한이 없습니다.' })] });
-    const { authAPI } = loadClient();
-    await expect(authAPI.me()).rejects.toThrow('HTTP 403: 권한이 없습니다.');
+    await expect(client.authAPI.me()).rejects.toThrow('HTTP 403: 권한이 없습니다.');
     expect(calls).toEqual(['/auth/me/']);
+    expect(expiredEvents).toBe(0);
   });
 });
