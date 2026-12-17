@@ -107,6 +107,45 @@ async function redirectToSSO(): Promise<void> {
   }
 }
 
+const HTTP_UNAUTHORIZED = 401;
+const REFRESH_PATH = '/auth/refresh/';
+
+// 여러 요청이 동시에 401 을 받아도 refresh 는 한 번만 부르고 결과를 함께 기다린다
+let refreshInFlight: Promise<boolean> | null = null;
+
+function refreshAccessToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch(`${BASE_URL}${REFRESH_PATH}`, { method: 'POST', credentials: 'include' })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => { refreshInFlight = null; });
+  }
+  return refreshInFlight;
+}
+
+// claude 수정 (2026-12-17): 토큰 만료(401) 시 refresh 쿠키로 조용히 재발급 후 같은 요청을 한 번 재시도하고,
+// refresh 도 실패하면 바로 SSO 로 보낸다 — 전에는 만료가 403 으로 와서 사용자가 'HTTP 403' 토스트만 봤다(사용자 문의)
+// /auth/oidc/ 경로는 제외 (콜백 루프 방지), /auth/dev-login/ 제외 (dev 전용), /auth/refresh/ 자체는 재발급 재시도 안 함
+async function fetchWithAuthRetry(path: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(`${BASE_URL}${path}`, init);
+  if (
+    res.status !== HTTP_UNAUTHORIZED ||
+    IS_DEV_MODE ||
+    path.startsWith('/auth/oidc/') ||
+    path.startsWith('/auth/dev-login/')
+  ) {
+    return res;
+  }
+
+  if (path !== REFRESH_PATH && await refreshAccessToken()) {
+    const retried = await fetch(`${BASE_URL}${path}`, init);
+    if (retried.status !== HTTP_UNAUTHORIZED) return retried;
+  }
+
+  redirectToSSO();
+  return new Promise<Response>(() => {}); // 리다이렉트 완료까지 resolve 안 함
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {}
@@ -121,25 +160,13 @@ async function request<T>(
     if (token) headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await fetchWithAuthRetry(path, {
     ...options,
     headers,
     credentials: 'include',
   });
 
   if (!res.ok) {
-    // SSO 모드에서 401 발생 시 자동 ADFS 리다이렉트
-    // /auth/oidc/ 경로는 제외 (콜백 루프 방지), /auth/dev-login/ 제외 (dev 전용)
-    if (
-      res.status === 401 &&
-      !IS_DEV_MODE &&
-      !path.startsWith('/auth/oidc/') &&
-      !path.startsWith('/auth/dev-login/')
-    ) {
-      redirectToSSO();
-      return new Promise<T>(() => {}); // 리다이렉트 완료까지 resolve 안 함
-    }
-
     let errMsg = `HTTP ${res.status}`;
     try {
       const body = await res.json();
@@ -1289,7 +1316,8 @@ export const uploadImageAPI = {
       const formData = new FormData();
       formData.append('image', file);
 
-      fetch(`${BASE_URL}/upload-image/`, {
+      // claude 수정 (2026-12-17): 업로드도 토큰 만료 시 재발급·재시도·SSO 이동을 같이 받도록 fetchWithAuthRetry 사용
+      fetchWithAuthRetry('/upload-image/', {
         method: 'POST',
         headers,
         body: formData,
@@ -1335,7 +1363,8 @@ export const uploadVideoAPI = {
       const formData = new FormData();
       formData.append('video', file);
 
-      fetch(`${BASE_URL}/upload-video/`, {
+      // claude 수정 (2026-12-17): 업로드도 토큰 만료 시 재발급·재시도·SSO 이동을 같이 받도록 fetchWithAuthRetry 사용
+      fetchWithAuthRetry('/upload-video/', {
         method: 'POST',
         headers,
         body: formData,
