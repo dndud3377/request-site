@@ -1188,6 +1188,17 @@ def x12(ctx):
     return f'doc={doc_id}'
 
 
+# claude 수정 (2026-12-17): Jayer 를 O 재합의 생략 비교에 다시 넣었다 — Jayer 만 바뀌어도 O 를 다시 거친다(사용자 결정)
+@case('X-18', 'X', 'O 합의 후 P 반려 → Jayer 만 변경 재상신 → O 재생성')
+def x18(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_O=1)
+    doc_id, author, pls = _reject_after_o_approved(ctx, 'P')
+    _patch_notes(author, doc_id, _mark_jayer_changed)
+    doc = _resubmit_to_parallel(ctx, doc_id, author, pls)
+    F.expect_steps(doc, 'O', count=1, action='pending', note='(Jayer 가 바뀌었으니 O 도 다시 합의해야 한다)')
+    return f'doc={doc_id}'
+
+
 @case('X-13', 'X', 'O 합의 후 고정 후결자 반려 → 무변경 재상신 → R 재생성, O 미생성')
 def x13(ctx):
     ctx.need(PL=2, TE_R=1, TE_O=1)
@@ -2110,26 +2121,28 @@ def v01(ctx):
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
 
 
-@case('V-02', 'V', 'O 표 전부 자동 미진행 키워드 행 → O 미생성, J 는 생성')
+# claude 수정 (2026-12-17): O 의 Case V 폐지 — O 표가 전부 키워드 행이어도 O 를 만든다(사용자 결정)
+@case('V-02', 'V', 'O 표 전부 자동 미진행 키워드 행 → O 생성(2026-12-17 O 는 건너뛰지 않음), J 도 생성')
 def v02(ctx):
-    ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, MASTER=1)
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1, MASTER=1)
     _need_np(ctx)
     combo = _v_combo(ctx, lambda c: c.all_np('O') and not c.all_np('J'),
                      'O-layer 행이 전부 키워드에 걸리고 J-layer 는 아닌')
     doc_id, author, doc = _v_to_parallel(ctx, combo, all_rows=True)
-    F.expect_no_step(doc, 'O', '(O 표가 전부 키워드 X·미진행인데 O 가 생성됐다)')
+    F.expect_steps(doc, 'O', count=1, action='pending', note='(O 표가 전부 키워드 X·미진행이어도 O 합의를 받아야 한다)')
     F.expect_steps(doc, 'J', count=1)
     _complete_remaining(ctx, doc_id, author)
-    F.expect_doc_status(author, doc_id, 'approved', '(O 없이 나머지 합의로 승인돼야 한다)')
+    F.expect_doc_status(author, doc_id, 'approved', '(O 를 포함한 전원 합의로 승인돼야 한다)')
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
 
 
-@case('V-03', 'V', 'O-layer 마스터 0건 조합 + O 표 0행 → O 미생성')
+# claude 수정 (2026-12-17): O 의 Case V 폐지 — O 표가 0행(마스터도 0건)이어도 O 를 만든다(사용자 결정)
+@case('V-03', 'V', 'O-layer 마스터 0건 조합 + O 표 0행 → O 생성(2026-12-17 O 는 건너뛰지 않음)')
 def v03(ctx):
     ctx.need(PL=2, TE_R=1, MASTER=1)
     combo = _v_combo(ctx, lambda c: not c.ovl_rows and not c.all_np('J'), 'O-layer 마스터 행이 0건인')
     doc_id, author, doc = _v_to_parallel(ctx, combo)
-    F.expect_no_step(doc, 'O', '(O 마스터·표가 모두 0건인데 O 가 생성됐다)')
+    F.expect_steps(doc, 'O', count=1, action='pending', note='(O 표가 0행이어도 O 합의를 받아야 한다)')
     F.expect_steps(doc, 'J', count=1)
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
 
@@ -2183,17 +2196,19 @@ def v07(ctx):
     return f'doc={doc_id}'
 
 
-@case('V-08', 'V', "'Overlay만 변경' + O 표 전부 키워드 행 → R·J·O 미생성, P 합의로 approved")
+# claude 수정 (2026-12-17): O 의 Case V 폐지 — 'Overlay만 변경' 단독도 O 를 만든다(사용자 결정)
+@case('V-08', 'V', "'Overlay만 변경' + O 표 전부 키워드 행 → R·J 미생성, O 생성, P·O 합의로 approved")
 def v08(ctx):
-    ctx.need(PL=2, TE_P=1)
+    ctx.need(PL=2, TE_P=1, TE_O=1)
     _need_np(ctx)
     combo = _v_combo(ctx, lambda c: c.all_np('O'), 'O-layer 행이 전부 키워드에 걸리는')
     # claude 수정 (2026-12-07): R 이 없는 경로를 보려는 케이스라 MAP 목적을 EXISTING 으로 둔다(NEW·CLONE 은 R 을 거친다)
     doc_id, author, doc = _v_to_parallel(ctx, combo, other_purpose=[P.OTHER_PURPOSE_OVERLAY], all_rows=True,
                                          map_type=P.MAP_TYPE_EXISTING)
-    for agent in ('R', 'J', 'O'):
+    for agent in ('R', 'J'):
         F.expect_no_step(doc, agent)
     F.expect_steps(doc, 'P', count=1)
+    F.expect_steps(doc, 'O', count=1, action='pending', note='(O 표가 전부 키워드 X·미진행이어도 O 합의를 받아야 한다)')
     _complete_remaining(ctx, doc_id, author)
     F.expect_doc_status(author, doc_id, 'approved')
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
