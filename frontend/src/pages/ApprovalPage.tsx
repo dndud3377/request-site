@@ -92,7 +92,8 @@ const PRESET_FILTER_OPTIONS: PresetFilterOptions = {
 /** 나만의 필터 목록 불러오기 상태. */
 type FilterPresetStatus = 'loading' | 'error' | 'ready';
 
-type ColSortKey = 'line' | 'purpose' | 'mapType' | 'submitted';
+// claude 수정 (2026-12-17): 도착일 헤더 정렬 추가 — 현재 구역에 오래 머문 문서를 먼저 찾기 위함
+type ColSortKey = 'line' | 'purpose' | 'mapType' | 'submitted' | 'zoneArrived';
 // claude 수정 (2026-11-09): 필터 바 맨 앞 '나만의 필터' 드롭다운('preset') 추가
 type FilterDropdownKey = 'preset' | 'line' | 'purpose' | 'map' | 'date' | 'category';
 
@@ -958,6 +959,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       const { key, dir } = colSort;
       const sortValue = (d: RequestDocument): string => {
         if (key === 'submitted') return getDocSubmittedDate(d);
+        if (key === 'zoneArrived') return getCurrentZoneArrivedAt(d);
         const detail = getDocDetailFields(d);
         if (key === 'line') return detail.line;
         if (key === 'purpose') return detail.purpose;
@@ -2629,8 +2631,14 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 >
                   {t('approval.col_submitted')}{colSortIndicator('submitted')}
                 </th>
-                {/* claude 수정 (2026-12-14): 상신일 옆에 현재 구역 도착일 칸 추가 */}
-                <th>{t('approval.col_zone_arrived')}</th>
+                {/* claude 수정 (2026-12-17): 도착일 헤더도 상신일과 같은 3단 정렬(오름차순→내림차순→해제) */}
+                <th
+                  className="sortable-col"
+                  onClick={() => toggleColSort('zoneArrived')}
+                  title={t('approval.col_production_date_sort_hint' as never)}
+                >
+                  {t('approval.col_zone_arrived')}{colSortIndicator('zoneArrived')}
+                </th>
                 <th>{t('approval.col_requester')}</th>
                 <th>{t('approval.col_current_stage')}</th>
                 <th>{t('approval.col_final_completion')}</th>
