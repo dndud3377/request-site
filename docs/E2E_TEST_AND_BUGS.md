@@ -389,6 +389,8 @@ draft ──상신──▶ under_review ──(PL 전원 합의)──▶ R ─
 - 사전: 12시간 세션. 검증 시에는 `AuthContext.SESSION_TIMEOUT_MS` 를 짧게 두고 확인
 - ✅ 만료 10분 전 `SessionWarningModal` 표시 → '연장' 클릭 시 `/auth/refresh/` 성공
   (2026-10-26부터 access 가 이미 만료됐어도 refresh 쿠키가 유효하면 성공 — T-Q4, B-36)
+- ✅ (2026-12-17, B-81) 화면을 연 채 access 만 만료되면 다음 저장·조회가 조용히 재발급돼 그대로 성공. refresh 도 만료면 SSO 로그인으로 바로 이동
+- ❌ 'HTTP 403' 토스트·'목록을 불러오지 못했습니다' 가 뜨면 회귀
 
 ---
 
@@ -2665,6 +2667,45 @@ Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
 ### 고친다면 (검토했던 선택지)
 - 400/500 오류 핸들러를 CSRF 와 무관하게 바꾼다 — 오류 처리 경로·CSRF 설정을 건드린다.
 - 잘못된 Host 를 nginx 에서 먼저 거절한다 — nginx 설정 변경.
+
+---
+
+## 5-11. 토큰 만료가 401 이 아니라 403 — 자동 재로그인 불가 (B-81) — ✅수정완료(2026-12-17)
+
+> 계기: 사용자 문의(작성 중 갑자기 저장이 안 되고 'HTTP 403' 토스트만 뜸). 사용자 결정 — **백엔드는 401 로 바꾸고,
+> 프론트는 refresh 로 조용히 재발급 후 같은 요청을 재시도, refresh 도 만료면 바로 SSO 로 이동**한다.
+
+| ID | 문제(실측) | 위치 | 조치 | 결과 |
+|---|---|---|---|---|
+| B-81 | `CookieJWTAuthentication` 에 `authenticate_header` 가 없어 DRF 가 만료(`AuthenticationFailed`)·쿠키 없음(`NotAuthenticated`)을 **403** 으로 응답. 프론트는 401 에서만 SSO 로 보내므로 자동 재로그인이 한 번도 동작하지 않았다. 화면을 연 채 만료되면 메뉴·이름은 로그인 상태 그대로인데 목록은 '목록을 불러오지 못했습니다', 저장은 `HTTP 403: 자격 인증데이터(authentication credentials)가 제공되지 않았습니다.` 토스트. refresh 는 '세션 연장' 버튼에서만 불려 **계속 작업 중이어도 로그인 12시간 뒤 만료** | `backend/api/authentication.py`, `frontend/src/api/client.ts` | ① `authenticate_header` → `'Bearer'` (미로그인·만료 401, 로그인 사용자의 권한 부족은 403 유지) ② `fetchWithAuthRetry`: 401 → `/auth/refresh/` 1회(동시 요청은 공유) → 같은 요청 재시도 → refresh 실패·재시도도 401 이면 바로 SSO. `request()` 와 이미지·동영상 업로드가 사용. `/auth/oidc/`·`/auth/dev-login/` 은 제외, `/auth/refresh/` 자체는 재발급 재시도 안 함 | refresh 유효(마지막 접속 후 7일 이내): 사용자는 끊김 없이 저장·조회. refresh 만료: 바로 SSO 로그인 |
+
+### 실측 (테스트 클라이언트, sqlite)
+```
+##### 수정 전 #####
+[만료 access 쿠키] GET /api/auth/me/   -> 403 {"detail":"토큰이 만료되었습니다."}
+[쿠키 없음]        GET /api/documents/ -> 403 {"detail":"자격 인증데이터(authentication credentials)가 제공되지 않았습니다."}
+##### 수정 후 #####
+[만료 access 쿠키] GET /api/auth/me/   -> 401 {"detail":"토큰이 만료되었습니다."} WWW-Authenticate=Bearer
+[쿠키 없음]        GET /api/documents/ -> 401 ... WWW-Authenticate=Bearer
+[refresh 쿠키만]   POST /api/auth/refresh/ -> 200 (B-36 이후 그대로)
+```
+브라우저(운영 모드 빌드 + API 모의) 호출 순서:
+```
+작성 중 만료 + refresh 유효 → 임시저장: POST /documents/ → POST /auth/refresh/ → POST /documents/  (성공 토스트)
+작성 중 만료 + refresh 만료 → 임시저장: POST /documents/ → POST /auth/refresh/ → GET /auth/oidc/login/ (SSO 이동)
+만료 후 새로고침 + refresh 만료:        GET /auth/me/ → POST /auth/refresh/ → GET /auth/oidc/login/ (로그인 화면 대신 SSO 로 바로 이동)
+```
+
+### 회귀 테스트
+- `backend/api/tests.py` `TokenExpiryStatusTest` 4건: 만료 쿠키 401(+`WWW-Authenticate: Bearer`) / 쿠키 없음 401 / 로그인 사용자 권한 부족 403 / access 만료 뒤 refresh 재발급 → 200.
+- `PhotoStepChangesApiTest.test_unauthenticated_request_rejected_in_sso_mode` 기대값 403 → 401 (의도된 변경).
+- `frontend/src/api/client.authRetry.test.ts` 6건: 재발급 후 재시도 / 동시 401 에 refresh 1회 / refresh 실패 시 SSO / 재시도도 401 이면 SSO / refresh 자체 401 / 403 은 재발급 없이 에러.
+
+### 남은 한계 (확인한 것과 못 한 것)
+- refresh 쿠키(7일)까지 만료된 상태에서 작성 중이던 내용은 SSO 이동으로 사라진다. 20분 무활동 자동 임시저장(`handleIdleAutoSave`)은 토큰이 살아 있을 때만 서버 저장에 성공한다.
+- 재로그인 후 도착 화면은 홈(`/`)이다(`oidc_callback` 이 `{callback_base_url}/` 로 보냄) — 원래 화면으로 돌아가지 않는다.
+- SSO 로그인은 성공했는데 쿠키가 저장되지 않는 배포 환경(쿠키 도메인·SameSite 문제)이면 `/auth/me/` 401 → refresh 401 → SSO 가 반복될 수 있다. 전에는 403 이라 로그인 화면에서 멈췄다. 반복 방지 장치는 넣지 않았다. 실제 ADFS 환경에서는 확인하지 못했다.
+- 노트북 절전 중 무활동 타이머 동작은 확인하지 못했다.
 
 ---
 
