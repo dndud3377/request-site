@@ -949,9 +949,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         compare_fields = RequestDocument.MAP_INFO_REVIEWED_FIELDS + RequestDocument.DETAIL_LINE_TO_PROCESS_ID_FIELDS
         return all(prev_detail.get(f) == curr_detail.get(f) for f in compare_fields)
 
-    # claude 수정 (2026-11-16): J/O 표가 전부 '자동 미진행' 키워드 행이거나 0행이면 그 단계를 건너뛰는 판정 신설
+    # claude 수정 (2026-12-17): O 는 표가 비었거나 전부 키워드 행이어도 합의를 받으므로(사용자 결정) 이제 J 판정에만 쓴다
     def _should_skip_layer_stage(self, document, table):
-        """일반 경로·'Overlay만 변경' 단독에서 J(table='J') 또는 O(table='O') 단계를 표 내용으로 건너뛸지.
+        """일반 경로에서 J(table='J') 단계를 표 내용으로 건너뛸지.
+
+        (2026-12-17) O 는 이 판정을 쓰지 않는다 — O 표가 0행이거나 전부 '자동 미진행' 키워드 행이어도
+        O팀이 확인할 것이 있어 O 단계를 항상 만든다(사용자 결정). 함수는 표 이름을 받는 형태를 유지한다.
 
         저장된 표만 믿지 않고 **지금 마스터 DB 를 다시 조회해 대조**한다(`RequestDocument.layer_rows_allow_skip`) —
         화면 버그·조회 실패로 행이 사라진 채 상신돼도 J/O 가 빠지지 않게 하기 위해서다(사용자 결정 2026-11-16).
@@ -982,7 +985,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return False
         return document.layer_rows_allow_skip(table, master_rows)
 
-    # claude 수정 (2026-11-04): O 재합의 생략(Case U) 판정 신설 — R 생략과 별개 규칙
+    # claude 수정 (2026-12-17): 비교 구간에 Jayer 를 다시 넣었다(o_review_content_same) — Jayer 가 바뀌면 O 를 다시 거친다(사용자 결정)
     def _should_skip_o_stage(self, document, round_no):
         """새 회차(`round_no`)에서 O 단계를 만들지 않아도 되는가(O 재합의 생략, Case U).
 
@@ -993,7 +996,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         O step 이 없는 회차(그 구역까지 가지 못했거나 이미 O 가 생략된 회차)는 건너뛴다.
         - 그 회차의 O 가 합의(approved)가 아니면(O 본인 반려·대기 중 다른 단계 반려) → 생략하지 않는다.
         - 합의였으면 그 회차의 반려 스냅샷(`RejectionSnapshot`)과 지금 내용을 비교해
-          Oayer·MAP 정보·Partial Shot·TBV/TLV(`RequestDocument.o_review_content_same`, 2026-11-30 Jayer 제외)가
+          Oayer·Jayer·MAP 정보·Partial Shot·TBV/TLV(`RequestDocument.o_review_content_same`, 2026-12-17 Jayer 재포함)가
           모두 같을 때만 생략한다.
         누가 반려했는지(고정 후결자 포함)는 보지 않는다 — O 본인 반려만 재합의 대상이다.
         """
@@ -2675,21 +2678,19 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         step.save(update_fields=['action', 'acted_at', 'comment', 'acted_by', 'acted_by_name'])
         return step
 
-    # claude 수정 (2026-11-30): O 생략 회차(Case U)에 O-ayer 화면 내용이 바뀌면 O 단계를 새로 만든다(사용자 결정)
+    # claude 수정 (2026-12-17): 바뀐 O 표가 0행·전부 키워드 행이어도 O 를 만든다(O 의 Case V 폐지, 사용자 결정)
     def _create_o_if_skipped_and_changed(self, document, prev_data, round_no, notify=True):
         """이번 회차가 O 생략 회차(P 는 있는데 O 가 없음)이고 O-ayer 화면 내용(Oayer 표·Partial Shot·TBV/TLV)이
         `prev_data` 와 달라졌으면 O 단계를 대기중으로 만든다. 만들었으면 그 단계, 아니면 None.
 
         - `prev_data` 가 None 이면 바뀐 것으로 본다(진행 중 Partial Shot 변경 버튼은 값이 실제로 달라졌을 때만 부른다).
-        - 'MAP 삭제'는 O-ayer 화면을 쓰지 않으므로 대상이 아니다. 바뀐 뒤에도 O 표가 '자동 미진행' 키워드 행뿐이거나
-          0행이면(Case V) 종전처럼 만들지 않는다.
+        - 'MAP 삭제'는 O-ayer 화면을 쓰지 않으므로 대상이 아니다. 바뀐 O 표가 0행이거나 전부 '자동 미진행'
+          키워드 행이어도 만든다(2026-12-17 O 의 Case V 폐지).
         - `notify`: O팀 도착 메일. 재개는 재개 알림(구역 전체)에 이 단계가 함께 들어가므로 False 로 부른다.
         """
         if document.is_map_delete_edit() or not document.is_o_skipped(round_no):
             return None
         if prev_data is not None and RequestDocument.o_page_content_same(prev_data, document.get_detail()):
-            return None
-        if self._should_skip_layer_stage(document, 'O'):
             return None
         from .utils import calculate_business_due_date
         import datetime
@@ -3188,8 +3189,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         else:
             p_due = calculate_business_due_date(base_date, 4)
             o_due = calculate_business_due_date(base_date, 6)
-            # claude 수정 (2026-11-16): O 표가 전부 '자동 미진행' 키워드 행이거나 0행(마스터도 0건)이면 O 도 만들지 않는다
-            skip_o = self._should_skip_o_stage(document, round_no) or self._should_skip_layer_stage(document, 'O')
+            # claude 수정 (2026-12-17): O 표가 0행·전부 키워드 행이어도 O 를 만든다 — O 는 재합의 생략(Case U)만 본다(사용자 결정)
+            skip_o = self._should_skip_o_stage(document, round_no)
             p_step = ApprovalStep.objects.create(
                 document=document, agent='P', action='pending', round=round_no, due_date=p_due,
             )
