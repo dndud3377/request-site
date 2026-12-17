@@ -134,7 +134,7 @@ ROUTE_AGENTS_NO_J = tuple(a for a in ROUTE_AGENTS_DEFAULT if a != 'J')
 R_ZONE_AGENTS = ('R', 'RV', 'RS')
 
 
-# claude 수정 (2026-10-19): R 없이 진행하는 회차('Overlay만 변경' 단독 / 반려 후 재상신 R 생략)는 R·RV 를 결재선에서 뺀다 — TE_R 반려 메일 제외
+# claude 수정 (2026-12-17): 설명만 갱신 — 표 내용(0행·키워드)으로 건너뛰는 것은 이제 J 뿐이다(O 의 Case V 폐지)
 def route_agents_for(document):
     """의뢰서의 요청 목적에 맞는 결재선(라우팅) 단계 목록을 돌려준다.
 
@@ -148,7 +148,8 @@ def route_agents_for(document):
     - 반려 후 재상신 R 생략(`is_r_skipped`): R 없이 3구역이 열린 회차면 뺀다.
 
     O 재합의가 생략된 회차(`is_o_skipped`, Case U)는 O 가 있는 모든 경로에서 O 를 뺀다.
-    J/O 표가 전부 '자동 미진행' 키워드 행(또는 0행)이라 그 단계를 건너뛴 회차(`is_j_skipped` / `is_o_skipped`)도 같다.
+    J 표가 전부 '자동 미진행' 키워드 행(또는 0행)이라 J 를 건너뛴 회차(`is_j_skipped`)도 같다.
+    (2026-12-17 부터 O 는 표 내용으로 건너뛰지 않는다. 그 전에 O 없이 열린 회차는 `is_o_skipped` 로 계속 빠진다.)
     """
     if document.is_only_map():
         return ROUTE_AGENTS_ONLY_MAP
