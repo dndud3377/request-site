@@ -3,6 +3,9 @@
  *
  * 예전에는 refreshAndSelect 가 documentsAPI.list({}) 로 검색어 없이 다시 받아, 검색창에 'AAA' 가 그대로인데
  * 목록은 전체가 보였다. 지금은 현재 검색어로 다시 받고, 더 최신 요청이 나간 뒤 도착한 응답은 버린다.
+ *
+ * claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 반영 — 목록 조회에 완료 제외 파라미터가 붙고, 검색어는
+ * 입력이 멈춘 뒤(디바운스) 반영되므로 검색 결과가 바뀔 때까지 기다린 뒤 진행한다.
  */
 import React from 'react';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
@@ -24,6 +27,7 @@ jest.mock('../api/client', () => {
     get: (_target, name) => {
       if (name === '__esModule') return true;
       if (name === 'documentsAPI') return docsApi;
+      if (name === 'EXCLUDE_APPROVED_LIST_PARAMS') return { exclude_status: 'approved' };
       return genericApi;
     },
   });
@@ -46,6 +50,7 @@ const mockedDocs = documentsAPI as unknown as {
 };
 
 const SEARCH_WORD = 'AAA';
+const EXCLUDE_APPROVED = { exclude_status: 'approved' };
 const AAA_COMBO = 'AAA-PROC';
 const BBB_COMBO = 'BBB-PROC';
 
@@ -95,8 +100,8 @@ const searchAndOpenAAA = async () => {
   renderPage();
   await screen.findByText(BBB_COMBO);
   fireEvent.change(screen.getByPlaceholderText(i18n.t('approval.search_placeholder')), { target: { value: SEARCH_WORD } });
+  await waitFor(() => expect(screen.queryByText(BBB_COMBO)).toBeNull());
   const aaaLink = await screen.findByRole('button', { name: AAA_COMBO });
-  expect(screen.queryByText(BBB_COMBO)).toBeNull();
   fireEvent.click(aaaLink);
   return screen.findByRole('button', { name: i18n.t('approval.claim') });
 };
@@ -117,7 +122,7 @@ describe('결재 현황 — 모달 안 동작 뒤에도 검색 결과 유지', (
     await waitFor(() => expect(mockedDocs.list.mock.calls.length).toBeGreaterThan(callsBefore));
 
     const refreshParams = mockedDocs.list.mock.calls[mockedDocs.list.mock.calls.length - 1][0];
-    expect(refreshParams).toEqual({ search: SEARCH_WORD });
+    expect(refreshParams).toEqual({ ...EXCLUDE_APPROVED, search: SEARCH_WORD });
     await waitFor(() => expect(mockedDocs.get).toHaveBeenCalledTimes(2));
     expect(screen.queryByText(BBB_COMBO)).toBeNull();
   });
@@ -137,7 +142,7 @@ describe('결재 현황 — 모달 안 동작 뒤에도 검색 결과 유지', (
     // 처리가 끝난 뒤 재조회는 누른 시점의 'AAA' 가 아니라 지금 검색어(없음)로 받아야 한다.
     await act(async () => { slowClaim.resolve({ data: {} }); });
     await waitFor(() => expect(mockedDocs.list.mock.calls.length).toBeGreaterThan(callsBefore));
-    expect(mockedDocs.list.mock.calls[mockedDocs.list.mock.calls.length - 1][0]).toEqual({});
+    expect(mockedDocs.list.mock.calls[mockedDocs.list.mock.calls.length - 1][0]).toEqual(EXCLUDE_APPROVED);
     await waitFor(() => expect(mockedDocs.get).toHaveBeenCalledTimes(2));
     expect(screen.getByText(BBB_COMBO)).toBeTruthy();
   });
@@ -151,7 +156,7 @@ describe('결재 현황 — 모달 안 동작 뒤에도 검색 결과 유지', (
     fireEvent.click(claimBtn);
     // 재조회(느린 응답) 요청이 실제로 나갈 때까지 기다린다.
     await waitFor(() => expect(mockedDocs.list.mock.calls.length).toBe(callsBefore + 1));
-    expect(mockedDocs.list.mock.calls[callsBefore][0]).toEqual({ search: SEARCH_WORD });
+    expect(mockedDocs.list.mock.calls[callsBefore][0]).toEqual({ ...EXCLUDE_APPROVED, search: SEARCH_WORD });
     // 재조회가 아직 오지 않은 사이 검색어를 지운다 → 전체 목록 요청(fetchDocs)이 더 최신이 된다.
     fireEvent.change(screen.getByPlaceholderText(i18n.t('approval.search_placeholder')), { target: { value: '' } });
     await screen.findByText(BBB_COMBO);
