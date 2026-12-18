@@ -185,6 +185,8 @@ VOC 는 **결재가 아니다.** 문의글을 올리면 누구나 답글을 달�
   에디터와 같은 Tiptap 스키마(`components/richTextExtensions.ts`)에 재파싱한 결과만 렌더한다. API 를 직접 호출해 넣은
   `<script>`·`onerror` 등 이벤트 핸들러·`iframe`·`javascript:` 링크는 제거되고 에디터 서식은 유지된다. 렌더 시점 정화라
   기존 저장분에도 적용된다. DB 에는 원문이 그대로 저장된다.
+  - (2026-12-18) 정화할 때 여러 칸 공백·줄 앞 공백을 유지하고(`preserveWhitespace`), 문단 들여쓰기(`margin-left`, Tab 으로 입력)도 유지한다.
+    상세는 `docs/E2E_TEST_AND_BUGS.md` §5-14 N-2·N-4.
 
 - 답글 입력도 등록 모달과 동일한 `RichTextEditor` 를 쓴다(2026-08-18부터). 사진 첨부(붙여넣기/업로드
   버튼), 동영상 업로드, 이모티콘, 서식(굵게/색상 등)을 등록 내용과 똑같이 쓸 수 있다.

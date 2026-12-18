@@ -3567,9 +3567,100 @@ tr.row-auto-change-flash {
 
 .guide-content-render ul,
 .guide-content-render ol {
-  padding-left: 1.4em;
   margin: 0.4em 0;
 }
+
+/* claude 수정 (2026-12-18): 전역 reset(padding: 0)으로 목록 들여쓰기가 0이 되어 번호·글머리가 칸 밖으로 나가고
+   10번부터 앞자리가 잘렸다 — 에디터·보기 화면 모두 두 자리 번호("10. ")가 들어가는 들여쓰기를 준다(하위 목록은 단계마다 누적). */
+.ProseMirror ul,
+.ProseMirror ol,
+.guide-content-render ul,
+.guide-content-render ol,
+.rich-table-render ul,
+.rich-table-render ol {
+  padding-left: 2em;
+}
+
+/* claude 수정 (2026-12-18): 편집기 재현 결과 N-1·N-3·N-4·N-5·N-6·N-7 (docs/E2E_TEST_AND_BUGS.md §5-14) */
+/* N-1: 띄어쓰기 없는 긴 글자(경로·URL)가 보기 화면에서 칸 밖으로 나가지 않게 칸 끝에서 줄바꿈 */
+.guide-content-render,
+.rich-table-render {
+  overflow-wrap: anywhere;
+}
+
+/* N-4: 여러 칸 공백·줄 앞 공백을 보기 화면에서도 그대로 보인다(바깥 상자의 인라인 white-space 와 무관하게 문단에 건다) */
+.guide-content-render :is(p, h1, h2, h3),
+.rich-table-render :is(p, h1, h2, h3) {
+  white-space: pre-wrap;
+}
+
+/* N-3: 링크를 일반 글자와 구분 */
+.ProseMirror a,
+.guide-content-render a,
+.rich-table-render a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* N-5: '> ' 인용, `코드`, ``` 코드 블록이 일반 문단과 구분되게 */
+.ProseMirror blockquote,
+.guide-content-render blockquote,
+.rich-table-render blockquote {
+  margin: 0.4em 0;
+  padding-left: 0.8em;
+  border-left: 3px solid #c9ced8;
+  color: #555;
+}
+
+.ProseMirror code,
+.guide-content-render code,
+.rich-table-render code {
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  background: #f1f4f9;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 0.9em;
+}
+
+.ProseMirror pre,
+.guide-content-render pre,
+.rich-table-render pre {
+  margin: 0.4em 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f1f4f9;
+  white-space: pre-wrap;
+}
+
+.ProseMirror pre code,
+.guide-content-render pre code,
+.rich-table-render pre code {
+  padding: 0;
+  background: none;
+}
+
+/* N-6: 가운데 정렬한 목록 항목은 번호가 글자 옆에 붙어 함께 가운데로 온다 */
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child[style*="text-align: center"]) {
+  list-style-position: inside;
+  text-align: center;
+}
+
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child[style*="text-align: center"]) > p:first-child {
+  display: inline;
+}
+
+/* N-7: 목록 글자에 툴바 '크기'를 주면 번호도 같은 크기 — RichTextEditor.tsx FONT_SIZES 와 같은 값 목록 */
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 10px"])::marker { font-size: 10px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 12px"])::marker { font-size: 12px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 14px"])::marker { font-size: 14px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 16px"])::marker { font-size: 16px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 18px"])::marker { font-size: 18px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 20px"])::marker { font-size: 20px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 24px"])::marker { font-size: 24px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 28px"])::marker { font-size: 28px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 32px"])::marker { font-size: 32px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 36px"])::marker { font-size: 36px; }
+:is(.ProseMirror, .guide-content-render, .rich-table-render) li:has(> p:first-child span[style*="font-size: 48px"])::marker { font-size: 48px; }
 
 /* claude 수정 (2026-10-23): Enter=새 문단으로 바뀌어 에디터 문단 간격을 가이드 표시(0.4em)와 맞추고,
    엑셀·워드에서 붙여넣은 표가 에디터·보기 화면(가이드 + .rich-table-render: 공지·VOC 본문/댓글·MAP 변경 사유)에서
