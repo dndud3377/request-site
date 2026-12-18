@@ -8,6 +8,11 @@ import { ManualPairsLayerCheck, PairAfterLookupRow } from '../helpers';
 import BeforeAfterPanel, { BaField, BaSide } from './BeforeAfterPanel';
 import AdiCdPanel, { AdiCdField, AdiCdSide } from './AdiCdPanel';
 import AdiCdTargetsPanel from './AdiCdTargetsPanel';
+import RichTextEditor from '../../../components/RichTextEditor';
+import { toRichEditorValue } from '../../../utils/richNote';
+
+// claude 수정 (2026-12-18): 특이사항·변경 요청 목적 편집기 고정 높이(px) — 캡처 이미지가 들어가도 페이지가 늘어나지 않게 한다.
+const PURPOSE_NOTE_EDITOR_HEIGHT = 320;
 
 interface Step1Props {
   detail: DetailFormState;
@@ -632,14 +637,19 @@ const Step1: React.FC<Step1Props> = ({
               <label className="form-label">{t('request.change_purpose_note')}</label>
               {/* 특이사항·변경 요청 목적은 Only MAP / MAP 삭제 에서도 입력할 수 있다.
                   (목적 전환 시 값이 초기화되는 동작은 그대로 — applyMapOnlyScope) */}
-              <textarea
-                className="form-control"
-                name="change_purpose_note"
-                value={detail.change_purpose_note}
-                onChange={handleDetailChange}
-                rows={3}
-                disabled={!canSelectPurpose}
-              />
+              {/* claude 수정 (2026-12-18): 캡처 화면을 의뢰서 안에서 전달할 수 있게 textarea → RichTextEditor(이미지 붙여넣기·끌어넣기·업로드).
+                  옛 일반 글은 편집기에 넣을 때만 문단 HTML 로 바꾼다(저장값은 고칠 때까지 그대로).
+                  편집기는 readOnly 를 처음 만들 때만 반영하므로 잠금이 바뀌면 key 로 다시 만든다.
+                  고정 높이 래퍼 — 본문이 내부에서만 스크롤되도록 한다. */}
+              <div style={{ height: PURPOSE_NOTE_EDITOR_HEIGHT, display: 'flex', flexDirection: 'column' }}>
+                <RichTextEditor
+                  key={canSelectPurpose ? 'purpose-note-editable' : 'purpose-note-locked'}
+                  value={toRichEditorValue(detail.change_purpose_note)}
+                  onChange={(html) => handleDetailSet('change_purpose_note', html)}
+                  placeholder={t('request.change_purpose_note_placeholder')}
+                  readOnly={!canSelectPurpose}
+                />
+              </div>
             </div>
           </div>
         </div>
