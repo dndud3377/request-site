@@ -110,6 +110,31 @@ const Indent = Extension.create({
   },
 });
 
+// claude 수정 (2026-12-18): 줄 맨 앞 Backspace 로 들여쓰기 한 단계 내어쓰기(사용자 결정 — Enter 로 이어받은 들여쓰기를
+// 지우는 방법). 기본 Backspace(윗줄과 합치기)보다 먼저 돌도록 우선순위를 높였고, 들여쓰기가 없거나 줄 맨 앞이 아니거나
+// 목록 안(하위 목록 해제·입력 규칙 되돌리기)이면 처리하지 않아 기존 동작 그대로다.
+const INDENT_BACKSPACE_PRIORITY = 110;
+
+const IndentBackspace = Extension.create({
+  name: 'indentBackspace',
+  priority: INDENT_BACKSPACE_PRIORITY,
+  addKeyboardShortcuts() {
+    return {
+      Backspace: () => {
+        const { empty, $from } = this.editor.state.selection;
+        if (!empty || $from.parentOffset !== 0 || this.editor.isActive('listItem')) return false;
+        const node = $from.parent;
+        const current = Number(node.attrs.indent) || 0;
+        if (!INDENT_NODE_TYPES.includes(node.type.name) || current <= 0) return false;
+        return this.editor.commands.command(({ tr }) => {
+          tr.setNodeMarkup($from.before(), undefined, { ...node.attrs, indent: current - 1 });
+          return true;
+        });
+      },
+    };
+  },
+});
+
 /**
  * 저장 HTML 의 스키마를 정하는 extension 목록. 여기 등록된 노드·마크·속성만 저장·렌더된다.
  * 에디터 전용 동작(Placeholder 등)은 넣지 않는다 — 스키마에 영향이 없고 렌더 정화에는 불필요하다.
@@ -129,4 +154,5 @@ export const RICH_TEXT_SCHEMA_EXTENSIONS: Extensions = [
   TextAlign.configure({ types: ['heading', 'paragraph'] }),
   SchemaMention,
   Indent,
+  IndentBackspace,
 ];
