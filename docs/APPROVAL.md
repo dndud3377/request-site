@@ -1453,7 +1453,8 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 ## 3. 화면 기능 (ApprovalPage.tsx)
 
 ### 3.1 목록
-- `documentsAPI.list()` 조회 후 **`approved` 제외**(`:320`)하고 표시(승인 완료건은 이력 페이지로).
+- `documentsAPI.list({ exclude_status: 'approved' })` 로 **완료(`approved`)를 서버에서 뺀 목록**을 받아 표시한다
+  (승인 완료건은 이력 페이지로). 2026-12-18 이전에는 전체를 받아 프론트에서 `approved` 를 걸렀다 — §3.1.4.
 - ✅ **(2026-08) 컬럼 분리** — 예전에는 `_`로 이어붙인 제목 문자열 하나(`라인(목적)_MAP(맵목적)_조합법_제품_조리법_요청서_날짜`)와
   제품명을 그대로 보여줬다. 지금은 그 문자열을 만드는 원본 값들을 각자 컬럼으로 나눈다:
   **라인 / 목적 / MAP 목적 / 제품(조합법-제품-조리법) / 요청일** / 의뢰자 / **현재 단계** / 최종 완료예정 / 양산일.
@@ -1667,7 +1668,8 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 → xlsx 생성(`utils/approvalListExport.ts`, exceljs). 백엔드 변경 없음 — 기존 `GET /api/documents/` 를 쓴다.
 투어 모드(`?embed=tour`)에서는 버튼을 숨긴다.
 
-- **대상**: 창을 열 때마다 목록을 **검색어 없이 새로 받아** 완료(approved)를 빼고(목록과 같은 기준),
+- **대상**: 창을 열 때마다 목록을 **검색어 없이 새로 받아** 완료(approved)를 빼고(목록과 같은 기준 —
+  2026-12-18부터 서버에서 `exclude_status=approved` 로 빼고 받는다, §3.1.4),
   **임시저장(draft)도 뺀** 전체. 화면의 검색·상단 탭·목적/MAP 목적/요청일/범주 컬럼 필터는 **적용하지 않는다**.
 - **필터(창 안)**: 라인(`OPTION_LINE`) · 팀(R·P·J·O·E) 체크박스, 기본 **전체 선택**. 둘을 조합한다(AND).
   - 팀 판정은 상단 단계별 탭(`agent_*`)과 같은 `hasActiveStageStep` — 그 팀(검토자 포함, R=R+RV,
@@ -1693,7 +1695,47 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 - **시트**: `전체` + **선택한 라인마다 1장**(선택한 라인에 문서가 없어도 머리글만 있는 시트를 만든다).
   정렬은 상신일 오래된 순. 파일명 `결재현황_YYYYMMDD_HHMMSS.xlsx`.
 
+### 3.1.4 결재 현황 로딩 속도 개선 (2026-12-18)
+
+결재 현황 메뉴를 누를 때·탭을 바꿀 때·검색할 때마다 '로딩'이 걸리던 원인 네 가지를 없앴다.
+화면에 보이는 목록·탭 건수·결재 로직은 그대로다.
+
+| # | 원인 | 변경 |
+|---|---|---|
+| 1 | 목록 API 가 **완료(approved) 문서까지 전부** 직렬화해 보내고, 프론트가 받은 뒤 버렸다. 완료 문서는 계속 쌓이고 문서마다 상세 JSON 을 읽는다. | 목록 API 에 `?exclude_status=<상태>` 추가(`RequestDocumentViewSet.filter_queryset`). 결재 현황(`fetchDocs`·`refreshAndSelect`)·홈 '나의 의뢰 현황'·목록 다운로드가 `EXCLUDE_APPROVED_LIST_PARAMS`(`api/client.ts`)로 완료를 빼고 받는다. |
+| 2 | 목록 직렬화가 문서마다 `additional_notes` JSON 을 **4~5번** 다시 파싱했다(구역 판정 3 + `detail_summary` 1 + `map_scheduled_date` 1). | `RequestDocumentListSerializer.to_representation` 이 문서 1건을 직렬화하는 동안만 첫 파싱 결과를 재사용한다. 이력 조회(같은 목록 API)도 함께 빨라진다. |
+| 3 | 탭(전체·MY·단계별·반려 등)은 클라이언트에서 거르는 것인데, `fetchDocs` 가 `filter` 에 묶여 있어 **탭을 누를 때마다 서버에서 다시 받았다**(홈 필터도 같음). | `fetchDocs` 는 검색어가 바뀔 때만 다시 받고, 탭·홈 필터가 바뀌면 받은 목록(`allDocs`)을 `applyClientFilter` 로 다시 거르기만 한다(`useLayoutEffect`). |
+| 4 | 검색창에서 **글자마다** 전체 목록을 다시 요청했다. | 입력이 `SEARCH_DEBOUNCE_MS`(300ms) 동안 멈춘 검색어(`debouncedSearch`)로만 요청한다. 화면 진입 시 첫 조회는 기다리지 않는다. |
+
+**`GET /api/documents/?exclude_status=<상태>`**
+- **목록(`list`) 액션에만** 적용한다. 상세 조회·결재 액션의 `get_object()` 도 `filter_queryset` 을 거치므로,
+  그렇지 않으면 파라미터가 붙은 상세 요청에서 완료 문서가 404 가 된다.
+- 값은 `STATUS_CHOICES` 중 **하나**. 모르는 값이면 400(`{"exclude_status": [...]}`). 파라미터가 없으면 종전과 같다
+  (이력 조회는 계속 `?status=approved` 를 쓴다). `search`·`status` 와 함께 쓸 수 있다.
+
+**바뀐 화면 동작**
+- 탭을 바꾸면 '로딩' 없이 즉시 목록이 바뀐다. 대신 **탭 클릭이 더 이상 최신 데이터로 새로고침하지 않는다** —
+  다른 사람이 처리한 결과는 화면 재진입·검색·결재 처리 후 재조회 때 반영된다(이 화면에는 자동 폴링이 없다).
+- 검색 결과는 입력을 멈추고 약 0.3초 뒤에 바뀐다.
+
+**배포 호환(blue/green)** — 마이그레이션 없음. 프론트는 서버가 보낸 목록에서 `approved` 를 거르는 코드를
+그대로 남겨 두었다. 새 프론트가 옛 백엔드(파라미터를 모름 → 무시)와 붙어도 화면 결과는 같다(느릴 뿐).
+
+**실측**(개발용 sqlite, 완료 1,000건 + 진행 중 80건, `additional_notes` 평균 55KB, `/api/documents/` 1회):
+
+| | 응답 문서 수 | 응답 크기 | 소요 | 문서당 JSON 파싱 |
+|---|---|---|---|---|
+| 수정 전(결재 현황) | 1,080 | 4,056 KB | 1,960 ms | 4.1회 |
+| 수정 후(결재 현황, `exclude_status=approved`) | 80 | 300 KB | **84 ms** | 1.0회 |
+| 수정 후(파라미터 없음 — 이력 조회와 같은 경로) | 1,080 | 4,056 KB | 1,005 ms | 1.0회 |
+
+MySQL·운영 데이터로는 측정하지 못했다. 실제 개선 폭은 운영 DB 의 완료 문서 비율에 따라 달라진다.
+
+테스트: 백엔드 `api.tests.DocumentListSpeedupTest`, 프론트 `pages/ApprovalPage.listSpeedup.test.tsx`
+(기존 `ApprovalPage.searchKeep.test.tsx` 는 파라미터·디바운스에 맞춰 기대값만 갱신).
+
 ### 3.2 필터 탭 (`applyClientFilter`, 클라이언트 측)
+- (2026-12-18) 탭을 바꿔도 서버에 다시 요청하지 않는다 — 이미 받은 `allDocs` 를 다시 거른다(§3.1.4).
 - 전체 / 내 차례(my) / **PM(agent_PL)** / agent별(R·P·J·O·E) / **중단/철회(pause_withdraw)** / 임시저장(draft) / 반려(rejected).
 - ✅ **(2026-10) PM 탭(`agent_PL`)**: 1구역(PL 검토 + 영업/기술지원 합의자 SA)이 진행 중인 문서만 보여준다.
   `STAGE_AGENT_GROUPS.PL = ['PL','SA']` 라 PL·SA 중 하나라도 현재 회차 pending 이면 잡히고, 둘 다 합의하고
@@ -2539,7 +2581,8 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 
 투어를 열 때 `selected`·`modalOpen`·`pageIdx`·`shareModalOpen`·`shareDoc`·`shareGroupId`·`myGroups`를
 스냅샷해 두고, 그룹 전환·종료 시 항상 복원한다(`filter`/`allDocs`/`docs`는 아예 건드리지 않음 — 이 값을
-바꾸면 `fetchDocs`가 재실행돼 실제 목록을 덮어써 버리기 때문에 상세 모달 경로만 이용했다).
+바꾸면 `fetchDocs`가 재실행돼 실제 목록을 덮어써 버리기 때문에 상세 모달 경로만 이용했다.
+2026-12-18부터 `filter` 변경은 서버 재조회 없이 `allDocs` 를 다시 거르기만 한다, §3.1.4).
 
 ⚠️ **부수 발견 및 수정**: `.modal-overlay`(z-index 2000, `topLevel` 3000)가 `.step-guide-tour-overlay`
 (기존 z-index 1000)보다 높아, 모달이 열린 상태에서 투어를 켜면 스포트라이트·캡션이 모달 뒤에 가려져
