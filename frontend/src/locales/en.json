@@ -355,6 +355,7 @@
     "sr": "AAA3",
     "oc": "CC",
     "change_purpose_note": "Notes / Change Request Purpose",
+    "change_purpose_note_placeholder": "Enter notes or the purpose of the change. (Paste screenshots with Ctrl+V or drag and drop them)",
     "flow_chart": "Flow Chart",
     "flow_line": "Location",
     "flow_partid": "Product Name",

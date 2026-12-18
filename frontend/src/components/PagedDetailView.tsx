@@ -8,6 +8,7 @@ import Modal, { useModalFullscreen } from './Modal';
 import { ST_CELL_COLOR } from '../utils/stCellColor';
 import { bbTabColor } from '../utils/bbTabColors';
 import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
+import { hasRichNoteContent, isRichHtml, richNoteToText } from '../utils/richNote';
 import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionScope, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
 import { buildAdiCdTargets } from '../utils/approvalTable';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
@@ -490,6 +491,8 @@ const MEDIA_URL_PREFIX = '/media/';
 // 이력 모달 안 썸네일 크기 — 변경 전·후를 한 화면에서 대조하기 위해 본체(300x200)보다 작게 둔다
 const DIFF_THUMB_MAX_WIDTH = 220;
 const DIFF_THUMB_MAX_HEIGHT = 150;
+// claude 수정 (2026-12-18): 서식 있는 값 칩(특이사항 등)의 최대 높이(px) — MAP 삭제 이유 보기 칸과 같은 값
+const RICH_CHIP_MAX_HEIGHT = 840;
 
 // ===== Field-group(블록) 이력 =====
 /**
@@ -1980,6 +1983,11 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     color: 'var(--text-primary)', fontSize: '0.9rem', fontWeight: 600,
     whiteSpace: 'pre-wrap', lineHeight: 1.5,
   };
+  // claude 수정 (2026-12-18): 서식 있는 값(HTML) 칩 본문 — 문단 태그가 줄을 나누므로 pre-wrap 을 끄고, 캡처가 길면 칩 안에서 스크롤한다.
+  const richChipValue: React.CSSProperties = {
+    whiteSpace: 'normal', fontWeight: 400, fontSize: '0.86rem', lineHeight: 1.6,
+    maxHeight: RICH_CHIP_MAX_HEIGHT, overflowY: 'auto',
+  };
 
   const chipBase: React.CSSProperties = {
     flex: '1 1 0',
@@ -2147,7 +2155,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   // ===== Chip =====
   // claude 수정 (2026-10-27): lockedWarning — 잠금 항목 경고 표시(lockedValueMark)를 라벨 옆에 붙인다
   const Chip = ({
-    label, value, style, changed, fieldKey, buildValue, highlightNumbers, lockedWarning,
+    label, value, style, changed, fieldKey, buildValue, highlightNumbers, lockedWarning, richHtml,
   }: {
     label: string;
     value: string | undefined | null;
@@ -2160,6 +2168,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     highlightNumbers?: boolean;
     /** CLONE/EXISTING 잠금 항목인데 기본값이 아닌 값이 저장돼 있다 — 라벨 옆에 경고 표시 */
     lockedWarning?: boolean;
+    /** 값이 RichTextEditor HTML 이다 — 정화한 HTML 로 렌더한다(이미지·서식 표시). */
+    richHtml?: boolean;
   }) => {
     const [histOpen, setHistOpen] = useState(false);
     if (!value) return null;
@@ -2195,9 +2205,18 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
           </>
         )}
         <div style={{ ...fieldLabel, textAlign: merged.textAlign as any }}>{label}{lockedWarning && lockedValueMark}</div>
-        <div style={{ ...fieldValue, textAlign: merged.textAlign as any }}>
-          {highlightNumbers ? renderWithHighlightedNumbers(value) : value}
-        </div>
+        {/* claude 수정 (2026-12-18): 특이사항 등 RichTextEditor HTML 값은 저장형 XSS 방어(sanitizeRichHtml) 후 렌더 */}
+        {richHtml ? (
+          <div
+            className="rich-table-render"
+            style={{ ...fieldValue, ...richChipValue, textAlign: merged.textAlign as any }}
+            dangerouslySetInnerHTML={{ __html: sanitizeRichHtml(value) }}
+          />
+        ) : (
+          <div style={{ ...fieldValue, textAlign: merged.textAlign as any }}>
+            {highlightNumbers ? renderWithHighlightedNumbers(value) : value}
+          </div>
+        )}
       </div>
     );
   };
@@ -2434,6 +2453,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     return parts.filter(Boolean).join(' / ');
   };
   const buildMapReasonText = (d: Partial<DetailFormState> | undefined): string => htmlToText(d?.map_change_reason);
+  // claude 수정 (2026-12-18): 특이사항이 HTML(이미지 첨부)이 되어 이력에서는 서식을 뺀 글자로 비교·표시한다(옛 일반 글은 그대로).
+  const buildPurposeNoteText = (d: Partial<DetailFormState> | undefined): string => richNoteToText(d?.change_purpose_note);
   const buildAdiTargets = (d: Partial<DetailFormState> | undefined): DiffTable | null => buildAdiCdTargetsTable(d, t);
   const buildAdiSteps = (d: Partial<DetailFormState> | undefined): DiffTable | null => buildAdiCdStepsTable(d, t);
   const buildMergePairs = (d: Partial<DetailFormState> | undefined): DiffTable | null => buildMergePairsTable(d?.merge_pairs, d?.merge_ref_mode === MERGE_REF_MODE_NONE, t);
@@ -2511,7 +2532,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
         textItem('request.model_name', fmtDiffVal(d?.model_name)),
         textItem('request.customer_requirement', fmtDiffVal(d?.customer_requirement)),
         textItem('request.bb_status', buildBbValue(d ?? {})),
-        textItem('request.change_purpose_note', fmtDiffVal(d?.change_purpose_note)),
+        textItem('request.change_purpose_note', buildPurposeNoteText(d)),
         textItem('request.product_manager', fmtDiffVal(d?.product_manager)),
         textItem('request.mshot_change_cc_label', fmtCcStatus(d?.mshot_change_cc, t)),
         tableItem('request.adi_cd_targets_title', buildAdiTargets(d)),
@@ -2655,9 +2676,11 @@ type Page = { label: string; content: React.ReactNode; key?: string };
               );
             })()}
 
-            {detail.change_purpose_note && (
+            {/* claude 수정 (2026-12-18): 특이사항이 RichTextEditor HTML 이 되어 빈 태그만 있으면 숨기고, 이미지·서식은 HTML 로 렌더.
+                이력 확인은 서식을 뺀 글자(buildPurposeNoteText)로 비교한다. 옛 일반 글은 기존처럼 글자 그대로. */}
+            {hasRichNoteContent(detail.change_purpose_note) && (
               <div style={rowStyle}>
-                <Chip label={t('request.change_purpose_note')} value={detail.change_purpose_note} style={chipFull} changed={changedFields.has('change_purpose_note')} fieldKey="change_purpose_note" />
+                <Chip label={t('request.change_purpose_note')} value={detail.change_purpose_note} style={chipFull} changed={changedFields.has('change_purpose_note')} buildValue={buildPurposeNoteText} richHtml={isRichHtml(detail.change_purpose_note)} />
               </div>
             )}
 

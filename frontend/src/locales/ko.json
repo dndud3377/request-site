@@ -355,6 +355,7 @@
     "sr": "AAA3",
     "oc": "CC",
     "change_purpose_note": "특이사항·변경 요청 목적",
+    "change_purpose_note_placeholder": "특이사항이나 변경 요청 목적을 적어주세요. (캡처 화면은 Ctrl+V 로 붙여넣거나 끌어다 놓을 수 있습니다)",
     "flow_chart": "흐름도",
     "flow_line": "위치",
     "flow_partid": "제품 이름",

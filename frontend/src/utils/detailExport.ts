@@ -4,6 +4,7 @@ import { RequestDocument, DetailFormState, JayerRow, OayerRow, ExtraLayerRow, Bb
 import { ST_CELL_COLOR } from './stCellColor';
 import { bbTabColor } from './bbTabColors';
 import { formatAppliedMapOptionView, resolveAppliedMapOptionView } from './appliedMapOption';
+import { richNoteToText } from './richNote';
 import {
   VALIDATION_CELL_COLOR, EA_HAS_CHANGE, isMapDeleteEditType, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
   isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
@@ -413,8 +414,10 @@ function addDetailInfoSheet(wb: ExcelJS.Workbook, t: TFunction, sheetName: strin
     blocks.push({ kind: 'kv', label: t('request.bb_status'), value: buildBbValue(detail, t) });
   }
 
-  if (detail.change_purpose_note) {
-    blocks.push({ kind: 'kv', label: t('request.change_purpose_note'), value: detail.change_purpose_note });
+  // claude 수정 (2026-12-18): 특이사항이 RichTextEditor HTML(이미지 첨부)이 되어 엑셀에는 서식을 뺀 글자만 넣는다(옛 일반 글은 그대로).
+  const purposeNoteText = richNoteToText(detail.change_purpose_note);
+  if (purposeNoteText) {
+    blocks.push({ kind: 'kv', label: t('request.change_purpose_note'), value: purposeNoteText });
   }
 
   // claude 수정 (2026-10-21): 흐름도 Step 은 결재 상세 표와 같이 Layer ID 만 표기 — 'L01 ~ L03'(stepseq 제외).
