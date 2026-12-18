@@ -8,6 +8,16 @@ const WARN_BEFORE_MS = 10 * 60 * 1000;           // 만료 10분 전
 
 const IS_DEV_MODE = process.env.REACT_APP_AUTH_MODE === 'dev';
 
+// claude 수정 (2026-12-18): 탭 간 공유 키 — 세션 무활동 타이머의 마지막 활동 시각 / 로그아웃 알림 시각
+const SESSION_ACTIVITY_SYNC_KEY = 'approval_system_last_activity';
+const LOGOUT_SYNC_KEY = 'approval_system_logout_at';
+
+/** 다른 탭에 '로그아웃됨'을 알린다(그 탭들은 바로 로그인 화면으로 바뀐다). 개발 모드는 탭마다 자동 로그인이라 알리지 않는다. */
+export function broadcastLogoutToOtherTabs(): void {
+  if (IS_DEV_MODE) return;
+  try { localStorage.setItem(LOGOUT_SYNC_KEY, String(Date.now())); } catch { /* 저장소를 못 쓰면 탭 동기화만 빠진다 */ }
+}
+
 // ===== Role label i18n keys =====
 
 export const ROLE_LABEL: Record<UserRole, string> = {
@@ -126,26 +136,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => { cancelled = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // claude 수정 (2026-12-17): 토큰·refresh 가 모두 만료되면(client.ts SESSION_EXPIRED_EVENT) 앱 로그인 화면을 보여 준다
+  // claude 수정 (2026-12-18): 토큰·refresh 가 모두 만료되면(client.ts SESSION_EXPIRED_EVENT) 앱 로그인 화면을 보여 주고
+  // 다른 탭에도 알린다. 다른 탭에서 온 로그아웃 알림(storage 이벤트)은 로그인 화면만 보여 주고 다시 알리지 않는다
   useEffect(() => {
-    const handleSessionExpired = () => {
+    const showLoginScreen = () => {
       setShowWarning(false);
       clearToken();
       setCurrentUser(EMPTY_USER);
       setIsLoggedIn(false);
       setIsLoading(false);
     };
+    const handleSessionExpired = () => {
+      showLoginScreen();
+      broadcastLogoutToOtherTabs();
+    };
+    const handleStorage = (e: StorageEvent) => {
+      if (!IS_DEV_MODE && e.key === LOGOUT_SYNC_KEY && e.newValue) showLoginScreen();
+    };
     window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
-    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   // ===== 세션 자동 로그아웃 (운영 모드 전용) =====
 
+  // claude 수정 (2026-12-18): 자동 로그아웃·경고 모달 '로그아웃'도 다른 탭에 알린다
   const autoLogout = useCallback(async () => {
     setShowWarning(false);
     if (!IS_DEV_MODE) {
       try { await authAPI.oidcLogout(); } catch {}
     }
+    broadcastLogoutToOtherTabs();
     clearToken();
     setIsLoggedIn(false);
     setCurrentUser(EMPTY_USER);
@@ -161,6 +185,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setShowWarning(false);
   }, []);
 
+  // claude 수정 (2026-12-18): 탭 간 활동 공유(syncKey) — 다른 탭에서 일하는 중이면 이 탭도 무활동 로그아웃하지 않는다
   const { reset: resetIdleTimer } = useIdleTimer(
     autoLogout,
     SESSION_TIMEOUT_MS,
@@ -169,6 +194,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       warnBeforeMs: WARN_BEFORE_MS,
       enabled: !IS_DEV_MODE && isLoggedIn,
       onActivity: handleActivity,
+      syncKey: SESSION_ACTIVITY_SYNC_KEY,
     },
   );
 
