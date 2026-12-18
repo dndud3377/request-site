@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 # claude 수정 (2026-10-23): 인증 실패 응답 고정 문구 — 예외 원문 대신 (B-78)
 INVALID_TOKEN_MESSAGE = '유효하지 않은 토큰입니다.'
 AUTH_ERROR_MESSAGE = '인증 오류가 발생했습니다.'
+# claude 수정 (2026-12-18): refresh 토큰의 type 값 — 로그인 확인(access)에는 받지 않는다
+REFRESH_TOKEN_TYPE = 'refresh'
 
 
 class CookieJWTAuthentication(BaseAuthentication):
@@ -51,7 +53,13 @@ class CookieJWTAuthentication(BaseAuthentication):
                 algorithms=[service_jwt_algorithm],
                 options={'verify_exp': True}
             )
-            
+
+            # claude 수정 (2026-12-18): refresh 토큰(7일)을 access 쿠키 자리에 넣어도 로그인으로 통과하던 문제 —
+            # refresh 는 /api/auth/refresh/ 에서만 쓴다. 기존 access 토큰에는 type 이 없으므로 영향 없음
+            # (InvalidTokenError 로 던져 아래 except 에서 '유효하지 않은 토큰입니다.' 401 로 응답)
+            if payload.get('type') == REFRESH_TOKEN_TYPE:
+                raise InvalidTokenError('refresh token used as access token')
+
             # 사용자 조회
             User = get_user_model()
             username = payload.get('username')

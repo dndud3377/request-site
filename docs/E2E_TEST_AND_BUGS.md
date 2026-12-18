@@ -2764,6 +2764,29 @@ Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
 
 ---
 
+## 5-13. refresh 토큰이 access 토큰으로도 통과 (B-83) — ✅수정완료(2026-12-18)
+
+> 계기: 로그인 후 토큰 흐름 설명 중 발견. 사용자 결정 — **로그인 확인에서 `type: refresh` 토큰을 거절**(기존 access 토큰은 영향 없게).
+
+| ID | 문제(실측) | 위치 | 조치 | 결과 |
+|---|---|---|---|---|
+| B-83 | `CookieJWTAuthentication.authenticate_token` 이 서명·만료·username 만 보고 `type` 은 보지 않아, 7일짜리 refresh 토큰을 `approval_system_token` 쿠키에 넣어도 로그인으로 통과 → access 12시간 제한이 무력해진다(반대로 `/api/auth/refresh/` 는 `type != 'refresh'` 를 거절하고 있었다). 쿠키가 HttpOnly 라 화면 스크립트로는 refresh 값을 꺼낼 수 없어 실제 위험은 낮음 | `backend/api/authentication.py` | `type == 'refresh'` 면 `InvalidTokenError` → 401 `유효하지 않은 토큰입니다.`. access 토큰에는 `type` 이 없으므로 이미 발급된 로그인은 그대로 | refresh 토큰을 access 로 쓰면 401 |
+
+### 실측 (테스트 클라이언트, sqlite)
+```
+수정 전: [refresh 토큰을 access 쿠키에] GET /api/auth/me/ -> 200 {"user":{"id":1,"username":"u1",...
+수정 후: [refresh 토큰을 access 쿠키에] GET /api/auth/me/ -> 401 {"detail":"유효하지 않은 토큰입니다."}
+```
+
+### 회귀 테스트 (`backend/api/tests.py` `TokenExpiryStatusTest`)
+- `test_refresh_token_in_access_cookie_is_401` — 수정 전 코드에서 `AssertionError: 200 != 401` 로 실패 확인.
+- `test_access_token_without_type_still_works` — `type` 없는 기존 access 토큰은 200.
+
+### 그대로인 것 (설계 특성, 고치지 않음)
+- 서버가 토큰을 저장하지 않으므로 로그아웃은 쿠키 삭제다. 쿠키가 지워지기 전에 복사된 토큰은 만료(access 12시간 / refresh 7일)까지 유효하고, 재발급 때 이전 refresh 도 무효가 되지 않는다.
+
+---
+
 ## 6. 잠재 위험 (아직 버그로 터지지 않았지만 구조적으로 위험한 것)
 
 ### R-01 🔴 `additional_notes` 가 `TextField` — 도메인 데이터 전체가 스키마 없는 문자열
