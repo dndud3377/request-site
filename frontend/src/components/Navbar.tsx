@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { useAuth, ROLE_LABEL, MOCK_USERS } from '../contexts/AuthContext';
+import { useAuth, ROLE_LABEL, MOCK_USERS, broadcastLogoutToOtherTabs } from '../contexts/AuthContext';
 import { noticesAPI, authAPI } from '../api/client';
 import { shouldShowNotice } from '../utils/noticeStorage';
 
@@ -52,6 +52,7 @@ export default function Navbar(): React.ReactElement {
   const dropdownRef = useRef<HTMLDivElement>(null);
   const devDropdownRef = useRef<HTMLDivElement>(null);
 
+  // claude 수정 (2026-12-18): 메뉴 로그아웃도 다른 탭에 알려 그 탭들이 바로 로그인 화면으로 바뀌게 한다
   const handleLogout = async () => {
     setDropdownOpen(false);
     try {
@@ -59,6 +60,7 @@ export default function Navbar(): React.ReactElement {
     } catch (e) {
       // 로그아웃 API 실패는 무시하고 강제 리다이렉트
     }
+    broadcastLogoutToOtherTabs();
     window.location.href = '/?logged_out=true';
   };
 
