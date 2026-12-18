@@ -196,6 +196,10 @@ export const authAPI = {
 
 // ===== 의뢰서 API =====
 
+// claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 완료 문서를 쓰지 않는 화면(결재 현황·홈·목록 엑셀)은 서버에서 빼고 받는다
+/** 목록 조회에서 완료(approved) 문서를 서버가 빼고 보내게 하는 파라미터(backend `RequestDocumentViewSet.filter_queryset`). */
+export const EXCLUDE_APPROVED_LIST_PARAMS: Readonly<Record<string, string>> = { exclude_status: 'approved' };
+
 const listDocuments = async (params?: Record<string, string>) => {
   const qs = params ? '?' + new URLSearchParams(params).toString() : '';
   const data = await get<{ results: RequestDocument[]; count: number } | RequestDocument[]>(
