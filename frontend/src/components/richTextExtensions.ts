@@ -7,6 +7,7 @@ import { TextStyle, Color, FontSize, BackgroundColor, FontFamily } from '@tiptap
 import TextAlign from '@tiptap/extension-text-align';
 import { TableKit } from '@tiptap/extension-table';
 import Mention from '@tiptap/extension-mention';
+import { OrderedList } from '@tiptap/extension-list';
 
 // 가이드 동영상용 커스텀 노드 — <video controls> 로 렌더링
 const Video = TiptapNode.create({
@@ -40,12 +41,21 @@ export const SchemaMention = Mention.configure({
   suggestion: { allow: () => false },
 });
 
+// claude 수정 (2026-12-18): 줄 맨 앞 "1. " 입력이 번호 목록으로 자동 변환되지 않게 입력 규칙만 끈다(사용자 결정).
+// 노드 이름·HTML 형식은 StarterKit 의 orderedList 그대로라 저장된 <ol> 과 렌더 정화는 영향 없고, 툴바 '1. 목록' 버튼은 그대로 동작한다.
+const OrderedListWithoutInputRule = OrderedList.extend({
+  addInputRules() {
+    return [];
+  },
+});
+
 /**
  * 저장 HTML 의 스키마를 정하는 extension 목록. 여기 등록된 노드·마크·속성만 저장·렌더된다.
  * 에디터 전용 동작(Placeholder 등)은 넣지 않는다 — 스키마에 영향이 없고 렌더 정화에는 불필요하다.
  */
 export const RICH_TEXT_SCHEMA_EXTENSIONS: Extensions = [
-  StarterKit,
+  StarterKit.configure({ orderedList: false }),
+  OrderedListWithoutInputRule,
   TableKit.configure({ table: { resizable: false } }),
   Image.configure({ inline: false, allowBase64: false }),
   Video,
