@@ -2787,7 +2787,7 @@ Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
 
 ---
 
-## 5-14. 공용 편집기 번호 목록이 칸 밖으로 벗어남 (B-84 ~ B-85) — ✅수정완료(2026-12-18)
+## 5-14. 공용 편집기 번호 목록이 칸 밖으로 벗어남 (B-84 ~ B-85) + 검토 N-1 ~ N-8 — ✅수정완료(2026-12-18)
 
 > 계기: 사용자 제보 "공용 편집기에서 '1.'을 적으면 갑자기 칸 밖을 벗어난다". 공용 편집기(`RichTextEditor`)라
 > 공지 작성·VOC 등록/답글·가이드 편집·요청서 Step1 특이사항·MAP 변경(삭제) 사유 모두 해당.
@@ -2810,8 +2810,8 @@ Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
          저장된 <ol> 불러오기 정상, '- ' 글머리 자동 변환은 그대로
 ```
 
-### 검토에서 추가로 확인된 것 (결정 대기 — 고치지 않음)
-하네스로 1차 실측 후, **실제 사이트(Django sqlite + React 개발 서버, AUTH_MODE=dev, master 계정)** 에서 공지 작성/상세·VOC 등록/상세·가이드 작성/보기·결재 현황 MAP 삭제 이유로 재현했다(2026-12-18). MAP 삭제 문서는 화면 작성 대신 ORM 으로 `additional_notes.detail` 에 값을 넣어 만들었다. 수정 여부는 사용자 결정 사항이다.
+### 검토에서 추가로 확인된 것 (N-1 ~ N-8) — ✅수정완료(2026-12-18, 사용자 결정 '모두 고치자' + 추천안)
+하네스로 1차 실측 후, **실제 사이트(Django sqlite + React 개발 서버, AUTH_MODE=dev, master 계정)** 에서 공지 작성/상세·VOC 등록/상세·가이드 작성/보기·결재 현황 MAP 삭제 이유로 재현했다(2026-12-18). MAP 삭제 문서는 화면 작성 대신 ORM 으로 `additional_notes.detail` 에 값을 넣어 만들었다. 아래 표는 **수정 전** 현상이고, 조치·수정 후 실측은 표 다음에 적는다.
 
 | # | 현상(실측) | 영향 |
 |---|---|---|
@@ -2823,6 +2823,40 @@ Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
 | N-6 | 가운데 정렬한 목록 항목: 글자는 가운데, 번호는 왼쪽 끝에 떨어져 있음 | 표시 어색함(브라우저 기본 동작) |
 | N-7 | 목록 글자에 글자 크기(예: 36px)를 주어도 번호는 14px 그대로 | 표시 어색함 |
 | N-8 | 워드 번호 목록 붙여넣기 → 목록이 아니라 `1.` 글자 + 7pt Times New Roman 공백 span 으로 저장 | 보이는 모양은 대체로 비슷, 저장 HTML 에 불필요한 서식 |
+
+#### 조치 (사용자 결정 2026-12-18: ① Tab 은 커서 위치와 관계없이 문단 전체 들여쓰기 ② N-5 는 자동 변환 유지 + 스타일만 ③ Tab 들여쓰기 가이드 기능 키는 추가 안 함)
+
+| # | 조치 | 파일 |
+|---|---|---|
+| N-1 | 보기 2종(`.guide-content-render`·`.rich-table-render`)에 `overflow-wrap: anywhere` | `styles/global.css` |
+| N-2 | `Indent` 확장 신설: 문단·제목(`paragraph`·`heading`)에 `indent` 속성(0~8단계, 단계당 `2em`). 저장은 `style="margin-left: Nem"`, 불러오기는 `margin-left` 의 em 값을 단계로 환산(8단계 초과는 8로 자름, px 등 다른 단위는 버림). **Tab = 한 단계 들여쓰기, Shift+Tab = 내어쓰기**(커서가 문장 중간이어도 문단 전체, 여러 문단 선택 시 모두). 목록 안에서는 기존대로 하위 목록, 표 안에서는 기존대로 다음 칸 — 확장 우선순위 50(기본 100보다 늦게)으로 목록·표 키가 먼저 처리한다. Enter 로 나눈 다음 문단은 들여쓰기를 이어받는다(가운데 정렬과 같은 tiptap 기본 동작) | `components/richTextExtensions.ts` |
+| N-3 | 링크에 `color: var(--accent)` + 밑줄(편집기·보기 3종). 편집기에서 링크 클릭 시 새 창 안 열림(`link: { openOnClick: false }`) — 보기 화면에서는 종전대로 열림 | `global.css`, `richTextExtensions.ts` |
+| N-4 | ProseMirror 파서에 `preserveWhitespace: true`(`RICH_TEXT_PARSE_OPTIONS`)를 편집기 생성(`parseOptions`)·값 동기화(`setContent`)·보기 정화(`sanitizeRichHtml` — `generateJSON` 대신 `DOMParser.fromSchema(...).parse(..., 옵션)` + `generateHTML`)에 모두 적용. 보기 2종의 `p, h1~h3` 에 `white-space: pre-wrap`. 태그 사이 줄바꿈·들여쓰기(`</p>\n  <p>`)는 블록 사이라 버려진다 | `richTextExtensions.ts`, `RichTextEditor.tsx`, `utils/sanitizeRichHtml.ts`, `global.css` |
+| N-5 | 자동 변환은 그대로. 인용(`blockquote`: 왼쪽 3px 회색 선·회색 글자), 코드(`code`: 연회색 배경·고정폭 글꼴), 코드 블록(`pre`)에 스타일 — 편집기·보기 3종 | `global.css` |
+| N-6 | 첫 문단이 가운데 정렬인 목록 항목은 `list-style-position: inside` + 문단 `display: inline` → 번호가 글자 바로 앞에 붙어 함께 가운데 | `global.css` (`li:has(...)`) |
+| N-7 | 첫 문단 글자 크기가 툴바 크기(10~48px, `RichTextEditor` 의 `FONT_SIZES`) 중 하나면 번호(`::marker`)도 같은 크기. 툴바 크기 목록을 바꾸면 CSS 도 함께 바꿔야 한다(양쪽에 주석) | `global.css` |
+| N-8 | `transformPastedHTML` 에서 워드 목록 문단(`mso-list:lN levelM`)을 `<ol>/<ul>` 로 변환(`convertWordListsInHtml`). 번호 글자 span(`mso-list:Ignore`) 제거, 번호 모양(`1.`·`a)`·`(1)` 등)이면 `ol`, 그 외 기호면 `ul`. level 로 하위 목록 중첩. 같은 목록 id 로 **연속된** 문단만 한 목록 — 사이에 일반 문단이 있으면 나뉜다. `mso-list` 가 없으면 HTML 을 그대로 둔다 | `utils/wordListPaste.ts` (신규) |
+
+#### 수정 후 실측 (실제 사이트, 2026-12-18)
+```
+N-1  공지 상세 scrollWidth/clientWidth 930/930, VOC 상세 1062/1062, 가이드 보기 1062/1062, MAP 삭제 이유 1258/1258 (수정 전 모두 넘침)
+N-2  공지 편집기: Tab 2번 → <p style="margin-left: 4em;">, Shift+Tab → 2em, Tab 9번 → 16em(최대), 포커스는 편집기에 유지
+     목록 첫 항목 Tab → 포커스 유지 / 둘째 항목 Tab → 하위 <ol>, 표 안 Tab → 칸1 → 칸2 이동
+     VOC 등록·가이드 작성도 Tab → <p style="margin-left: 2em;">, 포커스 유지
+N-3  링크 color rgb(37, 99, 235) + underline (보기 4곳), 편집기에서 링크 클릭 → 새 창 0개
+N-4  수정 전에 저장한 공지 다시 편집: <p>N-4 가    나 (공백 4칸)</p><p>    N-4 줄 앞 공백 4칸</p> (수정 전 한 칸)
+     보기 4곳 텍스트 "N-4 가    나 (공백 4칸)", white-space pre-wrap
+N-5  blockquote border-left 3px, code 배경 rgb(241, 244, 249) (보기 4곳)
+N-6/7 눈으로 확인: 가운데 정렬 항목 번호가 글자 앞에 붙음, 36px 항목 번호도 36px
+N-8  워드 형식 clipboard(합성 paste 이벤트) → <ol><li>항목 하나<ol><li>하위 항목</li></ol></li><li>항목 둘</li></ol>
+검사  jest 90 suites / 1055 tests 통과(신규 wordListPaste 5건, sanitizeRichHtml 공백·들여쓰기 7건), tsc 0, react-scripts build 성공(:has 규칙 유지 확인)
+```
+
+#### 주의
+- **N-4 는 기존 저장분에도 적용된다** — 지금까지 한 칸으로 보이던 글에 여러 칸 공백이 있었다면 이제 그대로 보인다(DB 는 원래 여러 칸).
+- 들여쓰기는 `margin-left` 로 저장된다. VOC 메일은 `_html_to_text` 로 글자만 보내므로 들여쓰기·서식이 빠진다(종전과 같음).
+- N-6·N-7 은 CSS `:has()` 를 쓴다(Chrome 105+/Edge 105+). 그보다 오래된 브라우저에서는 수정 전 모양으로 보일 뿐 깨지지 않는다.
+- N-8 은 실제 워드 클립보드가 아니라 워드 형식 HTML 을 합성 paste 이벤트로 넣어 확인했다. 실제 워드 복사 확인은 하지 못했다.
 
 ---
 
