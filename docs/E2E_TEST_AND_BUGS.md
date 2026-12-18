@@ -2829,7 +2829,7 @@ Host: notallowed + X-Forwarded-Proto: https  /api/documents/ → 400
 | # | 조치 | 파일 |
 |---|---|---|
 | N-1 | 보기 2종(`.guide-content-render`·`.rich-table-render`)에 `overflow-wrap: anywhere` | `styles/global.css` |
-| N-2 | `Indent` 확장 신설: 문단·제목(`paragraph`·`heading`)에 `indent` 속성(0~8단계, 단계당 `2em`). 저장은 `style="margin-left: Nem"`, 불러오기는 `margin-left` 의 em 값을 단계로 환산(8단계 초과는 8로 자름, px 등 다른 단위는 버림). **Tab = 한 단계 들여쓰기, Shift+Tab = 내어쓰기**(커서가 문장 중간이어도 문단 전체, 여러 문단 선택 시 모두). 목록 안에서는 기존대로 하위 목록, 표 안에서는 기존대로 다음 칸 — 확장 우선순위 50(기본 100보다 늦게)으로 목록·표 키가 먼저 처리한다. Enter 로 나눈 다음 문단은 들여쓰기를 이어받는다(가운데 정렬과 같은 tiptap 기본 동작) | `components/richTextExtensions.ts` |
+| N-2 | `Indent` 확장 신설: 문단·제목(`paragraph`·`heading`)에 `indent` 속성(0~8단계, 단계당 `2em`). 저장은 `style="margin-left: Nem"`, 불러오기는 `margin-left` 의 em 값을 단계로 환산(8단계 초과는 8로 자름, px 등 다른 단위는 버림). **Tab = 한 단계 들여쓰기, Shift+Tab = 내어쓰기**(커서가 문장 중간이어도 문단 전체, 여러 문단 선택 시 모두). 목록 안에서는 기존대로 하위 목록, 표 안에서는 기존대로 다음 칸 — 확장 우선순위 50(기본 100보다 늦게)으로 목록·표 키가 먼저 처리한다. Enter 로 나눈 다음 문단은 들여쓰기를 이어받는다(가운데 정렬과 같은 tiptap 기본 동작). **줄 맨 앞 Backspace = 한 단계 내어쓰기**(후속 사용자 결정 — 이어받은 들여쓰기를 지우는 방법, `IndentBackspace` 우선순위 110): 들여쓰기가 0이면 종전대로 윗줄과 합침, 목록 안·글자 선택 중·줄 중간이면 종전 동작 | `components/richTextExtensions.ts` |
 | N-3 | 링크에 `color: var(--accent)` + 밑줄(편집기·보기 3종). 편집기에서 링크 클릭 시 새 창 안 열림(`link: { openOnClick: false }`) — 보기 화면에서는 종전대로 열림 | `global.css`, `richTextExtensions.ts` |
 | N-4 | ProseMirror 파서에 `preserveWhitespace: true`(`RICH_TEXT_PARSE_OPTIONS`)를 편집기 생성(`parseOptions`)·값 동기화(`setContent`)·보기 정화(`sanitizeRichHtml` — `generateJSON` 대신 `DOMParser.fromSchema(...).parse(..., 옵션)` + `generateHTML`)에 모두 적용. 보기 2종의 `p, h1~h3` 에 `white-space: pre-wrap`. 태그 사이 줄바꿈·들여쓰기(`</p>\n  <p>`)는 블록 사이라 버려진다 | `richTextExtensions.ts`, `RichTextEditor.tsx`, `utils/sanitizeRichHtml.ts`, `global.css` |
 | N-5 | 자동 변환은 그대로. 인용(`blockquote`: 왼쪽 3px 회색 선·회색 글자), 코드(`code`: 연회색 배경·고정폭 글꼴), 코드 블록(`pre`)에 스타일 — 편집기·보기 3종 | `global.css` |
@@ -2843,6 +2843,9 @@ N-1  공지 상세 scrollWidth/clientWidth 930/930, VOC 상세 1062/1062, 가이
 N-2  공지 편집기: Tab 2번 → <p style="margin-left: 4em;">, Shift+Tab → 2em, Tab 9번 → 16em(최대), 포커스는 편집기에 유지
      목록 첫 항목 Tab → 포커스 유지 / 둘째 항목 Tab → 하위 <ol>, 표 안 Tab → 칸1 → 칸2 이동
      VOC 등록·가이드 작성도 Tab → <p style="margin-left: 2em;">, 포커스 유지
+     줄 맨 앞 Backspace(VOC 등록): 2단계 → 1단계 → 0단계 → 윗줄과 합침 / 글자 있는 줄도 글자 유지하고 한 단계씩
+     H2 제목도 동일 / 줄 중간 Backspace는 글자 삭제 / 목록 둘째 항목 맨 앞은 종전대로 목록에서 빠짐 / Ctrl+Z 로 들여쓰기 복구
+     (참고: 줄 전체를 선택해 지우면 들여쓰기도 없어짐 — 가운데 정렬도 같은 기존 동작)
 N-3  링크 color rgb(37, 99, 235) + underline (보기 4곳), 편집기에서 링크 클릭 → 새 창 0개
 N-4  수정 전에 저장한 공지 다시 편집: <p>N-4 가    나 (공백 4칸)</p><p>    N-4 줄 앞 공백 4칸</p> (수정 전 한 칸)
      보기 4곳 텍스트 "N-4 가    나 (공백 4칸)", white-space pre-wrap
