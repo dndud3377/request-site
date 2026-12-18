@@ -3567,8 +3567,18 @@ tr.row-auto-change-flash {
 
 .guide-content-render ul,
 .guide-content-render ol {
-  padding-left: 1.4em;
   margin: 0.4em 0;
+}
+
+/* claude 수정 (2026-12-18): 전역 reset(padding: 0)으로 목록 들여쓰기가 0이 되어 번호·글머리가 칸 밖으로 나가고
+   10번부터 앞자리가 잘렸다 — 에디터·보기 화면 모두 두 자리 번호("10. ")가 들어가는 들여쓰기를 준다(하위 목록은 단계마다 누적). */
+.ProseMirror ul,
+.ProseMirror ol,
+.guide-content-render ul,
+.guide-content-render ol,
+.rich-table-render ul,
+.rich-table-render ol {
+  padding-left: 2em;
 }
 
 /* claude 수정 (2026-10-23): Enter=새 문단으로 바뀌어 에디터 문단 간격을 가이드 표시(0.4em)와 맞추고,
