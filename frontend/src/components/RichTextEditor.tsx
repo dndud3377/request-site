@@ -2,7 +2,8 @@ import React, { useCallback, useRef } from 'react';
 import { useEditor, EditorContent } from '@tiptap/react';
 import Placeholder from '@tiptap/extension-placeholder';
 import Mention, { MentionOptions } from '@tiptap/extension-mention';
-import { RICH_TEXT_SCHEMA_EXTENSIONS, MENTION_HTML_ATTRIBUTES, SchemaMention } from './richTextExtensions';
+import { RICH_TEXT_SCHEMA_EXTENSIONS, RICH_TEXT_PARSE_OPTIONS, MENTION_HTML_ATTRIBUTES, SchemaMention } from './richTextExtensions';
+import { convertWordListsInHtml } from '../utils/wordListPaste';
 import { uploadImageAPI, uploadVideoAPI } from '../api/client';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
@@ -145,6 +146,7 @@ const FONT_FAMILIES = (t: TFunction) => [
   { label: 'Georgia', value: 'Georgia, serif' },
 ];
 
+// claude 수정 (2026-12-18): 값을 바꾸면 global.css 의 목록 번호 크기 규칙(N-7)도 같은 값으로 맞춘다
 const FONT_SIZES = ['10', '12', '14', '16', '18', '20', '24', '28', '32', '36', '48'];
 
 const ToolbarBtn: React.FC<{
@@ -243,17 +245,20 @@ const RichTextEditor: React.FC<Props> = ({ value, onChange, readOnly = false, pl
       Placeholder.configure({ placeholder: placeholder || t('guide.editor_placeholder') }),
     ],
     content: toEditorHtml(value),
+    // claude 수정 (2026-12-18): 저장된 글을 불러올 때 여러 칸 공백 유지(N-4), 워드 목록 붙여넣기를 실제 목록으로(N-8)
+    parseOptions: RICH_TEXT_PARSE_OPTIONS,
+    editorProps: { transformPastedHTML: convertWordListsInHtml },
     editable: !readOnly,
     onUpdate: ({ editor }) => {
       onChange(toStoredHtml(editor.getHTML()));
     },
   });
 
-  // claude 수정 (2026-10-23): 저장 형식끼리 비교 — 방금 onUpdate 로 내보낸 값이 되돌아왔을 때
-  // setContent 가 다시 돌아 커서가 튀지 않도록 한다. 외부 value 변경 시에만 동기화.
+  // claude 수정 (2026-12-18): 저장 형식끼리 비교 — 방금 onUpdate 로 내보낸 값이 되돌아왔을 때
+  // setContent 가 다시 돌아 커서가 튀지 않도록 한다. 외부 value 변경 시에만 동기화. 불러올 때 공백 유지(N-4).
   React.useEffect(() => {
     if (editor && value !== toStoredHtml(editor.getHTML())) {
-      editor.commands.setContent(toEditorHtml(value));
+      editor.commands.setContent(toEditorHtml(value), { parseOptions: RICH_TEXT_PARSE_OPTIONS });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);
