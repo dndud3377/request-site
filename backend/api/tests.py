@@ -17976,3 +17976,16 @@ class TokenExpiryStatusTest(TestCase):
         r = self.client.post('/api/auth/refresh/')
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(self.client.get(self.DOCS_URL).status_code, 200)
+
+    # claude 수정 (2026-12-18): refresh 토큰을 access 쿠키에 넣으면 거절(로그인 확인은 access 만), 기존 access(type 없음)는 그대로
+    def test_refresh_token_in_access_cookie_is_401(self):
+        self.client.cookies['approval_system_token'] = jwt.encode(
+            {'username': 'expiry_user', 'type': 'refresh', 'exp': timezone.now() + timedelta(days=7)},
+            ACCESS_POLICY_JWT_SECRET, algorithm='HS256')
+        r = self.client.get(self.DOCS_URL)
+        self.assertEqual(r.status_code, 401, r.content)
+        self.assertEqual(r.json()['detail'], '유효하지 않은 토큰입니다.')
+
+    def test_access_token_without_type_still_works(self):
+        self.client.cookies['approval_system_token'] = _service_cookie_token('expiry_user')
+        self.assertEqual(self.client.get(self.DOCS_URL).status_code, 200)
