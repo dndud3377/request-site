@@ -8582,6 +8582,7 @@ class PhotoStepChangesApiTest(TestCase):
         self.assertEqual(data['count'], 1)
         self.assertEqual(data['results'][0]['processid'], 'PJ2401A')
 
+    # claude 수정 (2026-12-17): 로그인 안 됨은 이제 401(CookieJWTAuthentication.authenticate_header) — 403 기대값 갱신
     def test_unauthenticated_request_rejected_in_sso_mode(self):
         from rest_framework.test import APIClient
         from django.test import override_settings
@@ -8589,7 +8590,7 @@ class PhotoStepChangesApiTest(TestCase):
         anon_client = APIClient()
         with override_settings(AUTH_MODE='sso'):
             resp = anon_client.get('/api/photostep-changes/')
-        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(resp.status_code, 401)
 
 
 class SyncRtdbStepCountDropTest(TestCase):
@@ -17937,3 +17938,41 @@ class ProductionSecretKeyGuardTest(TestCase):
     def test_unguessable_key_starts(self):
         r = self._import_production('q8Vw3-unguessable-test-key-7Zp2Lm')
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+# claude 수정 (2026-12-17): 토큰 만료·미로그인은 401(프론트가 refresh 재발급·SSO 재로그인), 권한 부족은 403 유지
+@override_settings(AUTH_MODE='sso', SERVICE_JWT_SECRET_KEY=ACCESS_POLICY_JWT_SECRET)
+class TokenExpiryStatusTest(TestCase):
+    """만료된 access 쿠키·쿠키 없음은 401, 로그인한 사용자의 권한 부족은 403 으로 구분해 응답한다."""
+
+    DOCS_URL = '/api/documents/'
+    MASTER_ONLY_URL = '/api/withdraw-snapshots/'
+
+    def setUp(self):
+        UserProfile.objects.create(loginid='expiry_user', role='PL')
+        self.client = Client()
+
+    def test_expired_access_cookie_is_401(self):
+        self.client.cookies['approval_system_token'] = _service_cookie_token(
+            'expiry_user', expires_in=-timedelta(seconds=5))
+        r = self.client.get(self.DOCS_URL)
+        self.assertEqual(r.status_code, 401, r.content)
+        self.assertEqual(r.headers.get('WWW-Authenticate'), 'Bearer')
+
+    def test_missing_cookie_is_401(self):
+        self.assertEqual(self.client.get(self.DOCS_URL).status_code, 401)
+        self.assertEqual(self.client.get('/api/auth/me/').status_code, 401)
+
+    def test_logged_in_without_permission_stays_403(self):
+        self.client.cookies['approval_system_token'] = _service_cookie_token('expiry_user')
+        self.assertEqual(self.client.get(self.MASTER_ONLY_URL).status_code, 403)
+
+    def test_refresh_reissues_after_access_expired(self):
+        self.client.cookies['approval_system_token'] = _service_cookie_token(
+            'expiry_user', expires_in=-timedelta(seconds=5))
+        self.client.cookies['approval_system_refresh'] = jwt.encode(
+            {'username': 'expiry_user', 'type': 'refresh', 'exp': timezone.now() + timedelta(days=1)},
+            ACCESS_POLICY_JWT_SECRET, algorithm='HS256')
+        r = self.client.post('/api/auth/refresh/')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self.client.get(self.DOCS_URL).status_code, 200)

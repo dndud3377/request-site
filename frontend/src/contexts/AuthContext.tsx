@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useCallback, useEffect, useState } from 'react';
 import { MockUser, UserInfo, UserRole } from '../types';
-import { authAPI, setToken, clearToken } from '../api/client';
+import { authAPI, setToken, clearToken, SESSION_EXPIRED_EVENT } from '../api/client';
 import { useIdleTimer } from '../hooks/useIdleTimer';
 
 const SESSION_TIMEOUT_MS = 12 * 60 * 60 * 1000; // 12시간
@@ -125,6 +125,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     return () => { cancelled = true; };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // claude 수정 (2026-12-17): 토큰·refresh 가 모두 만료되면(client.ts SESSION_EXPIRED_EVENT) 앱 로그인 화면을 보여 준다
+  useEffect(() => {
+    const handleSessionExpired = () => {
+      setShowWarning(false);
+      clearToken();
+      setCurrentUser(EMPTY_USER);
+      setIsLoggedIn(false);
+      setIsLoading(false);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleSessionExpired);
+  }, []);
 
   // ===== 세션 자동 로그아웃 (운영 모드 전용) =====
 

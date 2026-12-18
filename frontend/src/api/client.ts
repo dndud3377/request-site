@@ -87,24 +87,47 @@ export function clearToken(): void {
 const BASE_URL = '/api';
 const IS_DEV_MODE = process.env.REACT_APP_AUTH_MODE === 'dev';
 
-// 중복 리다이렉트 방지 플래그
-let isRedirectingToSSO = false;
+// claude 수정 (2026-12-17): 로그인 만료 시 ADFS 로 자동 이동하던 redirectToSSO 를 없애고, 이 이벤트로
+// AuthContext 가 앱 로그인 화면(LoginPage)을 보여 주게 한다(사용자 결정 — 자동 SSO 이동의 무한 반복 위험도 함께 없어진다)
+export const SESSION_EXPIRED_EVENT = 'approval_system:session-expired';
 
-// SSO 모드에서 401 발생 시 ADFS로 자동 리다이렉트
-async function redirectToSSO(): Promise<void> {
-  if (isRedirectingToSSO) return;
-  isRedirectingToSSO = true;
-  try {
-    const res = await fetch(`${BASE_URL}/auth/oidc/login/`, { credentials: 'include' });
-    if (res.ok) {
-      const data = await res.json();
-      window.location.href = data.redirect_url;
-    } else {
-      isRedirectingToSSO = false;
-    }
-  } catch {
-    isRedirectingToSSO = false;
+const HTTP_UNAUTHORIZED = 401;
+const REFRESH_PATH = '/auth/refresh/';
+
+// 여러 요청이 동시에 401 을 받아도 refresh 는 한 번만 부르고 결과를 함께 기다린다
+let refreshInFlight: Promise<boolean> | null = null;
+
+function refreshAccessToken(): Promise<boolean> {
+  if (!refreshInFlight) {
+    refreshInFlight = fetch(`${BASE_URL}${REFRESH_PATH}`, { method: 'POST', credentials: 'include' })
+      .then((res) => res.ok)
+      .catch(() => false)
+      .finally(() => { refreshInFlight = null; });
   }
+  return refreshInFlight;
+}
+
+// claude 수정 (2026-12-17): 토큰 만료(401) 시 refresh 쿠키로 조용히 재발급 후 같은 요청을 한 번 재시도하고,
+// refresh 도 실패하면 SESSION_EXPIRED_EVENT 로 로그인 화면을 띄운다 — 전에는 만료가 403 으로 와서 사용자가 'HTTP 403' 토스트만 봤다(사용자 문의)
+// /auth/oidc/ 경로는 제외 (콜백 루프 방지), /auth/dev-login/ 제외 (dev 전용), /auth/refresh/ 자체는 재발급 재시도 안 함
+async function fetchWithAuthRetry(path: string, init: RequestInit): Promise<Response> {
+  const res = await fetch(`${BASE_URL}${path}`, init);
+  if (
+    res.status !== HTTP_UNAUTHORIZED ||
+    IS_DEV_MODE ||
+    path.startsWith('/auth/oidc/') ||
+    path.startsWith('/auth/dev-login/')
+  ) {
+    return res;
+  }
+
+  if (path !== REFRESH_PATH && await refreshAccessToken()) {
+    const retried = await fetch(`${BASE_URL}${path}`, init);
+    if (retried.status !== HTTP_UNAUTHORIZED) return retried;
+  }
+
+  window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  return new Promise<Response>(() => {}); // 로그인 화면으로 바뀌므로 resolve 안 함(에러 토스트가 겹쳐 뜨지 않게)
 }
 
 async function request<T>(
@@ -121,25 +144,13 @@ async function request<T>(
     if (token) headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${BASE_URL}${path}`, {
+  const res = await fetchWithAuthRetry(path, {
     ...options,
     headers,
     credentials: 'include',
   });
 
   if (!res.ok) {
-    // SSO 모드에서 401 발생 시 자동 ADFS 리다이렉트
-    // /auth/oidc/ 경로는 제외 (콜백 루프 방지), /auth/dev-login/ 제외 (dev 전용)
-    if (
-      res.status === 401 &&
-      !IS_DEV_MODE &&
-      !path.startsWith('/auth/oidc/') &&
-      !path.startsWith('/auth/dev-login/')
-    ) {
-      redirectToSSO();
-      return new Promise<T>(() => {}); // 리다이렉트 완료까지 resolve 안 함
-    }
-
     let errMsg = `HTTP ${res.status}`;
     try {
       const body = await res.json();
@@ -1289,7 +1300,8 @@ export const uploadImageAPI = {
       const formData = new FormData();
       formData.append('image', file);
 
-      fetch(`${BASE_URL}/upload-image/`, {
+      // claude 수정 (2026-12-17): 업로드도 토큰 만료 시 재발급·재시도·SSO 이동을 같이 받도록 fetchWithAuthRetry 사용
+      fetchWithAuthRetry('/upload-image/', {
         method: 'POST',
         headers,
         body: formData,
@@ -1335,7 +1347,8 @@ export const uploadVideoAPI = {
       const formData = new FormData();
       formData.append('video', file);
 
-      fetch(`${BASE_URL}/upload-video/`, {
+      // claude 수정 (2026-12-17): 업로드도 토큰 만료 시 재발급·재시도·SSO 이동을 같이 받도록 fetchWithAuthRetry 사용
+      fetchWithAuthRetry('/upload-video/', {
         method: 'POST',
         headers,
         body: formData,
