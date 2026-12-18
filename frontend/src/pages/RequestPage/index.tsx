@@ -8,6 +8,7 @@ import { useToast } from '../../components/Toast';
 import { useIdleTimer } from '../../hooks/useIdleTimer';
 import { useCellSelection } from '../../hooks/useCellSelection';
 import { numberBoundaryMatch } from '../../utils/specMatch';
+import { hasRichNoteContent } from '../../utils/richNote';
 import Modal, { ConfirmModal } from '../../components/Modal';
 import { useAuth } from '../../contexts/AuthContext';
 import {
@@ -2341,9 +2342,10 @@ export default function RequestPage(): React.ReactElement {
   };
 
   /** 'Only MAP'/'MAP 삭제'/'ADI CD 변경' 전환 시 지워질 값이 하나라도 있는가 (확인 모달 노출 판정) */
+  // claude 수정 (2026-12-18): 특이사항이 RichTextEditor HTML 이 되어 빈 태그('<p><br></p>')·이미지만 있는 경우를 판정
   const mapOnlyScopeHasData = (): boolean =>
     detail.other_purpose.length > 0 ||
-    !!detail.change_purpose_note?.trim() ||
+    hasRichNoteContent(detail.change_purpose_note) ||
     detail.flow_chart.some((r) => Object.entries(r).some(([k, v]) => k !== 'id' && !!String(v ?? '').trim())) ||
     detail.bb_entries.some((e) => !!e.location?.trim() || !!e.product?.trim() || !!e.process_id?.trim()) ||
     refDocId !== null ||
