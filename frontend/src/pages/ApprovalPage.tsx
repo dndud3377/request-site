@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import React, { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { documentsAPI, usersAPI, userGroupsAPI, layerFilterSetsAPI, markCategoriesAPI, filterPresetsAPI, personalLayerFiltersAPI } from '../api/client';
+import { documentsAPI, EXCLUDE_APPROVED_LIST_PARAMS, usersAPI, userGroupsAPI, layerFilterSetsAPI, markCategoriesAPI, filterPresetsAPI, personalLayerFiltersAPI } from '../api/client';
 import { loadPersonalLayerFilters, toPersonalLayerSet } from '../utils/personalLayerFilters';
 import StatusBadge from '../components/StatusBadge';
 import StageGrid from '../components/StageGrid';
@@ -104,6 +104,8 @@ type MarkCategoryFilterValue = number | 'none';
 const APPROVAL_LIST_PAGE_SIZE = 10;
 // 숫자 페이지 버튼 표시 시 현재 페이지 앞뒤로 보여줄 개수(그 밖은 '…'로 생략)
 const APPROVAL_PAGE_WINDOW = 2;
+// claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 검색어 입력이 멈춘 뒤 이 시간(ms)이 지나야 목록을 다시 받는다(글자마다 전체 목록 요청 방지)
+const SEARCH_DEBOUNCE_MS = 300;
 // claude 수정 (2026-11-27): 공유 필터 삭제가 '이미 삭제됨'(404)으로 실패했는지 판별 — api/client request() 는 상태를 메시지 앞에 붙인다
 const HTTP_NOT_FOUND_PREFIX = 'HTTP 404';
 const isNotFoundError = (err: unknown): boolean => err instanceof Error && err.message.startsWith(HTTP_NOT_FOUND_PREFIX);
@@ -287,6 +289,13 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     () => (isHome ? '' : new URLSearchParams(location.search).get('filter') ?? '')
   );
   const [search, setSearch] = useState('');
+  // claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 서버 목록 조회는 입력이 SEARCH_DEBOUNCE_MS 동안 멈춘 검색어로만 한다
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  useEffect(() => {
+    if (search === debouncedSearch) return undefined;
+    const timer = setTimeout(() => setDebouncedSearch(search), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [search, debouncedSearch]);
   // 양산일 3단 정렬(오름차순→내림차순→원래 상태). 필터 탭 전환 시 자동 해제.
   const [prodDateSort, setProdDateSort] = useState<'asc' | 'desc' | null>(null);
   // 라인/목적/MAP 목적/요청일 컬럼 헤더 클릭 정렬. 양산일 정렬과는 배타적으로 동작한다(하나만 활성).
@@ -609,7 +618,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     return 0;
   }, [currentUser, isTourMode]);
 
-  // fetchDocs 는 filter/search 가 바뀔 때마다 재실행되는데, 응답이 요청 순서와
+  // fetchDocs 는 검색어가 바뀔 때마다 재실행되는데, 응답이 요청 순서와
   // 다르게 도착할 수 있다(느린 "전체 목록" 요청이 빠른 "검색" 요청보다 늦게 도착 등).
   // 시퀀스 토큰으로 "가장 최근에 보낸 요청"의 응답만 반영하고 나머지는 버린다.
   const fetchSeqRef = useRef(0);
@@ -620,10 +629,11 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   const applyClientFilterRef = useRef(applyClientFilter);
   applyClientFilterRef.current = applyClientFilter;
 
+  // claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 탭(filter) 전환은 받은 목록을 다시 거르기만 하고(아래 effect) 서버 재조회는 검색어가 바뀔 때만 한다.
+  // 완료 문서는 서버가 빼고 보낸다(EXCLUDE_APPROVED_LIST_PARAMS). 아래 approved 거름은 새 프론트가 옛 서버(파라미터 무시)와 붙는 배포 전환 구간용으로 남긴다.
   const fetchDocs = useCallback(() => {
     if (isTourMode) {
       setAllDocs(TOUR_APPROVAL_DOCS);
-      setDocs(applyClientFilter(TOUR_APPROVAL_DOCS));
       setError(false);
       setLoading(false);
       return;
@@ -631,8 +641,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     const seq = ++fetchSeqRef.current;
     setLoading(true);
     setError(false);
-    const params: Record<string, string> = {};
-    if (search) params.search = search;
+    const params: Record<string, string> = { ...EXCLUDE_APPROVED_LIST_PARAMS };
+    if (debouncedSearch) params.search = debouncedSearch;
     documentsAPI
       .list(params)
       .then((r) => {
@@ -642,19 +652,24 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
         // 결재 현황: approved 제외
         all = all.filter((d) => d.status !== 'approved');
         setAllDocs(all);
-        setDocs(applyClientFilter(all));
       })
       .catch(() => {
         if (seq !== fetchSeqRef.current) return;
-        setError(true); setAllDocs([]); setDocs([]);
+        setError(true); setAllDocs([]);
       })
       .finally(() => {
         if (seq !== fetchSeqRef.current) return;
         setLoading(false);
       });
-  }, [filter, search, applyClientFilter]);
+  }, [debouncedSearch, isTourMode]);
 
   useEffect(() => { fetchDocs(); }, [fetchDocs]);
+
+  // claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 탭·홈 필터를 바꾸거나 목록이 갱신되면 이미 받은 목록(allDocs)에서 다시 거른다(서버 재조회 없음).
+  // 그려지기 전에 반영해 탭을 누른 순간 이전 탭 목록이 한 프레임 보이지 않게 layout effect 를 쓴다.
+  useLayoutEffect(() => {
+    setDocs(applyClientFilter(allDocs));
+  }, [allDocs, applyClientFilter]);
 
   // 메일 딥링크(?id=) — 해당 문서를 직접 조회해 상세 모달을 열고, 배경 목록도 그
   // 문서 제목으로 자동 검색되게 한다(필터 탭은 검색과 충돌하지 않도록 전체로 리셋).
@@ -1381,7 +1396,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   // claude 수정 (2026-11-27): 모달 안 동작(검토중·반려·지정 등) 뒤 재조회가 검색어를 빠뜨려 검색이 풀리던 문제 — 현재 검색어로 다시 받고, fetchDocs 와 같은 시퀀스 토큰으로 더 최신 요청이 나간 뒤 도착한 응답은 버린다
   const refreshAndSelect = async (docId: number) => {
     const seq = ++fetchSeqRef.current;
-    const params: Record<string, string> = {};
+    // claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 재조회도 완료 문서를 서버에서 빼고 받는다
+    const params: Record<string, string> = { ...EXCLUDE_APPROVED_LIST_PARAMS };
     if (searchRef.current) params.search = searchRef.current;
     let newDocs: RequestDocument[] = [];
     try {
