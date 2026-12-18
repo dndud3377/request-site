@@ -479,6 +479,25 @@ class RequestDocumentListSerializer(ZoneMapMixin, DocPermFieldsMixin, serializer
         read_only_fields = ['shared_group', 'mail_completion_matched', 'layer_drift_detected',
                             'is_overseas']
 
+    # claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 문서마다 상세 JSON 을 4~5번 다시 파싱하던 것을 1번으로 줄인다
+    def to_representation(self, instance):
+        """이 문서 1건을 직렬화하는 동안만 `get_detail()` 이 처음 파싱한 결과를 재사용하게 한다.
+
+        목록 직렬화에서 구역 판정(`pause_zones` → 요청 목적 판정 3종)·`detail_summary`·
+        `map_scheduled_date` 가 각자 `get_detail()` 을 불러, 문서마다 additional_notes JSON(일반 문서
+        수십 KB)을 4~5번 다시 파싱했다. 이 경로의 호출자는 모두 읽기만 하므로 같은 dict 를 돌려줘도 된다.
+
+        ZoneMapMixin 주석대로 모델에 캐시를 남기지 않는다 — 인스턴스 속성으로 잠시 가렸다가
+        직렬화가 끝나면(예외가 나도) 지워 클래스 메서드로 되돌린다. 상세 조회(RequestDocumentSerializer)와
+        결재 액션은 이 경로를 거치지 않으므로 종전처럼 매번 파싱한다.
+        """
+        parsed_detail = instance.get_detail()
+        instance.get_detail = lambda: parsed_detail
+        try:
+            return super().to_representation(instance)
+        finally:
+            del instance.get_detail
+
     def get_designated_pl_loginid(self, obj):
         return obj.designated_pl.loginid if obj.designated_pl else None
 

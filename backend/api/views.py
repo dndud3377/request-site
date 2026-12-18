@@ -252,6 +252,31 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return RequestDocumentListSerializer
         return RequestDocumentSerializer
 
+    # 목록에서 뺄 상태를 지정하는 쿼리 파라미터 — 결재 현황·홈·목록 엑셀은 완료(approved) 문서를 쓰지 않는다.
+    EXCLUDE_STATUS_PARAM = 'exclude_status'
+
+    # claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 완료 문서를 받아 화면에서 버리던 것을 서버에서 빼고 보낸다(?exclude_status=approved)
+    def filter_queryset(self, queryset):
+        """목록 조회에 한해 `?exclude_status=<상태>` 로 그 상태의 문서를 뺀다.
+
+        결재 현황·홈 '나의 의뢰 현황'·결재 현황 목록 엑셀은 완료(approved) 문서를 받아도 화면에서
+        버린다. 완료 문서는 계속 쌓이고 문서마다 상세 JSON(additional_notes)을 읽어 직렬화하므로,
+        안 쓰는 문서를 서버에서 미리 빼 응답 시간을 줄인다. 파라미터가 없으면 종전과 같다(이력 조회 등).
+
+        상세 조회·결재 액션의 `get_object()` 도 이 메서드를 거치므로 `list` 액션에만 적용한다 —
+        그렇지 않으면 파라미터가 붙은 상세 요청에서 완료 문서가 404 가 된다.
+        """
+        queryset = super().filter_queryset(queryset)
+        if self.action != 'list':
+            return queryset
+        excluded = self.request.query_params.get(self.EXCLUDE_STATUS_PARAM)
+        if not excluded:
+            return queryset
+        valid_statuses = {value for value, _label in RequestDocument.STATUS_CHOICES}
+        if excluded not in valid_statuses:
+            raise ValidationError({self.EXCLUDE_STATUS_PARAM: f'알 수 없는 상태입니다: {excluded}'})
+        return queryset.exclude(status=excluded)
+
     @action(detail=True, methods=['post'], url_path='mark')
     def mark(self, request, pk=None):
         """이 의뢰서에 대한 내 개인 마킹(범주)을 설정하거나 해제한다.

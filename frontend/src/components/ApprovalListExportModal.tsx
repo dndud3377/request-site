@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Modal from './Modal';
 import { useToast } from './Toast';
-import { documentsAPI } from '../api/client';
+import { documentsAPI, EXCLUDE_APPROVED_LIST_PARAMS } from '../api/client';
 import { RequestDocument, PersonalMarkCategory } from '../types';
 import { OPTION_LINE } from '../pages/RequestPage/constants';
 import { EXPORT_TEAMS, ExportTeam, filterDocsForExport, exportApprovalList } from '../utils/approvalListExport';
@@ -36,7 +36,8 @@ export default function ApprovalListExportModal({
     setLoading(true);
     setError(false);
     try {
-      const r = await documentsAPI.list();
+      // claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 완료 문서는 서버에서 빼고 받는다(아래 거름은 배포 전환 구간용으로 유지)
+      const r = await documentsAPI.list(EXCLUDE_APPROVED_LIST_PARAMS);
       setSourceDocs(r.data.results.filter((d) => d.status !== EXCLUDED_LIST_STATUS));
     } catch {
       setError(true);

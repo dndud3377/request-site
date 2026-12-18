@@ -17989,3 +17989,83 @@ class TokenExpiryStatusTest(TestCase):
     def test_access_token_without_type_still_works(self):
         self.client.cookies['approval_system_token'] = _service_cookie_token('expiry_user')
         self.assertEqual(self.client.get(self.DOCS_URL).status_code, 200)
+
+
+# claude 수정 (2026-12-18): 결재 현황 로딩 속도 개선 — 완료 문서 제외 파라미터·상세 JSON 1회 파싱 검증
+class DocumentListSpeedupTest(TestCase):
+    """목록 API `?exclude_status=` 와 목록 직렬화의 상세 JSON 1회 파싱을 검증한다."""
+
+    LIST_URL = '/api/documents/'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.user = UserProfile.objects.create(loginid='speed_te_r', mail='speed@company.com', role='TE_R')
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+        notes = json.dumps({'detail': {'line': 'L1', 'request_purpose': '일반', 'map_type': 'NEW'}})
+        self.docs = {}
+        for status_value in ('approved', 'under_review', 'rejected', 'pause'):
+            doc = _make_document(self.user)
+            doc.status = status_value
+            doc.additional_notes = notes
+            doc.save()
+            ApprovalStep.objects.create(document=doc, agent='PL', round=1)
+            self.docs[status_value] = doc
+
+    def _list_ids(self, params=None):
+        res = self.client.get(self.LIST_URL, params or {})
+        self.assertEqual(res.status_code, 200)
+        return {row['id'] for row in res.json()}
+
+    def test_without_param_returns_all_statuses(self):
+        self.assertEqual(self._list_ids(), {d.id for d in self.docs.values()})
+
+    def test_exclude_approved_removes_only_approved(self):
+        ids = self._list_ids({'exclude_status': 'approved'})
+        self.assertEqual(ids, {d.id for s, d in self.docs.items() if s != 'approved'})
+
+    def test_exclude_status_combines_with_search(self):
+        self.docs['under_review'].title = '찾을문서'
+        self.docs['under_review'].save()
+        self.docs['approved'].title = '찾을문서 완료'
+        self.docs['approved'].save()
+        ids = self._list_ids({'exclude_status': 'approved', 'search': '찾을문서'})
+        self.assertEqual(ids, {self.docs['under_review'].id})
+
+    def test_unknown_status_is_rejected(self):
+        res = self.client.get(self.LIST_URL, {'exclude_status': 'done'})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn('exclude_status', res.json())
+
+    def test_detail_ignores_exclude_status(self):
+        approved = self.docs['approved']
+        res = self.client.get(f'{self.LIST_URL}{approved.id}/', {'exclude_status': 'approved'})
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()['id'], approved.id)
+
+    def test_status_filter_for_history_still_works(self):
+        self.assertEqual(self._list_ids({'status': 'approved'}), {self.docs['approved'].id})
+
+    def test_list_parses_detail_once_per_document(self):
+        original = RequestDocument.get_detail
+        calls = []
+
+        def counting(doc):
+            calls.append(doc.id)
+            return original(doc)
+
+        with patch.object(RequestDocument, 'get_detail', counting):
+            res = self.client.get(self.LIST_URL)
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(sorted(calls), sorted(d.id for d in self.docs.values()))
+        row = next(r for r in res.json() if r['id'] == self.docs['under_review'].id)
+        self.assertEqual(row['detail_summary']['line'], 'L1')
+        self.assertEqual(row['detail_summary']['map_type'], 'NEW')
+
+    def test_list_serializer_leaves_no_cache_on_instance(self):
+        from .serializers import RequestDocumentListSerializer
+        doc = RequestDocument.objects.get(pk=self.docs['under_review'].pk)
+        RequestDocumentListSerializer(doc).data
+        self.assertNotIn('get_detail', doc.__dict__)
+        doc.additional_notes = json.dumps({'detail': {'line': 'L2'}})
+        self.assertEqual(doc.get_detail()['detail']['line'], 'L2')
