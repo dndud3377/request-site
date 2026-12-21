@@ -15,6 +15,7 @@ import {
   stPastePatches, stPasteReactivatedIds,
   resolveFlowStepSeq, splitStepseq, findFlowStepOrderErrors, formatFlowStepText, sortRowsBySp,
   findAutoBorrowRowIds, titleDateFromTitle,
+  findAutoNewRowIds,
 } from './helpers';
 import {
   VS_NA, VS_TARGET, NOC_LAYER_DELETE, NOC_NEW, NOC_REGISTERED, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, MERGE_PP_PREFIXES,
@@ -1800,5 +1801,47 @@ describe('titleDateFromTitle', () => {
     expect(titleDateFromTitle('기존 제목')).toBeUndefined();
     expect(titleDateFromTitle('')).toBeUndefined();
     expect(titleDateFromTitle(undefined)).toBeUndefined();
+  });
+});
+
+// claude 수정 (2026-12-21): 제품 이름이 STEP1 제품 이름과 같은 행의 요청 기준 '신규' 자동 변경 대상 판정
+describe('findAutoNewRowIds', () => {
+  const BASE = 'PART_1000';
+  const row = (id: string, st: string, new_or_copy: string, product_name: string) => ({ id, st, new_or_copy, product_name });
+
+  it('ST O 계열이고 제품 이름이 STEP1 과 같은 차용 행만 고른다', () => {
+    const rows = [
+      row('same_o', 'O', '차용', 'PART_1000'),
+      row('same_od', 'O (D)', '차용', 'PART_1000'),
+      row('diff', 'O', '차용', 'PART_2000'),
+      row('empty_pn', 'O', '차용', ''),
+      row('already_new', 'O', '신규', 'PART_1000'),
+    ];
+    expect(findAutoNewRowIds(rows, BASE)).toEqual(['same_o', 'same_od']);
+  });
+
+  it('앞뒤 공백·대소문자는 무시하고 비교한다', () => {
+    const rows = [
+      row('spaced', 'O', '차용', '  PART_1000  '),
+      row('lower', 'O', '차용', 'part_1000'),
+      row('diff', 'O', '차용', 'part_1001'),
+    ];
+    expect(findAutoNewRowIds(rows, ' Part_1000 ')).toEqual(['spaced', 'lower']);
+  });
+
+  it('ST X·공란 행은 건드리지 않는다', () => {
+    const rows = [
+      row('x', 'X', '미진행', 'PART_1000'),
+      row('blank_st', '', '', 'PART_1000'),
+    ];
+    expect(findAutoNewRowIds(rows, BASE)).toEqual([]);
+  });
+
+  it('요청 기준이 비어 있는 ST O 행도 대상이다', () => {
+    expect(findAutoNewRowIds([row('noc_empty', 'O', '', 'PART_1000')], BASE)).toEqual(['noc_empty']);
+  });
+
+  it('STEP1 제품 이름이 비어 있으면 비교 기준이 없어 빈 목록', () => {
+    expect(findAutoNewRowIds([row('a', 'O', '차용', '')], '  ')).toEqual([]);
   });
 });

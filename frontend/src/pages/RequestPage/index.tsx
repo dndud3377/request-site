@@ -142,6 +142,7 @@ import {
   NUM_CHECK_LOWER_THRESHOLD_DEFAULT,
   NUM_CHECK_MIN_IMAGES,
   NOC_BORROW,
+  NOC_NEW,
   NOC_NOT_PROCEEDING,
   EMPTY_NP_KEYWORDS,
 } from './constants';
@@ -160,6 +161,7 @@ import {
   stPastePatches, stPasteReactivatedIds,
   isInterAutoYesProcess, isNumericValue, sortRowsBySp, isNumCheckRequired, isNumCheckImageRequired,
   findAutoBorrowRowIds,
+  findAutoNewRowIds,
   matchesNpKeyword, isNpRow, findNpKeywordRowIds,
   matchesSharedFilters, findSharedFilterRowIds,
 } from './helpers';
@@ -339,6 +341,9 @@ export default function RequestPage(): React.ReactElement {
   // claude 수정 (2026-11-12): '다음'·'상신' 때 요청 기준이 '차용'으로 자동 변경된 J/O 행 id — 그 칸을 강조한다(단계를 통과하면 비운다)
   const [autoBorrowJayerIds, setAutoBorrowJayerIds] = useState<Set<string>>(() => new Set());
   const [autoBorrowOayerIds, setAutoBorrowOayerIds] = useState<Set<string>>(() => new Set());
+  // claude 수정 (2026-12-21): '다음'·'상신' 때 요청 기준이 '신규'로 자동 변경된 J/O 행 id — '차용'과 같이 그 칸을 강조한다
+  const [autoNewJayerIds, setAutoNewJayerIds] = useState<Set<string>>(() => new Set());
+  const [autoNewOayerIds, setAutoNewOayerIds] = useState<Set<string>>(() => new Set());
   const [bbRows, setBbRows] = useState<BbTableRow[]>(isTourMode ? makeTourBbRows() : []);
   const [bbExternalData, setBbExternalData] = useState<PhotoStepOption[][]>(isTourMode ? (makeTourBbExternalData() as PhotoStepOption[][]) : []);
   // 전체 가이드 J-ayer 데모: 실제 표 위에 떠 있는 가짜 커서 + Ctrl C/V 칩
@@ -5393,25 +5398,37 @@ export default function RequestPage(): React.ReactElement {
     goToStep(target);
   };
 
-  // claude 수정 (2026-11-12): 제품 이름이 STEP1 제품 이름과 다른 J/O 행(ST O 계열)의 요청 기준을 '차용'으로 바꾸고
-  // 그 칸을 강조한 뒤 안내 토스트를 띄운다. 바꾼 행 수를 돌려준다(0 이면 아무것도 하지 않음). 가이드 투어 미리보기는 제외.
+  // claude 수정 (2026-12-21): 제품 이름이 STEP1 제품 이름과 다르면 '차용', 같으면 '신규'로 J/O 행(ST O 계열)의 요청 기준을 바꾸고
+  // 그 칸을 강조한 뒤 안내 토스트를 방향별로 띄운다. 바꾼 행 수(차용+신규)를 돌려준다(0 이면 아무것도 하지 않음). 가이드 투어 미리보기는 제외.
   const applyAutoBorrow = (table: 'jayer' | 'oayer'): number => {
     if (isTourMode) return 0;
-    const ids = findAutoBorrowRowIds(table === 'jayer' ? jayerRows : oayerRows, detail.partid_selection);
-    if (ids.length === 0) return 0;
-    const idSet = new Set(ids);
-    const toBorrow = <Row extends { id: string; new_or_copy: string }>(rows: Row[]): Row[] =>
-      rows.map((r) => (idSet.has(r.id) ? { ...r, new_or_copy: NOC_BORROW } : r));
+    const rows = table === 'jayer' ? jayerRows : oayerRows;
+    const borrowIds = findAutoBorrowRowIds(rows, detail.partid_selection);
+    const newIds = findAutoNewRowIds(rows, detail.partid_selection);
+    const total = borrowIds.length + newIds.length;
+    if (total === 0) return 0;
+    const borrowSet = new Set(borrowIds);
+    const newSet = new Set(newIds);
+    const applyNoc = <Row extends { id: string; new_or_copy: string }>(prev: Row[]): Row[] =>
+      prev.map((r) => {
+        if (borrowSet.has(r.id)) return { ...r, new_or_copy: NOC_BORROW };
+        if (newSet.has(r.id)) return { ...r, new_or_copy: NOC_NEW };
+        return r;
+      });
     if (table === 'jayer') {
-      setJayerRows(toBorrow);
-      setAutoBorrowJayerIds(idSet);
+      setJayerRows(applyNoc);
+      setAutoBorrowJayerIds(borrowSet);
+      setAutoNewJayerIds(newSet);
     } else {
-      setOayerRows(toBorrow);
-      setAutoBorrowOayerIds(idSet);
+      setOayerRows(applyNoc);
+      setAutoBorrowOayerIds(borrowSet);
+      setAutoNewOayerIds(newSet);
     }
-    flashAutoChangedRows(table, ids); // claude 수정 (2026-11-28): 바뀐 행 빨간 박스
-    addToast(t('request.toast_auto_borrow', { table: t(table === 'jayer' ? 'request.jayer' : 'request.oayer'), count: ids.length }), 'warning');
-    return ids.length;
+    flashAutoChangedRows(table, [...borrowIds, ...newIds]); // claude 수정 (2026-11-28): 바뀐 행 빨간 박스
+    const tableLabel = t(table === 'jayer' ? 'request.jayer' : 'request.oayer');
+    if (borrowIds.length > 0) addToast(t('request.toast_auto_borrow', { table: tableLabel, count: borrowIds.length }), 'warning');
+    if (newIds.length > 0) addToast(t('request.toast_auto_new', { table: tableLabel, count: newIds.length }), 'warning');
+    return total;
   };
 
   // claude 수정 (2026-11-28): '자동 미진행' 키워드와 공유 필터를 '다음'·'상신' 한 번에 함께 적용하도록 두 함수를 합침(토스트도 1개 — 사용자 결정)
@@ -5489,9 +5506,12 @@ export default function RequestPage(): React.ReactElement {
     }, ERROR_FLASH_DELAY_MS);
   };
 
+  // claude 수정 (2026-12-21): '신규' 자동 변경 강조도 함께 비운다
   const clearAutoBorrowHighlight = () => {
     setAutoBorrowJayerIds(new Set());
     setAutoBorrowOayerIds(new Set());
+    setAutoNewJayerIds(new Set());
+    setAutoNewOayerIds(new Set());
   };
 
   // claude 수정 (2026-12-01): 활성 O-ayer 행 중 SD 에 TBV/TLV 가 있는가(비고 입력칸 표시 조건 — Step3 과 같은 판정)
@@ -6215,6 +6235,7 @@ export default function RequestPage(): React.ReactElement {
           handleJayerChange={handleJayerChange}
           cellSel={jayerCellSel}
           autoBorrowRowIds={autoBorrowJayerIds}
+          autoNewRowIds={autoNewJayerIds}
           autoChangeFlashRowIds={autoChangeFlashIds.jayer}
           npLockedRowIds={new Set(jayerRows.filter((r) => isNpLocked('jayer', r)).map((r) => r.id))}
           sharedFilterLockedRowIds={new Set(jayerRows.filter((r) => isSharedFilterLocked('jayer', r)).map((r) => r.id))}
@@ -6255,6 +6276,7 @@ export default function RequestPage(): React.ReactElement {
           handleOayerChange={handleOayerChange}
           cellSel={oayerCellSel}
           autoBorrowRowIds={autoBorrowOayerIds}
+          autoNewRowIds={autoNewOayerIds}
           autoChangeFlashRowIds={autoChangeFlashIds.oayer}
           npLockedRowIds={new Set(oayerRows.filter((r) => isNpLocked('oayer', r)).map((r) => r.id))}
           sharedFilterLockedRowIds={new Set(oayerRows.filter((r) => isSharedFilterLocked('oayer', r)).map((r) => r.id))}

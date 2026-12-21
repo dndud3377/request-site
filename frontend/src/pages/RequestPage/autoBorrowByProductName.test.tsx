@@ -363,3 +363,76 @@ describe("J/O 제품 이름 ≠ STEP1 제품 이름 → 요청 기준 '차용' �
     expect(toastsOf('warning')).not.toContain("'차용'으로 변경했습니다");
   });
 });
+
+// claude 수정 (2026-12-21): 반대 방향 — 제품 이름이 STEP1 과 같은데 요청 기준이 '차용'이면 '신규'로 자동 변경
+describe("J/O 제품 이름 = STEP1 제품 이름 → 요청 기준 '신규' 자동 변경", () => {
+  // j1: STEP1 과 같은 제품 이름(대소문자·공백만 다름)인데 '차용' → '신규' 대상. j2: 다른 제품 이름 '신규' → '차용' 대상.
+  const docWith = (jayerRows: typeof J_ROWS) => ({
+    ...makeDoc(),
+    additional_notes: JSON.stringify({
+      detail: { ...fixtureDetail, request_purpose: '신규' },
+      jayerRows,
+      oayerRows: O_ROWS.map((r) => (r.id === 'o2' ? { ...r, product_name: 'PART_1000' } : r)),
+      bbRows: BB_ROWS,
+      history: [],
+    }),
+  });
+
+  beforeEach(() => {
+    mockState.doc = docWith(J_ROWS.map((r) => (r.id === 'j1' ? { ...r, new_or_copy: '차용' } : r)));
+    mockState.optionsFor = optionsFor;
+    mockState.captured = null;
+    localStorage.clear();
+  });
+
+  it("STEP3 첫 '다음'에서 같은 제품 이름 행은 '신규', 다른 제품 이름 행은 '차용'으로 바꾸고 각각 강조·토스트한 뒤 머문다", async () => {
+    const { container } = await renderAtStep(J_TABLE);
+    await clickButton('다음');
+
+    expect(container.querySelector(O_TABLE)).toBeNull();
+    const j1 = rowOf(container, J_TABLE, 'SP01');
+    const j2 = rowOf(container, J_TABLE, 'SP02');
+    expect(nocInputOf(j1).value).toBe('신규');
+    expect(nocInputOf(j2).value).toBe('차용');
+    expect(nocTdOf(j1).getAttribute('data-auto-new')).toBe('true');
+    expect(nocTdOf(j1).getAttribute('data-auto-borrow')).toBeNull();
+    expect(nocTdOf(j2).getAttribute('data-auto-borrow')).toBe('true');
+    expect(nocTdOf(j2).getAttribute('data-auto-new')).toBeNull();
+    expect(j1.classList.contains('row-auto-change-flash')).toBe(true);
+    expect(toastsOf('warning')).toContain("요청 기준을 '신규'로 변경했습니다");
+    expect(toastsOf('warning')).toContain("요청 기준을 '차용'으로 변경했습니다");
+
+    await clickButton('다음');
+    expect(container.querySelector(O_TABLE)).not.toBeNull();
+    const saved = await saveDraftAndCapture();
+    expect(saved.jayerRows.map((r) => [r.id, r.new_or_copy])).toEqual([['j1', '신규'], ['j2', '차용'], ['j3', '미진행']]);
+  });
+
+  it("'차용'으로 되돌리면 강조가 사라지고, 다음 '다음'에서 다시 '신규'로 바뀐다", async () => {
+    mockState.doc = docWith(J_ROWS.map((r) => (r.id === 'j1' ? { ...r, new_or_copy: '차용' } : r.id === 'j2' ? { ...r, product_name: 'PART_1000' } : r)));
+    const { container } = await renderAtStep(J_TABLE);
+    await clickButton('다음');
+    expect(toastsOf('warning')).not.toContain("'차용'으로 변경했습니다");
+    await setValue(nocInputOf(rowOf(container, J_TABLE, 'SP01')), '차용');
+    expect(nocTdOf(rowOf(container, J_TABLE, 'SP01')).getAttribute('data-auto-new')).toBeNull();
+
+    await clickButton('다음');
+    expect(container.querySelector(O_TABLE)).toBeNull();
+    expect(nocInputOf(rowOf(container, J_TABLE, 'SP01')).value).toBe('신규');
+    expect(nocTdOf(rowOf(container, J_TABLE, 'SP01')).getAttribute('data-auto-new')).toBe('true');
+  });
+
+  it("STEP4 도 같다 — O 행의 '차용'을 '신규'로 바꾸고 머문다", async () => {
+    mockState.doc = docWith(J_ROWS.map((r) => (r.id === 'j2' ? { ...r, product_name: 'PART_1000' } : r)));
+    const parsed = JSON.parse((mockState.doc as { additional_notes: string }).additional_notes);
+    parsed.oayerRows = parsed.oayerRows.map((r: { id: string }) => (r.id === 'o1' ? { ...r, new_or_copy: '차용' } : r));
+    (mockState.doc as { additional_notes: string }).additional_notes = JSON.stringify(parsed);
+    const { container } = await renderAtStep(O_TABLE);
+    await clickButton('다음');
+    expect(container.querySelector(O_TABLE)).not.toBeNull();
+    const o1 = rowOf(container, O_TABLE, 'SP01');
+    expect(nocInputOf(o1).value).toBe('신규');
+    expect(nocTdOf(o1).getAttribute('data-auto-new')).toBe('true');
+    expect(toastsOf('warning')).toContain("요청 기준을 '신규'로 변경했습니다");
+  });
+});
