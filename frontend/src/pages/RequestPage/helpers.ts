@@ -365,6 +365,27 @@ export const findAutoBorrowRowIds = (
     .map((r) => r.id);
 };
 
+// claude 수정 (2026-12-21): 같은 제품인데 요청 기준을 '차용'으로 잘못 둔 채 상신하는 경우가 많아, '다음'·'상신' 때 '신규'로 자동 변경한다.
+/**
+ * 요청 기준을 '신규'로 자동 변경할 행 id 목록 (J/O-ayer 공용) — findAutoBorrowRowIds 의 반대 방향.
+ * ST 가 O 계열이고, 제품 이름이 비어 있지 않으며 STEP1 제품 이름(baseProductName)과 같고(앞뒤 공백·대소문자 무시),
+ * 요청 기준이 아직 '신규'가 아닌 행('차용'·빈 칸). ST X·공란 행, 제품 이름이 비었거나 STEP1 과 다른 행은 건드리지 않는다.
+ * STEP1 제품 이름이 비어 있으면 비교 기준이 없으므로 빈 목록.
+ */
+export const findAutoNewRowIds = (
+  rows: { id: string; st: string; new_or_copy: string; product_name: string }[],
+  baseProductName: string,
+): string[] => {
+  const base = (baseProductName ?? '').trim().toLowerCase();
+  if (!base) return [];
+  return rows
+    .filter((r) => {
+      const pn = (r.product_name ?? '').trim().toLowerCase();
+      return isStO(r.st) && pn === base && r.new_or_copy !== NOC_NEW;
+    })
+    .map((r) => r.id);
+};
+
 // claude 수정 (2026-11-16): J/O-ayer '자동 미진행' 키워드 판정 — 백엔드 RequestDocument.matches_np_keyword·is_np_row 와 같은 규칙
 /** SD 또는 PP 가 그 표의 '자동 미진행' 키워드 중 하나를 포함하는가(대소문자 무관·부분 일치). 키워드가 없으면 false. */
 export const matchesNpKeyword = (row: { sd: string; pp: string }, words: NpKeywordSet): boolean => {
