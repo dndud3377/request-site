@@ -1937,6 +1937,33 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 
 처리 중 `processing`으로 버튼 비활성화(더블클릭 방지), 결과는 토스트로 안내, 실패 시 `common.process_error`.
 
+### 3.6.1 사유 입력 창 '내 문구' (2026-12-21)
+
+자주 쓰는 사유 문장을 **사용자별로** 저장해 두고 드롭다운에서 골라 넣는 기능. 팀·전체 공유는 없다(사용자 결정).
+
+- **붙는 곳 4개** — 모두 `ApprovalPage.tsx`(홈 '나의 의뢰 현황'도 같은 창을 쓴다):
+  합의 의견 창(`agree`) · 반려 의견 창(`reject`) — PL·SA·R·RV·P·PV·J·O·E·EV·RA·PA·MASTER 대신 처리 모두 같은 창,
+  중단 요청 창(`pause`), 철회 창(`withdraw`, 임시저장 문서 철회처럼 사유 칸이 없으면 없음).
+  **위치마다 목록이 따로**다(합의 창에는 합의 문구만, 반려 창에는 반려 문구만).
+- **화면**: 사유 칸 바로 위에 `📝 내 문구 (개수) ▾` 드롭다운과 `＋ 지금 문구 저장` 버튼.
+  - 저장 = 지금 칸의 글(앞뒤 공백 제거)을 그대로 저장. 이름은 받지 않고 문구 자체가 목록에 보인다. 칸이 비었거나,
+    같은 문구가 이미 있거나, 20개가 찼거나, 500자를 넘으면 버튼이 꺼지고 옆에 이유가 보인다(빈 칸은 툴팁).
+  - 선택 = 칸이 비어 있으면 그대로 넣고, 글이 있으면 **줄을 바꿔 뒤에 이어 붙인다**(덮어쓰지 않음, `appendPhrase`).
+  - 삭제 = 드롭다운 각 문구 옆 🗑 → 그 줄이 '이 문구를 삭제할까요? [삭제][취소]'로 바뀌어 한 번 확인. 수정 기능은 없다(지우고 다시 저장).
+  - 미리보기·변수 자동 채움 없음(사용자 결정). 목록은 저장한 순서(id 순).
+  - 불러오기 상태: loading / error(다시 시도) / empty 를 드롭다운 안에서 보인다. 둘러보기(`embed=tour`)에서는 숨기고 API 를 부르지 않는다.
+  - 모달 본문이 스크롤 영역이라 드롭다운은 화면 기준(`position: fixed`, z-index 3100 — 최상위 모달 3000 위)으로 띄우고,
+    바깥 클릭·Esc·스크롤·창 크기 변경 시 닫는다.
+- **결재 데이터는 바뀌지 않는다**: 문구는 칸에 글자를 넣는 도구일 뿐이고, 합의·반려·중단·철회 API 와 저장 값
+  (`ApprovalStep.comment`, `PauseRequest`/`WithdrawRequest` 사유)은 종전 그대로다.
+- **데이터/API**: 모델 `CommentPhrase`(user, context ∈ agree/reject/pause/withdraw, text, created_at, 마이그레이션 `0074_commentphrase`).
+  `GET /api/comment-phrases/?context=…`(본인 것만, 모르는 context 400) · `POST`(`{context, text}`, 소유자는 서버가 정함) ·
+  `DELETE /api/comment-phrases/{id}/`(남의 것 404). 수정(PATCH/PUT) 없음.
+  제한: 위치별 1인당 20개(`MAX_PER_CONTEXT`), 문구 500자(`TEXT_MAX_LENGTH`), 같은 위치 안 중복 불가 — 프론트
+  `COMMENT_PHRASE_MAX`/`COMMENT_PHRASE_TEXT_MAX` 와 함께 맞춘다.
+- **코드**: `components/CommentPhrasePicker.tsx`(+ `.test.tsx`), `api/client.ts` `commentPhrasesAPI`, i18n `approval.phrase_*`,
+  백엔드 `CommentPhraseViewSet`·`CommentPhraseSerializer`, 테스트 `CommentPhraseApiTest` 9건.
+
 ### 3.7 결재 가능 판정 (`ApprovalFlow.tsx`)
 - `canUserAgree`: MASTER 항상 / PL은 자기 PL단계 assignee일 때 / 나머지(R·RV·P·PV·J·O·E·EV·RA)는 assignee 본인(R은 지정, J·O·E·P는 검토중 선점, RV·PV·EV·RA는 지정으로 배정됨).
   단, RV/PV/EV는 각각 담당자(R/P/E) 합의 후에만 실제 처리 가능(프론트는 `ApprovalPage.tsx` 호출부에서 `mainStepApproved` 게이트로 actable 대상에서 제외).
