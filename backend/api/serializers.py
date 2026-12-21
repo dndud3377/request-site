@@ -7,7 +7,7 @@ from .models import (
     RequestDocument, ApprovalStep, VOC, VocComment, Line, AdminNotice, VocHistory, Guide, UserGroup, AddressBook,
     ProcessDesignRuleOverride, DocumentDesignRuleOverride, DocumentReviewItem, DocumentReviewItemReviewer,
     RejectionSnapshot, ADDRESS_BOOK_MAIL_DOMAIN, LayerFilterSet, PersonalMarkCategory, RoundSubmission,
-    MapSchedule, PersonalFilterPreset, WithdrawSnapshot, PersonalLayerFilter,
+    MapSchedule, PersonalFilterPreset, WithdrawSnapshot, PersonalLayerFilter, CommentPhrase,
 )
 from . import doc_permissions
 from .pop3_mail import TARGET_STATUSES as MAP_BADGE_TARGET_STATUSES
@@ -1012,6 +1012,34 @@ class PersonalFilterPresetSerializer(serializers.ModelSerializer):
         last = PersonalFilterPreset.objects.filter(user=owner).aggregate(m=Max('order'))['m']
         validated_data['user'] = owner
         validated_data['order'] = 0 if last is None else last + 1
+        return super().create(validated_data)
+
+
+# claude 수정 (2026-12-21): 사유 입력 창 '내 문구' — 본인 것만, 위치(context)별 개수·길이·중복 제한
+class CommentPhraseSerializer(serializers.ModelSerializer):
+    """내 문구 한 건. 소유자는 서버가 정하고, 만든 뒤에는 바꾸지 않는다(조회·생성·삭제만)."""
+
+    text = serializers.CharField(max_length=CommentPhrase.TEXT_MAX_LENGTH, trim_whitespace=True)
+
+    class Meta:
+        model = CommentPhrase
+        fields = ['id', 'context', 'text']
+
+    def _owner(self):
+        return self.context['request'].user
+
+    def validate(self, attrs):
+        owner = self._owner()
+        mine = CommentPhrase.objects.filter(user=owner, context=attrs['context'])
+        if mine.filter(text=attrs['text']).exists():
+            raise serializers.ValidationError({'text': '같은 문구가 이미 저장되어 있습니다.'})
+        if mine.count() >= CommentPhrase.MAX_PER_CONTEXT:
+            raise serializers.ValidationError(
+                f'내 문구는 위치마다 최대 {CommentPhrase.MAX_PER_CONTEXT}개까지 저장할 수 있습니다.')
+        return attrs
+
+    def create(self, validated_data):
+        validated_data['user'] = self._owner()
         return super().create(validated_data)
 
 
