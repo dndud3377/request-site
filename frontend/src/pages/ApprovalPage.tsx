@@ -23,7 +23,7 @@ import {
   sanitizePresetValues, isPresetActive, hasAnyPresetFilter, buildPresetSummary,
 } from '../components/FilterPresetModals';
 import RouteChangeModal from '../components/RouteChangeModal';
-import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, UserGroup, ReviewItem, LayerFilterSet, LayerFilterPreview, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor } from '../types';
+import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, UserGroup, ReviewItem, LayerFilterSet, LayerFilterPreview, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor, MASTER_EDIT_STATUSES } from '../types';
 import { formatDate, formatTime } from '../utils/date';
 import ExportAllButton from '../components/ExportAllButton';
 import FilterManageModal from './RequestPage/components/FilterManageModal';
@@ -2138,6 +2138,12 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     navigate('/request', { state: { editDocId: doc.id } });
   };
 
+  // claude 수정 (2026-12-21): MASTER 결재 유지 수정 — 편집 화면을 'MASTER 수정 모드'로 연다(상신·재개 없이 내용만 저장)
+  const handleMasterEditNav = (doc: RequestDocument) => {
+    setModalOpen(false);
+    navigate('/request', { state: { editDocId: doc.id, masterEdit: true } });
+  };
+
   const isPL = isPlRole(currentUser.role);
   const isMaster = currentUser.role === 'MASTER';
   const isNone = currentUser.role === 'NONE';
@@ -3619,6 +3625,12 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
               {selected && selected.can_resume && (
                 <button className="btn btn-primary" onClick={() => handleResumeNav(selected)} disabled={processing}>
                   {t('approval.resume_edit')}
+                </button>
+              )}
+              {/* claude 수정 (2026-12-21): MASTER 결재 유지 수정 — 진행 중·중단 문서, 철회 요청 확인 대기 중이면 숨김(서버도 400) */}
+              {selected && isMaster && !isTourMode && !wr && MASTER_EDIT_STATUSES.includes(selected.status) && (
+                <button className="btn btn-secondary" onClick={() => handleMasterEditNav(selected)} disabled={processing}>
+                  {t('approval.master_edit')}
                 </button>
               )}
               {/* claude 수정 (2026-11-09): 철회 요청 확인 대기 중에는 수정/재상신 숨김(서버도 400), 반려 문서 철회 버튼 노출 */}
