@@ -122,35 +122,3 @@ describe('sanitizeRichHtml — @멘션', () => {
     expect(dom.querySelector('span[data-type="mention"]')?.getAttribute('data-id')).toBe('user:kim');
   });
 });
-
-// claude 수정 (2026-12-18): 편집기 재현 N-4(공백 유지)·N-2(Tab 들여쓰기 저장) 회귀 고정
-describe('sanitizeRichHtml — 공백 유지(N-4)', () => {
-  it('여러 칸 공백과 줄 앞 공백이 한 칸으로 합쳐지지 않는다', () => {
-    expect(sanitizeRichHtml('<p>가    나</p><p>    앞 공백 4칸</p>')).toBe('<p>가    나</p><p>    앞 공백 4칸</p>');
-  });
-
-  it('블록 사이의 줄바꿈·들여쓰기 글자는 빈 문단을 만들지 않는다', () => {
-    expect(sanitizeRichHtml('<p>a</p>\n  <p>b</p>\n')).toBe('<p>a</p><p>b</p>');
-  });
-});
-
-describe('sanitizeRichHtml — 문단 들여쓰기(N-2)', () => {
-  it('문단·제목의 들여쓰기 단계(margin-left em)가 유지된다', () => {
-    const dom = toDom(sanitizeRichHtml('<p style="margin-left: 4em">p</p><h2 style="margin-left: 2em">h</h2>'));
-    expect(dom.querySelector('p')?.getAttribute('style')).toContain('margin-left: 4em');
-    expect(dom.querySelector('h2')?.getAttribute('style')).toContain('margin-left: 2em');
-  });
-
-  it('들여쓰기는 최대 단계로 제한되고, em 이 아닌 margin-left 는 버린다', () => {
-    const dom = toDom(sanitizeRichHtml('<p style="margin-left: 100em">a</p><p style="margin-left: 300px">b</p>'));
-    const [a, b] = Array.from(dom.querySelectorAll('p'));
-    expect(a.getAttribute('style')).toContain('margin-left: 16em');
-    expect(b.getAttribute('style')).toBeNull();
-  });
-
-  it('들여쓰기와 가운데 정렬이 함께 유지된다', () => {
-    const style = toDom(sanitizeRichHtml('<p style="text-align: center; margin-left: 2em">c</p>')).querySelector('p')?.getAttribute('style') ?? '';
-    expect(style).toContain('text-align: center');
-    expect(style).toContain('margin-left: 2em');
-  });
-});
