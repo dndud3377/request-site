@@ -11818,7 +11818,8 @@ class LayerDriftAutoRejectTest(TestCase):
             areaname='A1', eqptype='PMAINF', layerid=layerid, updated='U1',
         )
 
-    def _doc(self, jayer_rows, status='under_review', zone=3, purpose=''):
+    # claude 수정 (2026-12-21): O 표 행을 넣는 테스트를 위해 oayer_rows 인자 추가(기본은 종전대로 빈 표)
+    def _doc(self, jayer_rows, status='under_review', zone=3, purpose='', oayer_rows=None):
         """결재 중 문서를 만든다. zone 은 현재 회차가 진행 중인 구역(일반 경로 기준), purpose 는 request_purpose.
 
         1: PL 대기 / 2: PL 합의 + R 대기 / 3(기본): PL·R 합의 + RA 대기(self.zone3_step).
@@ -11830,7 +11831,7 @@ class LayerDriftAutoRejectTest(TestCase):
             requester_department='d', product_name='p', status=status, designated_pl=self.pl,
             additional_notes=self._json.dumps({
                 'detail': {'line': 'line1', 'process_id': 'P1', 'request_purpose': purpose},
-                'jayerRows': jayer_rows, 'oayerRows': [],
+                'jayerRows': jayer_rows, 'oayerRows': oayer_rows or [],
             }),
         )
         ApprovalStep.objects.create(document=doc, agent='PL', action='pending' if zone == 1 else 'approved',
@@ -12603,6 +12604,169 @@ class LayerDriftAutoRejectTest(TestCase):
         self.zone3_step.refresh_from_db()
         self.assertIn('STEP S2', self.zone3_step.comment)
         self.assertNotIn('STEP S1', self.zone3_step.comment)
+
+    # ----- 미진행 행이라도 같은 표에 같은 layerid 의 ST O 행이 있으면 비교 대상 -----
+    # claude 수정 (2026-12-21): 같은 Layer 가 ST O 로 진행되면 미진행 행도 변경 감지(배지·자동 반려)하는지 검증
+
+    def _row(self, noc, st, **kwargs):
+        return {**self._saved(**kwargs), 'new_or_copy': noc, 'st': st}
+
+    def _master_ovl(self, stepseq='S1', recipeid='R1', layerid='L1', descript='D1'):
+        from .models import PhotoStepS1Ov
+        return PhotoStepS1Ov.objects.create(
+            processid='P1', stepseq=stepseq, descript=descript, recipeid=recipeid,
+            areaname='A1', eqptype='POVLAY', layerid=layerid, updated='U1',
+        )
+
+    def test_not_proceeding_row_with_same_layer_st_o_row_rejects(self):
+        """미진행 행과 같은 layerid 의 ST O 행이 같은 표에 있으면 미진행 행의 recipeid 변경으로 반려된다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master(stepseq='S2', recipeid='R2', layerid='L1')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1'),
+            self._row('신규', 'O', sp='S2', pp='R2', layerid='L1'),
+        ])
+        self._cycle()
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertTrue(doc.layer_drift_detected)
+
+        self._cycle()
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+        self.zone3_step.refresh_from_db()
+        self.assertIn('STEP S1', self.zone3_step.comment)
+
+    def test_not_proceeding_row_with_same_layer_st_o_row_removed_from_master_rejects(self):
+        """그런 미진행 행의 stepseq 가 마스터에서 사라지면 '행 삭제'로 반려된다."""
+        self._master(stepseq='S2', layerid='L1')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', layerid='L1'),
+            self._row('신규', 'O', sp='S2', layerid='L1'),
+        ])
+        self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+        self.zone3_step.refresh_from_db()
+        self.assertIn('STEP S1 삭제', self.zone3_step.comment)
+
+    def test_not_proceeding_row_with_same_layer_st_o_row_sd_change_is_badge_only(self):
+        """그런 미진행 행도 일반 행과 같다 — descript 만 바뀌면 배지만 뜨고 반려하지 않는다."""
+        self._master(stepseq='S1', descript='DNEW', layerid='L1')
+        self._master(stepseq='S2', layerid='L1')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', sd='DOLD', layerid='L1'),
+            self._row('신규', 'O', sp='S2', layerid='L1'),
+        ])
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertTrue(doc.layer_drift_detected)
+
+    def test_not_proceeding_row_with_same_layer_st_o_d_row_rejects(self):
+        """ST 'O (D)' 도 O 계열이다 — 같은 layerid 의 'O (D)' 행이 있으면 미진행 행 변경으로 반려된다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master(stepseq='S2', layerid='L1')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1'),
+            self._row('신규', 'O (D)', sp='S2', layerid='L1'),
+        ])
+        self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+
+    def test_not_proceeding_row_layerid_compared_after_strip(self):
+        """layerid 는 앞뒤 공백을 빼고 비교한다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master(stepseq='S2', layerid='L1')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid=' L1 '),
+            self._row('신규', 'O', sp='S2', layerid='L1'),
+        ])
+        self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+
+    def test_not_proceeding_row_with_same_layer_only_x_rows_is_ignored(self):
+        """같은 layerid 행이 있어도 ST 가 O 가 아니면(X·기등록, X·미진행) 계속 비교에서 빠진다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master(stepseq='S2', layerid='L1')
+        self._master(stepseq='S3', layerid='L1')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1'),
+            self._row('기등록', 'X', sp='S2', layerid='L1'),
+            self._row('미진행', 'X', sp='S3', layerid='L1'),
+        ])
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertFalse(doc.layer_drift_detected)
+
+    def test_not_proceeding_row_with_st_o_row_on_other_layer_is_ignored(self):
+        """ST O 행이 있어도 layerid 가 다르면 미진행 행은 계속 비교에서 빠진다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master(stepseq='S2', layerid='L2')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1'),
+            self._row('신규', 'O', sp='S2', layerid='L2'),
+        ])
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertFalse(doc.layer_drift_detected)
+
+    def test_not_proceeding_row_with_same_layer_st_o_row_only_in_other_table_is_ignored(self):
+        """같은 layerid 의 ST O 행이 반대편 표(O)에만 있으면 J 표의 미진행 행은 계속 비교에서 빠진다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master_ovl(stepseq='S2', layerid='L1')
+        doc = self._doc(
+            [self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1')],
+            oayer_rows=[self._row('신규', 'O', sp='S2', layerid='L1')],
+        )
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertFalse(doc.layer_drift_detected)
+
+    def test_not_proceeding_row_with_empty_layerid_is_ignored(self):
+        """layerid 가 빈 미진행 행은 layerid 가 빈 ST O 행이 있어도 계속 비교에서 빠진다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='')
+        self._master(stepseq='S2', layerid='')
+        doc = self._doc([
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid=''),
+            self._row('신규', 'O', sp='S2', layerid=''),
+        ])
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertFalse(doc.layer_drift_detected)
+
+    def test_layer_delete_row_with_same_layer_st_o_row_is_still_ignored(self):
+        """layer삭제 행은 같은 layerid 의 ST O 행이 있어도 계속 비교에서 빠진다."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master(stepseq='S2', layerid='L1')
+        doc = self._doc([
+            self._row('layer삭제', 'X', sp='S1', pp='ROLD', layerid='L1'),
+            self._row('신규', 'O', sp='S2', layerid='L1'),
+        ])
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertFalse(doc.layer_drift_detected)
+
+    def test_oayer_not_proceeding_row_with_same_layer_st_o_row_rejects(self):
+        """O 표도 같은 규칙이다 — O 표 안에 같은 layerid 의 ST O 행이 있으면 미진행 행 변경으로 반려된다."""
+        self._master_ovl(stepseq='S1', recipeid='RNEW', layerid='L1')
+        self._master_ovl(stepseq='S2', layerid='L1')
+        doc = self._doc([], oayer_rows=[
+            self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1'),
+            self._row('신규', 'O', sp='S2', layerid='L1'),
+        ])
+        self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+        self.zone3_step.refresh_from_db()
+        self.assertIn('O-layer STEP S1', self.zone3_step.comment)
 
     # ----- stepseq 끝 문구(DRIFT_IGNORED_STEPSEQ_SUFFIXES) 제외 -----
     # claude 수정 (2026-10-22): stepseq 가 지정 문구로 끝나면 값 변경·삭제·신규 추가 모두 무시하는지 검증
