@@ -1473,6 +1473,17 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
   - 공정 탭 '적용된 Map Option' 회차(서버 `applied_map_option_snapshots`)는 서버 회차 기준이라 영향이 없다.
 - **주의**: 결재 경로를 정하는 값을 바꿔도 결재선은 그대로다(사용자 결정 ④). MASTER 가 편집하는 동안 다른 사람이 Validation System·Partial Shot 을
   전용 API 로 바꾸면 MASTER 저장이 화면에 불러온 값으로 덮어쓴다(편집 화면 공통 — 동시 편집 잠금 없음).
+- **MASTER 수정 뒤 반려 → 재상신 (2026-12-21 확인 · 사용자 결정: 지금대로 둔다)**:
+  - R 생략(Case T, `_should_skip_r_stage`)·O 생략(Case U, `_should_skip_o_stage`)은 **반려 스냅샷 ↔ 재상신 내용**을 비교한다.
+    MASTER 수정은 반려 전에 저장돼 반려 스냅샷에 이미 들어 있으므로, 내용 그대로 재상신하면 MASTER 가 바꾼 MAP 정보·J-ayer·O-ayer 를
+    **R·O 가 다시 보지 않고 생략된다** — MASTER 수정을 합의된 내용으로 본다는 결정(①)과 같은 방향이다.
+    (대조: 의뢰자가 반려 **뒤** 같은 값을 바꾸면 종전대로 R·O 가 다시 생긴다 — `OSkipStageIntegrationTest.test_oayer_change_recreates_o` 등.)
+  - 실행 확인(상신 → PL → R → O 합의 → MASTER PATCH → P 반려 → 내용 그대로 재상신 → PL 합의): 수정 없음·MAP 정보(`map_value_x`)·
+    O-ayer(`st`)·J-ayer(`pp`) 수정 네 경우 모두 2회차 단계가 PL·P·J(R·RS·O 없음)로 같았다.
+  - 변경 이력: 재상신 때 MASTER 수정본이 표시 없는 스냅샷으로 쌓여 `1차 제출 → 1차 제출 (MASTER 수정: 이름) → 현재` 가 되고,
+    2회차 진행 중 화면의 강조 기준은 MASTER 수정본이다 — 2회차에는 의뢰자가 반려 뒤 고친 값만 강조되고 MASTER 가 바꾼 값은 '이력 확인'에서 본다.
+  - R 합의 뒤 MAP 정보 잠금은 저장본(MASTER 수정본) 기준이라 의뢰자는 MASTER 값 그대로 재상신할 수 있고 이전 값으로 되돌리지는 못한다(코드 확인, 실행 확인 안 함).
+  - 중단 → 재개 경로(O 생략이 중단 확정 스냅샷 기준)는 확인하지 않았다.
 - 테스트: `frontend/src/pages/RequestPage/masterEditSave.test.tsx`(4), `frontend/src/pages/ApprovalPage.masterEdit.test.tsx`(5),
   `frontend/src/utils/historyRounds.test.ts`(6), `RequestPage/helpers.test.ts::titleDateFromTitle`(2).
 
