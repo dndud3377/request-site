@@ -41,7 +41,7 @@ from .models import (
     MapName, AddressBook, ProcessDesignRuleOverride, DocumentDesignRuleOverride,
     DocumentReviewItem, DocumentReviewItemReviewer, RejectionSnapshot, LayerFilterSet,
     PersonalMarkCategory, PersonalDocumentMark, RoundSubmission, PersonalFilterPreset,
-    WithdrawSnapshot, VocMention, PersonalLayerFilter,
+    WithdrawSnapshot, VocMention, PersonalLayerFilter, CommentPhrase,
 )
 from .utils import LINE_TO_LINEID_MAP, resolve_employee_by_loginid, compute_map_table_cc_status
 from .search_filters import AdiCdTargetSearchFilter
@@ -64,6 +64,7 @@ from .serializers import (
     ProcessDesignRuleOverrideSerializer, DocumentDesignRuleOverrideSerializer,
     RejectionSnapshotSerializer, LayerFilterSetSerializer, PersonalMarkCategorySerializer,
     PersonalFilterPresetSerializer, WithdrawSnapshotSerializer, PersonalLayerFilterSerializer,
+    CommentPhraseSerializer,
 )
 import os
 import uuid
@@ -4536,6 +4537,34 @@ class PersonalFilterPresetViewSet(viewsets.ModelViewSet):
                     preset.order = order
                     preset.save(update_fields=['order'])
         return Response(self.get_serializer(self.get_queryset(), many=True).data)
+
+
+# claude 수정 (2026-12-21): 사유 입력 창 '내 문구' 조회·저장·삭제 — 나만의 필터와 같은 본인 전용 방식
+class CommentPhraseViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.DestroyModelMixin,
+                           viewsets.GenericViewSet):
+    """내 문구. 항상 요청한 사용자 것만 다루며(남의 것은 404), 목록은 ?context= 로 좁힌다. 수정은 없다."""
+    serializer_class = CommentPhraseSerializer
+    permission_classes = [IsAuthenticatedInProd]
+    pagination_class = None
+
+    def get_queryset(self):
+        user = self.request.user
+        if not getattr(user, 'is_authenticated', False):
+            return CommentPhrase.objects.none()
+        qs = CommentPhrase.objects.filter(user=user)
+        if self.action == 'list':
+            context = self.request.query_params.get('context')
+            if context:
+                if context not in dict(CommentPhrase.CONTEXT_CHOICES):
+                    raise ValidationError({'context': '알 수 없는 위치입니다.'})
+                qs = qs.filter(context=context)
+        return qs
+
+    def perform_create(self, serializer):
+        # 개발 모드는 IsAuthenticatedInProd 가 비인증 요청도 통과시키므로 여기서 막는다(나만의 필터와 동일).
+        if not getattr(self.request.user, 'is_authenticated', False):
+            raise NotAuthenticated()
+        serializer.save()
 
 
 # claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터 서버 저장(종전 localStorage) — 본인 것만 다룬다
