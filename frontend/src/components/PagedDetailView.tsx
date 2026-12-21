@@ -11,6 +11,7 @@ import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
 import { hasRichNoteContent, isRichHtml, richNoteToText } from '../utils/richNote';
 import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionScope, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
 import { buildAdiCdTargets } from '../utils/approvalTable';
+import { diffBaseSnapshot, historyRoundLabels } from '../utils/historyRounds';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
   VALIDATION_CELL_COLOR, VS_TARGET, VS_NONTARGET, VS_NA, isMapDeleteEditType, isOverlayOnlyPurpose, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
@@ -1872,7 +1873,10 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   const psChangedBy = detail.partial_shot_changed_by;
   const psChangedAt = (detail.partial_shot_changed_at ?? '').slice(0, 16).replace('T', ' ');
 
-  const prevSnap = history.length > 0 ? history[history.length - 1] : null;
+  // claude 수정 (2026-12-21): 비교 기준은 직전 회차 — MASTER 수정 스냅샷(같은 회차)은 건너뛴다(diffBaseSnapshot)
+  const prevSnap = diffBaseSnapshot(history);
+  // claude 수정 (2026-12-21): 회차 이름 — MASTER 수정 뒤 내용은 회차 번호를 늘리지 않고 'N차 제출 (MASTER 수정: 이름)'
+  const historyLabels = historyRoundLabels(history, t);
 
   // 회차 축 — 1차~직전 회차 + 현재. 이력 조회의 모든 이력 UI 가 이 배열 하나를 공유한다.
   // (결재 경로 섹션의 `rounds`(회차 번호 배열)와 다른 값이라 이름을 구분한다.)
@@ -1880,7 +1884,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   const extra = toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_CURRENT_ID_PREFIX);
   const roundSnaps: RoundSnapshot[] = [
     ...history.map((snap, i) => ({
-      label: roundLabel(t, i),
+      label: historyLabels.labels[i],
       timestamp: snap.timestamp,
       detail: snap.detail ?? {},
       jayerRows: snap.jayerRows ?? [],
@@ -1889,7 +1893,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
       extraRows: toExtraLayerRows(snap.extraRows, `${EXTRA_ROUND_ID_PREFIX}${i}`),
       extraTracked: Array.isArray(snap.extraRows),
     })),
-    { label: currentRoundLabel(t), timestamp: null, detail, jayerRows: jayer, oayerRows: oayer, bbRows: bb, extraRows: extra, extraTracked: true },
+    { label: historyLabels.current, timestamp: null, detail, jayerRows: jayer, oayerRows: oayer, bbRows: bb, extraRows: extra, extraTracked: true },
   ];
   // XXXXXX 는 스냅샷이 기록된 회차끼리만 비교한다 — 기능 배포 전 회차(extraRows 없음)를 넣으면 전부 '신규'로 잡힌다.
   const extraRoundSnaps = roundSnaps.filter((r) => r.extraTracked);
@@ -2073,13 +2077,13 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
 
     const rows = [
       ...history.map((snap, i) => ({
-        label: roundLabel(t, i),
+        label: historyLabels.labels[i],
         timestamp: snap.timestamp,
         value: valueOf(snap.detail),
         table: tableOf(snap.detail),
       })),
       {
-        label: currentRoundLabel(t),
+        label: historyLabels.current,
         timestamp: null as string | null,
         value: curValue,
         table: tableOf(detail),
