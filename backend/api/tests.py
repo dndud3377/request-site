@@ -25,6 +25,7 @@ from .models import (
     Line, PauseRequest, RejectionSnapshot, RequestDocument, ReviewItemMaster, UserGroup,
     UserProfile, WithdrawRequest, LayerFilterSet, ProcessProduct, ProductProcessId, Guide,
     RoundSubmission, PersonalFilterPreset, VOC, WithdrawSnapshot, VocMention, PersonalLayerFilter,
+    CommentPhrase,
 )
 
 
@@ -18233,3 +18234,84 @@ class DocumentListSpeedupTest(TestCase):
         self.assertNotIn('get_detail', doc.__dict__)
         doc.additional_notes = json.dumps({'detail': {'line': 'L2'}})
         self.assertEqual(doc.get_detail()['detail']['line'], 'L2')
+
+
+# claude 수정 (2026-12-21): 사유 입력 창 '내 문구' API — 본인 것만, 위치별 목록·개수·길이·중복 제한
+class CommentPhraseApiTest(TestCase):
+    """/api/comment-phrases/ — 사용자별 '내 문구' 저장·조회·삭제."""
+
+    URL = '/api/comment-phrases/'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.me = UserProfile.objects.create(loginid='me', mail='me@c.com', role='TE_J')
+        self.other = UserProfile.objects.create(loginid='other', mail='other@c.com', role='TE_J')
+        self.client.force_authenticate(user=self.me)
+
+    def _create(self, context, text):
+        return self.client.post(self.URL, {'context': context, 'text': text}, format='json')
+
+    def test_create_trims_and_lists_only_mine_by_context(self):
+        r = self._create('agree', '  검토 결과 이상 없습니다.  ')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(r.json()['text'], '검토 결과 이상 없습니다.')
+        self._create('reject', '자료 보완 부탁드립니다.')
+        CommentPhrase.objects.create(user=self.other, context='agree', text='남의 문구')
+        agree = [p['text'] for p in self.client.get(self.URL, {'context': 'agree'}).json()]
+        self.assertEqual(agree, ['검토 결과 이상 없습니다.'])
+        reject = [p['text'] for p in self.client.get(self.URL, {'context': 'reject'}).json()]
+        self.assertEqual(reject, ['자료 보완 부탁드립니다.'])
+
+    def test_list_keeps_saved_order(self):
+        for text in ('첫째', '둘째', '셋째'):
+            self._create('pause', text)
+        texts = [p['text'] for p in self.client.get(self.URL, {'context': 'pause'}).json()]
+        self.assertEqual(texts, ['첫째', '둘째', '셋째'])
+
+    def test_unknown_context_rejected(self):
+        self.assertEqual(self._create('unknown', '문구').status_code, 400)
+        self.assertEqual(self.client.get(self.URL, {'context': 'unknown'}).status_code, 400)
+
+    def test_blank_and_too_long_text_rejected(self):
+        self.assertEqual(self._create('agree', '   ').status_code, 400)
+        too_long = 'a' * (CommentPhrase.TEXT_MAX_LENGTH + 1)
+        self.assertEqual(self._create('agree', too_long).status_code, 400)
+        self.assertEqual(self._create('agree', 'a' * CommentPhrase.TEXT_MAX_LENGTH).status_code, 201)
+
+    def test_duplicate_in_same_context_rejected_but_other_context_ok(self):
+        self.assertEqual(self._create('agree', '같은 문구').status_code, 201)
+        r = self._create('agree', ' 같은 문구 ')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('text', r.json())
+        self.assertEqual(self._create('reject', '같은 문구').status_code, 201)
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self._create('agree', '같은 문구').status_code, 201)
+
+    def test_limit_per_context(self):
+        for i in range(CommentPhrase.MAX_PER_CONTEXT):
+            self.assertEqual(self._create('withdraw', f'문구 {i}').status_code, 201)
+        self.assertEqual(self._create('withdraw', '초과').status_code, 400)
+        # 다른 위치·다른 사용자의 개수와는 무관하다
+        self.assertEqual(self._create('agree', '초과 아님').status_code, 201)
+        self.client.force_authenticate(user=self.other)
+        self.assertEqual(self._create('withdraw', '남의 첫 문구').status_code, 201)
+
+    def test_delete_mine_but_not_others(self):
+        mine = self._create('agree', '내 문구').json()['id']
+        self.assertEqual(self.client.delete(f'{self.URL}{mine}/').status_code, 204)
+        self.assertFalse(CommentPhrase.objects.filter(pk=mine).exists())
+        theirs = CommentPhrase.objects.create(user=self.other, context='agree', text='남의 문구')
+        self.assertEqual(self.client.delete(f'{self.URL}{theirs.id}/').status_code, 404)
+        self.assertTrue(CommentPhrase.objects.filter(pk=theirs.pk).exists())
+
+    def test_no_update(self):
+        pid = self._create('agree', '원래 문구').json()['id']
+        r = self.client.patch(f'{self.URL}{pid}/', {'text': '바꾼 문구'}, format='json')
+        self.assertEqual(r.status_code, 405)
+        self.assertEqual(CommentPhrase.objects.get(pk=pid).text, '원래 문구')
+
+    def test_owner_is_server_side(self):
+        r = self.client.post(self.URL, {'context': 'agree', 'text': '문구', 'user': self.other.pk}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(CommentPhrase.objects.get(pk=r.json()['id']).user, self.me)
