@@ -46,6 +46,7 @@ import {
   LayerFilterSet,
   DuplicateDocument,
   plRoleFor,
+  MASTER_EDIT_STATUSES,
 } from '../../types';
 import StepGuideTour from '../../components/StepGuideTour';
 import { useStepGuideTour } from './useStepGuideTour';
@@ -149,6 +150,7 @@ import {
   requiresBbEntries, findBbEntryViolations, findStNocMismatchViolations, hasOayerTableErrors, errorRedirectStep, autoValidationSystem, computeLayerMerge, MergeStats, computeBeforeAfter,
   parseClipboardTable, decideAdiCdPaste, buildAdiCdRows, validateAdiCdRows, balanceAdiCdRows, AdiCdHeaderMatch,
   validateAdiCdTargets,
+  titleDateFromTitle,
   deriveMergeKind, emptyMergePair, emptyMergeRowInfo, normalizeMergeSide, parseMergePasteRows, validateMergePairs, applyMergePaste,
   syncManualPairTable, checkManualPairsAgainstLayers, deriveAutoOtherPurpose, sameOtherPurpose,
   computeRefDocStTargets, isRefDocStApplied, findRefDocNocConflictPairIds,
@@ -453,7 +455,17 @@ export default function RequestPage(): React.ReactElement {
   const [savedId, setSavedId] = useState<number | null>(editDocId ?? peerReviewDocId);
   // 편집 대상 문서의 상태 — 'pause' 이면 상신 대신 '재개'(resume) 로 동작한다.
   const [editDocStatus, setEditDocStatus] = useState<string | null>(null);
-  const isResumeMode = editDocStatus === 'pause';
+  // claude 수정 (2026-12-21): MASTER 결재 유지 수정 모드 — 결재 현황 '✏️ 수정 (결재 유지)'로 들어온 진행 중·중단 문서.
+  // 상신·재상신·재개 없이 내용만 저장한다(결재 단계·경로는 그대로). 이 모드에서는 중단 문서도 재개 모드가 아니다.
+  const isMasterEditMode = isEditMode && currentUser.role === 'MASTER'
+    && !!(location.state as { masterEdit?: boolean } | null)?.masterEdit
+    && MASTER_EDIT_STATUSES.some((st) => st === editDocStatus);
+  const isResumeMode = editDocStatus === 'pause' && !isMasterEditMode;
+  // MASTER 수정 저장 확인 창
+  const [masterEditConfirmOpen, setMasterEditConfirmOpen] = useState(false);
+  // MASTER 수정 저장 때 그대로 남길 값 — 상신 의견(reference_materials)과 제목 끝 상신일(YYYY-MM-DD).
+  // 저장은 상신이 아니므로 상신 의견을 지우거나 제목 날짜를 오늘로 바꾸지 않는다.
+  const masterEditKeepRef = useRef<{ note: string; titleDate?: string }>({ note: '' });
   // R(+RV) 합의 완료 후 중단된 문서 — StepMap(MAP 정보)을 read-only로 막는다(서버가 계산해 내려줌, 2026-09).
   const [mapInfoLocked, setMapInfoLocked] = useState(false);
   // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값(서버 num_check_baseline) — 숫자 확인 칸 잠금 기준
@@ -1372,6 +1384,7 @@ export default function RequestPage(): React.ReactElement {
       const doc = res.data;
       setEditDocStatus(doc.status);
       setMapInfoLocked(Boolean(doc.map_info_locked));
+      masterEditKeepRef.current = { note: doc.reference_materials ?? '', titleDate: titleDateFromTitle(doc.title) };
       setNumCheckBaseline(doc.num_check_baseline ?? null);
       editDocIsOverseasRef.current = Boolean(doc.is_overseas);
       try {
@@ -5179,6 +5192,7 @@ export default function RequestPage(): React.ReactElement {
     // 반려된 문서 재상신 시 이전 스냅샷을 history 에 누적
     // claude 수정 (2026-11-22): 임시저장·자동저장 때 history 를 빈 배열로 보내 반려·중단·진행 중 문서의 변경 이력이 지워지던 문제 — 불러온 이력을 그대로 유지
     let history: HistorySnapshot[] = prevParsedRef.current?.history ?? [];
+    // claude 수정 (2026-12-21): MASTER 결재 유지 수정이면 고치기 전 내용에 masterEdit(고친 MASTER)를 붙인다 — 회차 번호를 늘리지 않는 표시
     if (shouldAddHistory && prevParsedRef.current) {
       const prev = prevParsedRef.current;
       history = [
@@ -5190,6 +5204,7 @@ export default function RequestPage(): React.ReactElement {
           oayerRows: prev.oayerRows,
           bbRows: prev.bbRows,
           extraRows: prev.extraRows,
+          ...(isMasterEditMode ? { masterEdit: { name: currentUser.name, loginid: currentUser.username } } : {}),
         },
       ];
     }
@@ -5223,7 +5238,8 @@ export default function RequestPage(): React.ReactElement {
           sales_agreer_none_reason: requiresSalesAgreer && salesAgreers.length === 0 ? salesAgreerNoneReason.trim() : '',
           // 상신·재상신 시점의 상신자 판단을 고정 기록한다(임시저장에는 남기지 않는다).
           // 이후 MASK(E)가 detail.validation_system 을 바꿔도 이 값은 유지된다.
-          ...(isDraft ? {} : { validation_system_submitted: detail.validation_system }),
+          // claude 수정 (2026-12-21): MASTER 결재 유지 수정은 상신이 아니므로 불러온 상신 당시 값을 그대로 둔다
+          ...(isDraft || isMasterEditMode ? {} : { validation_system_submitted: detail.validation_system }),
         },
         // Only MAP·MAP 삭제·ADI CD 변경은 StepMap 정보까지만(또는 그보다 적게) 필요 → J/O/bb 표를 비워 저장한다.
         // 비활성(st==='X') 행도 임시저장과 동일하게 항상 포함해서 저장한다 — 반려·중단 후
@@ -5265,6 +5281,8 @@ export default function RequestPage(): React.ReactElement {
   };
 
   const handleIdleAutoSave = async () => {
+    // claude 수정 (2026-12-21): MASTER 결재 유지 수정 모드는 자동저장하지 않는다 — 검증·변경 이력 없이 진행 중 문서를 덮어쓰지 않게
+    if (isMasterEditMode) return;
     if (!detail.line || !detail.partid_selection || !detail.process_selection || !detail.process_id) return;
     // 수동 저장/상신이 진행 중이면 중복 create 방지를 위해 자동저장을 건너뛴다
     if (isPersistingRef.current) return;
@@ -5680,6 +5698,11 @@ export default function RequestPage(): React.ReactElement {
 
   /** 상신 모달(지정 PL·통보처)을 연다 — 후보 목록을 불러온 뒤 입력 상태를 초기화한다. */
   const openSubmitConfirm = async () => {
+    // claude 수정 (2026-12-21): MASTER 결재 유지 수정은 상신 모달(지정 PL·통보처) 대신 저장 확인 창을 연다 — 검증은 상신과 같다
+    if (isMasterEditMode) {
+      setMasterEditConfirmOpen(true);
+      return;
+    }
     // claude 수정 (2026-11-09): 중복 확인 로직을 showDuplicateIfAny 로 옮겨 STEP1 '다음'과 같이 쓴다(상신 시점 확인은 유지).
     if (isFirstSubmitDoc && await showDuplicateIfAny()) return;
     // peer review 모드가 아닐 때만 PL 목록 로드
@@ -5876,6 +5899,26 @@ export default function RequestPage(): React.ReactElement {
     }
   };
 
+  // claude 수정 (2026-12-21): MASTER 결재 유지 저장 — 상신·재상신·재개 API 를 부르지 않고 내용만 저장한다.
+  // 고치기 전 내용은 masterEdit 표시와 함께 변경 이력에 쌓고, 상신 의견·제목 상신일은 그대로 둔다.
+  const handleMasterEditSave = async () => {
+    if (loadError) { addToast(t('request.edit_load_failed'), 'error'); return; } // 로드 실패 시 덮어쓰기 차단(R-10)
+    if (!savedId || isPersistingRef.current) return;
+    isPersistingRef.current = true;
+    setSubmitting(true);
+    try {
+      const keep = masterEditKeepRef.current;
+      await documentsAPI.update(savedId, buildEnrichedForm(keep.note, true, false, keep.titleDate));
+      addToast(t('request.master_edit_success'), 'success');
+      setTimeout(() => navigate('/approval'), 1500);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t('common.error'), 'error');
+    } finally {
+      setSubmitting(false);
+      isPersistingRef.current = false;
+    }
+  };
+
   // ===== 스텝 하이라이트 가이드 투어 =====
   const stepTour = useStepGuideTour({
     detail,
@@ -5997,8 +6040,9 @@ export default function RequestPage(): React.ReactElement {
     <div className="container page">
       <div className="page-header">
         {/* claude 수정 (2026-11-23): 중단(PAUSE) 문서 편집은 '수정 후 재개' 제목·안내로 — 반려 재상신 문구가 나와 오해 소지. 하드코딩 문구는 i18n 키로 */}
-        <h1>{isResumeMode ? t('request.resume_edit_title') : (isPeerReviewMode || isEditMode) ? t('request.edit_title') : t('request.title')}</h1>
-        <p>{isResumeMode ? t('request.resume_edit_subtitle') : (isPeerReviewMode || isEditMode) ? t('request.edit_subtitle') : t('request.subtitle')}</p>
+        {/* claude 수정 (2026-12-21): MASTER 결재 유지 수정 모드 제목·안내 */}
+        <h1>{isMasterEditMode ? t('request.master_edit_title') : isResumeMode ? t('request.resume_edit_title') : (isPeerReviewMode || isEditMode) ? t('request.edit_title') : t('request.title')}</h1>
+        <p>{isMasterEditMode ? t('request.master_edit_subtitle') : isResumeMode ? t('request.resume_edit_subtitle') : (isPeerReviewMode || isEditMode) ? t('request.edit_subtitle') : t('request.subtitle')}</p>
       </div>
       {isPeerReviewMode && (
         <div style={{ background: 'var(--warning-light)', border: '1px solid var(--warning)', borderRadius: 'var(--radius-sm)', padding: '10px 16px', marginBottom: 16, color: 'var(--warning)', fontSize: '0.9rem', fontWeight: 500 }}>
@@ -6266,9 +6310,12 @@ export default function RequestPage(): React.ReactElement {
           </button>
         )}
         <div style={{ display: 'flex', gap: '12px' }}>
-          <button className="btn btn-secondary" onClick={handleSaveDraft} disabled={saving || loadError}>
-            💾 {saving ? t('common.loading') : t('request.save_draft')}
-          </button>
+          {/* claude 수정 (2026-12-21): MASTER 결재 유지 수정 모드에서는 검증 없는 임시저장을 숨긴다(저장은 마지막 단계의 '저장 (결재 유지)'로만) */}
+          {!isMasterEditMode && (
+            <button className="btn btn-secondary" onClick={handleSaveDraft} disabled={saving || loadError}>
+              💾 {saving ? t('common.loading') : t('request.save_draft')}
+            </button>
+          )}
           {/* Only MAP·MAP 삭제 는 MAP 정보(2단계)가 마지막이라 여기서 바로 상신한다. */}
           {step < lastStep ? (
             <button className="btn btn-primary" onClick={() => handleNextStep()}>
@@ -6282,7 +6329,9 @@ export default function RequestPage(): React.ReactElement {
                 </button>
               )}
               <button className="btn btn-primary" onClick={handleSubmitClick} disabled={submitting || loadError}>
-                📤 {submitting ? t('common.loading') : (isResumeMode ? t('approval.resume') : t('request.submit'))}
+                {isMasterEditMode
+                  ? <>💾 {submitting ? t('common.loading') : t('request.master_edit_save')}</>
+                  : <>📤 {submitting ? t('common.loading') : (isResumeMode ? t('approval.resume') : t('request.submit'))}</>}
               </button>
             </>
           )}
@@ -7134,6 +7183,17 @@ export default function RequestPage(): React.ReactElement {
         title={t('request.jo_empty_submit_title')}
         message={t('request.jo_empty_submit_msg', { tables: (joEmptyConfirm ?? []).join(', ') })}
         confirmLabel={t('request.jo_empty_submit_confirm')}
+      />
+
+      {/* claude 수정 (2026-12-21): MASTER 결재 유지 저장 확인 — 결재 단계·경로는 바뀌지 않고 내용만 저장된다 */}
+      <ConfirmModal
+        isOpen={masterEditConfirmOpen}
+        onClose={() => setMasterEditConfirmOpen(false)}
+        onConfirm={() => { handleMasterEditSave(); }}
+        title={t('request.master_edit_confirm_title')}
+        message={t('request.master_edit_confirm_msg')}
+        confirmLabel={t('request.master_edit_save')}
+        loading={submitting}
       />
 
       {/* claude 수정 (2026-11-04): 중복 상신 차단 — 같은 요청서가 있으면 상신 모달 대신 안내하고, 열 수 있으면 그 요청서로 이동시킨다 */}
