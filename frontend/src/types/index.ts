@@ -508,6 +508,17 @@ export interface PersonalFilterPreset {
 /** 나만의 필터 저장·덮어쓰기 요청 본문(일부만 보내면 그 항목만 바뀐다). */
 export type PersonalFilterPresetInput = Partial<Pick<PersonalFilterPreset, 'name' | 'lines' | 'purposes' | 'map_purposes'>>;
 
+// claude 수정 (2026-12-21): 사유 입력 창 '내 문구' API 응답 타입(/api/comment-phrases/)
+/** 내 문구를 쓰는 위치 — 합의 의견 / 반려 의견 / 중단 사유 / 철회 사유. 위치마다 목록이 따로 있다. */
+export type CommentPhraseContext = 'agree' | 'reject' | 'pause' | 'withdraw';
+
+/** 내 문구 한 건 — 본인만 보고 다른 사용자와 공유되지 않는다. 저장 순서(id 순)대로 보인다. */
+export interface CommentPhrase {
+  id: number;
+  context: CommentPhraseContext;
+  text: string;
+}
+
 /**
  * 반려 이력 1건 — 반려가 확정된 순간의 의뢰서를 통째로 얼려 둔 것.
  * 이력 조회 '반려' 탭의 행 하나에 대응한다. 재상신·승인으로 원본 문서가 바뀌어도,
