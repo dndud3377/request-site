@@ -1097,6 +1097,88 @@ tr.row-auto-change-flash {
 .preset-status button { margin-left: 6px; }
 
 .preset-field-hint { font-size: 0.72rem; color: var(--text-muted); margin-top: 4px; }
+
+/* claude 수정 (2026-12-21): 사유 입력 창 '내 문구' — 드롭다운 버튼·저장 버튼과 화면 기준(fixed) 드롭다운 */
+.phrase-picker { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.phrase-picker-toggle,
+.phrase-picker-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 11px;
+  cursor: pointer;
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+.phrase-picker-toggle { background: var(--accent-light); color: var(--accent); border-color: var(--border-light); }
+.phrase-picker-toggle:hover:not(:disabled),
+.phrase-picker-toggle.open { border-color: var(--accent); }
+.phrase-picker-save { border-style: dashed; }
+.phrase-picker-save:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.phrase-picker-toggle:disabled,
+.phrase-picker-save:disabled { color: var(--text-disabled); border-color: var(--border-light); cursor: not-allowed; background: var(--bg-card); }
+.phrase-picker-count {
+  font-size: 0.7rem;
+  font-weight: 700;
+  min-width: 18px;
+  text-align: center;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  color: var(--accent);
+}
+.phrase-picker-hint { font-size: 0.72rem; color: var(--text-muted); }
+.phrase-picker-popover {
+  position: fixed;
+  max-height: 260px;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+}
+.phrase-picker-row { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.phrase-picker-row:hover { background: var(--bg-card-hover); }
+.phrase-picker-row.confirm { background: var(--danger-light); padding: 4px 6px; gap: 6px; }
+.phrase-picker-item {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  font-family: inherit;
+  font-size: 0.82rem;
+  line-height: 1.45;
+  background: none;
+  border: none;
+  padding: 6px 8px;
+  cursor: pointer;
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.phrase-picker-item:hover { color: var(--accent); }
+.phrase-picker-delete {
+  flex: none;
+  background: none;
+  border: none;
+  font-size: 0.8rem;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.phrase-picker-delete:hover { opacity: 1; background: var(--danger-light); }
+.phrase-picker-confirm-text { flex: 1; font-size: 0.8rem; color: var(--danger); font-weight: 600; }
+
 .preset-field-error { font-size: 0.74rem; color: var(--danger); margin-top: 4px; }
 
 .preset-summary-box {

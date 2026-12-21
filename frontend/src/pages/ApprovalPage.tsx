@@ -12,6 +12,8 @@ import LayerDriftModal from '../components/LayerDriftModal';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../contexts/AuthContext';
 import PagedDetailView, { ReviewItemsPanelProps, PagedDetailViewHandle } from '../components/PagedDetailView';
+// claude 수정 (2026-12-21): 합의·반려·중단·철회 사유 '내 문구'
+import CommentPhrasePicker from '../components/CommentPhrasePicker';
 import { ReviewItemsNotice } from '../components/ReviewItems';
 import { canUserAgree, canUserAssign, canUserClaim, canUserUnclaim, REVIEW_AGENT_OF, ROLE_TO_AGENT } from '../components/ApprovalFlow';
 import { MarkDot, MarkCategorySettingsModal } from '../components/DocumentMark';
@@ -2996,6 +2998,15 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
               <p style={{ marginBottom: 8, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
                 {isAgree ? t('approval.comment_agree_label') : t('approval.comment_reject_label')}
               </p>
+              {/* claude 수정 (2026-12-21): '내 문구' — 저장한 합의/반려 문구를 골라 뒤에 붙인다(둘러보기 화면 제외) */}
+              {!isTourMode && (
+                <CommentPhrasePicker
+                  context={isAgree ? 'agree' : 'reject'}
+                  value={commentInput}
+                  onChange={setCommentInput}
+                  disabled={processing}
+                />
+              )}
               <textarea
                 className="form-control"
                 rows={4}
@@ -3037,6 +3048,15 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
             <p style={{ marginBottom: 8, fontSize: '0.9rem', color: 'var(--text-secondary)' }}>
               {t('approval.pause_reason_label')} <span style={{ color: 'var(--danger)' }}>*</span>
             </p>
+            {/* claude 수정 (2026-12-21): '내 문구' — 저장한 중단 사유를 골라 뒤에 붙인다(둘러보기 화면 제외) */}
+            {!isTourMode && (
+              <CommentPhrasePicker
+                context="pause"
+                value={pauseReasonInput}
+                onChange={setPauseReasonInput}
+                disabled={processing}
+              />
+            )}
             <textarea
               className="form-control"
               rows={4}
@@ -3154,6 +3174,15 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                   {t('approval.withdraw_reason_label')}
                   {needsWithdrawConfirm(withdrawDoc) && <span style={{ color: 'var(--danger)' }}> *</span>}
                 </p>
+                {/* claude 수정 (2026-12-21): '내 문구' — 저장한 철회 사유를 골라 뒤에 붙인다(둘러보기 화면 제외) */}
+                {!isTourMode && (
+                  <CommentPhrasePicker
+                    context="withdraw"
+                    value={withdrawReasonInput}
+                    onChange={setWithdrawReasonInput}
+                    disabled={processing}
+                  />
+                )}
                 {/* claude 수정 (2026-11-09): 반려 문서 철회는 '관여했던 팀' 확인 기준으로 안내(placeholder·hint) */}
                 <textarea
                   className="form-control"

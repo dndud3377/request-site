@@ -2632,3 +2632,39 @@ class PersonalLayerFilter(models.Model):
 
     def __str__(self):
         return f"{self.user.loginid} · {self.kind}/{self.table} · {self.label}"
+
+
+# claude 수정 (2026-12-21): 합의·반려·중단·철회 사유 '내 문구' — 자주 쓰는 문장을 사용자별로 저장해 드롭다운에서 골라 넣는다
+class CommentPhrase(models.Model):
+    """사유 입력 창의 '내 문구' 한 건 — 본인만 보고 다른 사용자와 공유되지 않는다.
+
+    context 별로 목록이 갈린다(합의 창에서는 합의 문구만, 반려 창에서는 반려 문구만 보인다).
+    문구는 입력 칸에 글자로 붙여 넣는 도구일 뿐이며, 결재 단계에 저장되는 값(ApprovalStep.comment 등)은 바뀌지 않는다.
+    """
+
+    CONTEXT_AGREE = 'agree'
+    CONTEXT_REJECT = 'reject'
+    CONTEXT_PAUSE = 'pause'
+    CONTEXT_WITHDRAW = 'withdraw'
+    CONTEXT_CHOICES = [
+        (CONTEXT_AGREE, '합의 의견'),
+        (CONTEXT_REJECT, '반려 의견'),
+        (CONTEXT_PAUSE, '중단 사유'),
+        (CONTEXT_WITHDRAW, '철회 사유'),
+    ]
+    TEXT_MAX_LENGTH = 500
+    MAX_PER_CONTEXT = 20
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='comment_phrases', verbose_name='소유자')
+    context = models.CharField(max_length=10, choices=CONTEXT_CHOICES, verbose_name='사용 위치')
+    text = models.TextField(verbose_name='문구')
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='생성일')
+
+    class Meta:
+        verbose_name = '내 문구'
+        verbose_name_plural = '내 문구 목록'
+        ordering = ['id']
+        indexes = [models.Index(fields=['user', 'context'], name='comment_phrase_user_ctx_idx')]
+
+    def __str__(self):
+        return f"{self.user.loginid} · {self.context} · {self.text[:20]}"
