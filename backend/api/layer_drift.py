@@ -76,6 +76,12 @@ ZONE3_AGENTS = ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
 # 요청 기준(new_or_copy)이 이 값인 J/O-layer 행은 변경 감지 비교에서 뺀다(배지·자동 반려 모두 없음).
 DRIFT_EXCLUDED_NEW_OR_COPY = ('layer삭제', '미진행')
 
+# claude 수정 (2026-12-21): 미진행 행이라도 같은 표의 다른 행이 같은 layerid 를 ST O 계열로 진행하면 비교한다(사용자 결정)
+# 그 Layer 는 실제로 진행되므로 마스터 DB 변경을 놓치지 않기 위함이다. layer삭제 행은 예외 없이 계속 뺀다.
+DRIFT_NOT_PROCEEDING = '미진행'
+# ST 'O 계열' — 프론트 constants.ts isStO 와 같다('O' 또는 'O (D)').
+DRIFT_ACTIVE_ST_VALUES = ('O', 'O (D)')
+
 # claude 수정 (2026-10-22): stepseq 끝 문구로 변경 감지에서 빼는 예외 추가 — 값 변경·행 삭제·신규 추가 모두 무시
 # stepseq(sp)가 이 문구로 끝나면(대소문자 무관) J-layer/O-layer/XXXXXX 모두 변경 감지 비교에서 뺀다
 # (배지·자동 반려 모두 없음). 상신 후 마스터 DB 에 새로 생긴 행도 감지하지 않는다.
@@ -157,7 +163,42 @@ def _live_entry(live):
             'areaname': live.get('areaname', ''), 'layerid': live['layerid']}
 
 
-# claude 수정 (2026-10-22): DRIFT_IGNORED_STEPSEQ_SUFFIXES 로 끝나는 stepseq 를 저장값·마스터 값 양쪽에서 제외
+def _layerid_key(row):
+    """행의 layerid 를 앞뒤 공백을 뺀 문자열로 돌려준다(같은 Layer 판정용)."""
+    return str(row.get('layerid') or '').strip()
+
+
+def _is_active_st(row):
+    """행의 ST 가 'O 계열'(DRIFT_ACTIVE_ST_VALUES)인가."""
+    return str(row.get('st') or '').strip() in DRIFT_ACTIVE_ST_VALUES
+
+
+def _drift_excluded_seqs(saved_rows):
+    """변경 감지 비교에서 뺄 stepseq 집합 — 요청 기준이 DRIFT_EXCLUDED_NEW_OR_COPY 인 저장 행의 sp.
+
+    단 '미진행' 행은 같은 표의 **다른 행**이 같은 layerid(공백 제외, 빈 값 아님)를 ST O 계열로 갖고 있으면
+    빼지 않는다(2026-12-21) — 그 Layer 는 진행되므로 일반 행처럼 비교한다(배지·자동 반려 모두).
+    """
+    active_counts = {}
+    for row in saved_rows:
+        layerid = _layerid_key(row)
+        if layerid and _is_active_st(row):
+            active_counts[layerid] = active_counts.get(layerid, 0) + 1
+
+    excluded = set()
+    for row in saved_rows:
+        if not row.get('sp') or row.get('new_or_copy') not in DRIFT_EXCLUDED_NEW_OR_COPY:
+            continue
+        if row.get('new_or_copy') == DRIFT_NOT_PROCEEDING:
+            layerid = _layerid_key(row)
+            others = active_counts.get(layerid, 0) - (1 if _is_active_st(row) else 0)
+            if layerid and others > 0:
+                continue
+        excluded.add(row.get('sp'))
+    return excluded
+
+
+# claude 수정 (2026-12-21): 제외 stepseq 판정을 _drift_excluded_seqs 로 옮김 — 같은 Layer 가 ST O 로 진행되는 미진행 행은 비교
 def _diff_rows(saved_rows, live_rows):
     """저장된 행 전체(자동채움 + 수동입력)와 현재 마스터 DB 행을 stepseq(sp) 기준으로 비교해
     `docs/CHANGE_STATUS.md`(변경 현황) 화면과 같은 {removed, added} 모양으로 반환한다.
@@ -168,13 +209,11 @@ def _diff_rows(saved_rows, live_rows):
 
     요청 기준(new_or_copy)이 DRIFT_EXCLUDED_NEW_OR_COPY(layer삭제·미진행)인 저장 행의 stepseq 는
     저장값·마스터 값 양쪽에서 빼고 비교한다 — 저장 행만 빼면 마스터에 남은 같은 stepseq 가
-    '신규 추가'로 잡히기 때문이다. DRIFT_IGNORED_STEPSEQ_SUFFIXES 로 끝나는 stepseq 도 같은
+    '신규 추가'로 잡히기 때문이다. 단 같은 표에 같은 layerid 의 ST O 계열 행이 있는 '미진행' 행은
+    빼지 않는다(`_drift_excluded_seqs`). DRIFT_IGNORED_STEPSEQ_SUFFIXES 로 끝나는 stepseq 도 같은
     이유로 양쪽에서 뺀다.
     """
-    excluded_seqs = {
-        row.get('sp') for row in saved_rows
-        if row.get('sp') and row.get('new_or_copy') in DRIFT_EXCLUDED_NEW_OR_COPY
-    }
+    excluded_seqs = _drift_excluded_seqs(saved_rows)
     saved_by_seq = {row.get('sp'): row for row in saved_rows
                     if row.get('sp') and row.get('sp') not in excluded_seqs
                     and not _is_ignored_stepseq(row.get('sp'))}
