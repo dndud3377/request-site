@@ -463,9 +463,10 @@ export default function RequestPage(): React.ReactElement {
   const isResumeMode = editDocStatus === 'pause' && !isMasterEditMode;
   // MASTER 수정 저장 확인 창
   const [masterEditConfirmOpen, setMasterEditConfirmOpen] = useState(false);
-  // MASTER 수정 저장 때 그대로 남길 값 — 상신 의견(reference_materials)과 제목 끝 상신일(YYYY-MM-DD).
-  // 저장은 상신이 아니므로 상신 의견을 지우거나 제목 날짜를 오늘로 바꾸지 않는다.
-  const masterEditKeepRef = useRef<{ note: string; titleDate?: string }>({ note: '' });
+  // claude 수정 (2026-12-21): 불러온 문서에서 저장 때 그대로 남길 값 — 상신 의견(reference_materials)과 제목 끝 상신일(YYYY-MM-DD).
+  // 상신 의견은 임시저장·자동저장·MASTER 결재 유지 저장 모두 지우지 않는다(상신 때만 새 의견으로 바뀐다).
+  // 제목 상신일은 MASTER 결재 유지 저장만 그대로 둔다(임시저장·자동저장은 종전대로 오늘 날짜).
+  const loadedKeepRef = useRef<{ note: string; titleDate?: string }>({ note: '' });
   // R(+RV) 합의 완료 후 중단된 문서 — StepMap(MAP 정보)을 read-only로 막는다(서버가 계산해 내려줌, 2026-09).
   const [mapInfoLocked, setMapInfoLocked] = useState(false);
   // claude 수정 (2026-11-30): R 이 마지막으로 합의한 회차의 숫자 확인 값(서버 num_check_baseline) — 숫자 확인 칸 잠금 기준
@@ -1384,7 +1385,7 @@ export default function RequestPage(): React.ReactElement {
       const doc = res.data;
       setEditDocStatus(doc.status);
       setMapInfoLocked(Boolean(doc.map_info_locked));
-      masterEditKeepRef.current = { note: doc.reference_materials ?? '', titleDate: titleDateFromTitle(doc.title) };
+      loadedKeepRef.current = { note: doc.reference_materials ?? '', titleDate: titleDateFromTitle(doc.title) };
       setNumCheckBaseline(doc.num_check_baseline ?? null);
       editDocIsOverseasRef.current = Boolean(doc.is_overseas);
       try {
@@ -5256,13 +5257,14 @@ export default function RequestPage(): React.ReactElement {
     };
   };
 
+  // claude 수정 (2026-12-21): 임시저장·자동저장이 상신 의견을 빈 값으로 덮어쓰던 문제 — 불러온 상신 의견을 그대로 보낸다
   const handleSaveDraft = async () => {
     if (loadError) { addToast(t('request.edit_load_failed'), 'error'); return; } // 로드 실패 시 덮어쓰기 차단(R-10)
     if (isPersistingRef.current) return;
     isPersistingRef.current = true;
     setSaving(true);
     try {
-      const enriched = buildEnrichedForm(undefined, false, true);
+      const enriched = buildEnrichedForm(loadedKeepRef.current.note, false, true);
       if (savedId) {
         await documentsAPI.update(savedId, enriched);
       } else {
@@ -5288,7 +5290,7 @@ export default function RequestPage(): React.ReactElement {
     if (isPersistingRef.current) return;
     isPersistingRef.current = true;
     try {
-      const enriched = buildEnrichedForm(undefined, false, true);
+      const enriched = buildEnrichedForm(loadedKeepRef.current.note, false, true);
       if (savedId) {
         await documentsAPI.update(savedId, enriched);
       } else {
@@ -5907,7 +5909,7 @@ export default function RequestPage(): React.ReactElement {
     isPersistingRef.current = true;
     setSubmitting(true);
     try {
-      const keep = masterEditKeepRef.current;
+      const keep = loadedKeepRef.current;
       await documentsAPI.update(savedId, buildEnrichedForm(keep.note, true, false, keep.titleDate));
       addToast(t('request.master_edit_success'), 'success');
       setTimeout(() => navigate('/approval'), 1500);
