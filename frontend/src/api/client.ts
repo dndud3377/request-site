@@ -59,6 +59,8 @@ import {
   PersonalMarkCategory,
   PersonalFilterPreset,
   PersonalFilterPresetInput,
+  CommentPhrase,
+  CommentPhraseContext,
   PersonalLayerFilterKind,
   PersonalLayerFilterResponse,
   PhotoStepChangeListResponse,
@@ -750,6 +752,15 @@ export const filterPresetsAPI = {
   delete: (id: number): Promise<void> => request(`/filter-presets/${id}/`, { method: 'DELETE' }),
   reorder: (ids: number[]): Promise<PersonalFilterPreset[]> =>
     post<PersonalFilterPreset[]>('/filter-presets/reorder/', { ids }),
+};
+
+// claude 수정 (2026-12-21): 사유 입력 창 '내 문구' API — 개인 데이터, 위치(context)별 목록
+export const commentPhrasesAPI = {
+  list: (context: CommentPhraseContext): Promise<CommentPhrase[]> =>
+    get<CommentPhrase[]>(`/comment-phrases/?context=${context}`),
+  create: (context: CommentPhraseContext, text: string): Promise<CommentPhrase> =>
+    post<CommentPhrase>('/comment-phrases/', { context, text }),
+  delete: (id: number): Promise<void> => request(`/comment-phrases/${id}/`, { method: 'DELETE' }),
 };
 
 // claude 수정 (2026-11-28): 개인 J/O 필터·색상 필터 API — 종전 localStorage 저장을 서버(본인 것만)로 옮긴다
