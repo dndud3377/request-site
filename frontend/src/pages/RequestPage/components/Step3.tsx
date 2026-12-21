@@ -59,6 +59,8 @@ interface Step3Props {
   cellSel: CellSelectionApi;
   /** claude 수정 (2026-11-12): '다음'·'상신' 때 요청 기준이 '차용'으로 자동 변경된 행 id — 그 요청 기준 칸을 강조한다 */
   autoBorrowRowIds?: ReadonlySet<string>;
+  /** claude 수정 (2026-12-21): '다음'·'상신' 때 요청 기준이 '신규'로 자동 변경된 행 id — '차용'과 같이 그 요청 기준 칸을 강조한다 */
+  autoNewRowIds?: ReadonlySet<string>;
   /** claude 수정 (2026-11-28): 방금 자동 변경('자동 미진행'·공유 필터·'차용')으로 바뀐 행 id — 그 행을 빨간 박스로 잠깐 강조한다 */
   autoChangeFlashRowIds?: ReadonlySet<string>;
   /** claude 수정 (2026-11-16): '자동 미진행' 키워드로 ST X·미진행이 돼 잠긴 행 id — ST·요청 기준 칸을 비활성으로 두고 이유를 툴팁으로 보여 준다 */
@@ -99,6 +101,7 @@ const Step3: React.FC<Step3Props> = ({
   handleOayerChange,
   cellSel,
   autoBorrowRowIds = EMPTY_ID_SET,
+  autoNewRowIds = EMPTY_ID_SET,
   autoChangeFlashRowIds = EMPTY_ID_SET,
   npLockedRowIds = EMPTY_ID_SET,
   sharedFilterLockedRowIds = EMPTY_ID_SET,
@@ -326,8 +329,10 @@ const Step3: React.FC<Step3Props> = ({
                   const greyBg = isRegistered || rowInactive;
                   const stError = errors[`oayer_stnoc_${row.id}_st`];
                   const nocError = errors[`oayer_stnoc_${row.id}_new_or_copy`];
-                  // claude 수정 (2026-11-12): 자동 '차용' 변경 강조 — 사용자가 값을 다시 바꾸면 강조도 사라진다
+                  // claude 수정 (2026-12-21): 자동 '차용'·'신규' 변경 강조 — 사용자가 값을 다시 바꾸면 강조도 사라진다
                   const autoBorrowed = autoBorrowRowIds.has(row.id) && row.new_or_copy === NOC_BORROW;
+                  const autoNewed = autoNewRowIds.has(row.id) && row.new_or_copy === NOC_NEW;
+                  const autoNocTitle = autoBorrowed ? t('request.auto_borrow_cell_title') : autoNewed ? t('request.auto_new_cell_title') : undefined;
                   // claude 수정 (2026-11-16): '자동 미진행' 키워드 잠금 — ST·요청 기준 칸 비활성 + 이유 툴팁(마우스 이벤트를 칸이 받도록 입력은 pointer-events 끔)
                   const npLocked = npLockedRowIds.has(row.id);
                   const npLockTitle = npLocked ? t('request.np_keyword_locked_title') : undefined;
@@ -371,7 +376,7 @@ const Step3: React.FC<Step3Props> = ({
                           disableFilter
                         />
                       </td>
-                      <td {...cellProps('new_or_copy')} className={nocError ? 'field-error-target' : undefined} title={npLockTitle ?? sfLockTitle ?? (autoBorrowed ? t('request.auto_borrow_cell_title') : undefined)} data-auto-borrow={autoBorrowed ? 'true' : undefined}>
+                      <td {...cellProps('new_or_copy')} className={nocError ? 'field-error-target' : undefined} title={npLockTitle ?? sfLockTitle ?? autoNocTitle} data-auto-borrow={autoBorrowed ? 'true' : undefined} data-auto-new={autoNewed ? 'true' : undefined}>
                         <AutocompleteInput
                           value={row.new_or_copy}
                           onChange={(v) => handleOayerChange(row.id, 'new_or_copy', v)}
@@ -381,7 +386,7 @@ const Step3: React.FC<Step3Props> = ({
                           inputStyle={{
                             ...(npLocked || sfLocked ? { pointerEvents: 'none' as const } : {}),
                             backgroundColor: row.new_or_copy === '차용' ? '#93c5fd' : row.new_or_copy === 'layer삭제' ? '#fef08a' : undefined,
-                            ...(autoBorrowed ? { outline: `2px solid ${AUTO_BORROW_HIGHLIGHT_COLOR}`, outlineOffset: '-2px', fontWeight: 700 } : {}),
+                            ...(autoBorrowed || autoNewed ? { outline: `2px solid ${AUTO_BORROW_HIGHLIGHT_COLOR}`, outlineOffset: '-2px', fontWeight: 700 } : {}),
                             ...(nocError ? { border: '1px solid var(--danger)' } : {}),
                           }}
                           dropdownFontSize="0.7rem"
