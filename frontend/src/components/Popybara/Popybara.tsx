@@ -245,7 +245,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
   }, [step]);
 
   // ----- 마지막 단계 검토 권유: 작성할 마지막 단계에 오면 검토를 맡겨 보라고 말하고 [검토 맡기기] 버튼을 단다 -----
-  // claude 수정 (2026-12-13): 상신 전 검토(사용자 요청) — 마지막 단계에 올 때마다 한 번 권유한다
+  // claude 수정 (2026-12-18): 권유가 접힌 채팅 안에만 쌓여 못 보고 상신하는 일이 있어(사용자 요청) 권유할 때 채팅을 펼친다 — 마지막 단계에 올 때마다
   useEffect(() => {
     if (!step || step !== lastStep) {
       reviewInviteKeyRef.current = '';
@@ -254,6 +254,7 @@ const Popybara: React.FC<Props> = ({ pageKey, request, approvalDocId, onHide, gr
     const key = `${step}|${lastStep}`;
     if (key === reviewInviteKeyRef.current) return;
     reviewInviteKeyRef.current = key;
+    setCollapsed(false);
     say([{
       tone: 'info',
       text: t('request.popy.review_invite'),
@@ -709,6 +710,17 @@ export const PopybaraHost: React.FC = () => {
   const request = usePopybaraRequestState();
   const approvalDocId = usePopybaraApprovalDocState();
   const pageKey = POPYBARA_PAGE_BY_PATH[pathname] ?? POPYBARA_DEFAULT_PAGE;
+  // claude 수정 (2026-12-18): 숨겨 두었어도 의뢰서 마지막 작성 단계에 들어오는 순간 다시 띄운다(검토 권유를 보게 — 사용자 결정).
+  // 들어오는 순간에만 반응하므로 마지막 단계에서 다시 숨기면 그대로 숨는다.
+  const requestStep = pageKey === 'request' ? request?.step ?? 0 : 0;
+  const requestLastStep = pageKey === 'request' ? request?.lastStep ?? 0 : 0;
+  const onLastStepRef = useRef(false);
+  useEffect(() => {
+    const onLastStep = requestStep > 0 && requestStep === requestLastStep;
+    const entered = onLastStep && !onLastStepRef.current;
+    onLastStepRef.current = onLastStep;
+    if (entered && hidden) setHidden(false);
+  }, [requestStep, requestLastStep, hidden, setHidden]);
   if (hidden) return <PopybaraRecallButton onShow={() => setHidden(false)} />;
   return (
     <Popybara

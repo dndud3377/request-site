@@ -264,6 +264,33 @@ test('마지막 단계 검토 권유: StrictMode 로 effect 가 두 번 돌아�
   expect(screen.getAllByText(/제게 검토를 맡겨 보세요/)).toHaveLength(1);
 });
 
+// claude 수정 (2026-12-18): 검토 권유를 못 보고 상신하지 않게 마지막 단계에 오면 채팅을 펼친다(사용자 요청)
+test('마지막 단계에 오면 접혀 있던 채팅을 펼치고, 마지막 단계가 아니면 접힌 그대로 둔다', () => {
+  const { rerenderWith } = renderPopy({ step: 1 });
+  flush();
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  rerenderWith({ step: 4 });
+  flush();
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  rerenderWith({ step: 5 });
+  flush();
+  expect(popyBox().classList.contains('mini')).toBe(false);
+  expect(screen.getByRole('button', { name: '검토 맡기기' })).toBeTruthy();
+});
+
+test('마지막 단계에서 채팅을 접었다가 떠난 뒤 다시 오면 또 펼친다', () => {
+  const { rerenderWith } = renderPopy({ step: 5 });
+  flush();
+  fireEvent.click(screen.getByRole('button', { name: '채팅 접기' }));
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  rerenderWith({ step: 4 });
+  flush();
+  expect(popyBox().classList.contains('mini')).toBe(true);
+  rerenderWith({ step: 5 });
+  flush();
+  expect(popyBox().classList.contains('mini')).toBe(false);
+});
+
 const FORM: PopybaraFormSnapshot = {
   text: '[#1] STEP1 의뢰 상세 · 라인: L1\n[#2] STEP3 · J-ayer 정보 1행: ST_J=O',
   targets: {
@@ -805,6 +832,50 @@ test('전역 Host: 숨기면 부르기 버튼만 남고, 누르면 다시 나타
   fireEvent.click(screen.getByRole('button', { name: /포피바라 부르기/ }));
   expect(charButton()).toBeTruthy();
   expect(localStorage.getItem('popybara_hidden')).toBeNull();
+});
+
+// claude 수정 (2026-12-18): 숨겨 두었어도 마지막 단계에 들어오는 순간 다시 띄운다(사용자 결정)
+/** 의뢰서 화면 흉내 — 지금 단계만 바꿔 등록한다. */
+const FakeRequestStepPage: React.FC<{ step: number }> = ({ step }) => {
+  usePopybaraRequest(makeRequest({ step }));
+  return null;
+};
+
+const renderRequestHost = (step: number) => {
+  const tree = (s: number) => (
+    <MemoryRouter initialEntries={['/request']}>
+      <PopybaraProvider>
+        <FakeRequestStepPage step={s} />
+        <PopybaraHost />
+      </PopybaraProvider>
+    </MemoryRouter>
+  );
+  const view = render(tree(step));
+  return { ...view, goStep: (s: number) => { view.rerender(tree(s)); flush(); } };
+};
+
+test('전역 Host: 숨겨 두었어도 마지막 단계에 들어오면 다시 나타나 채팅을 펼치고 검토를 권한다', () => {
+  localStorage.setItem('popybara_hidden', '1');
+  const { goStep } = renderRequestHost(4);
+  flush();
+  expect(screen.queryByRole('button', { name: /말풍선 열고 닫기/ })).toBeNull();
+  goStep(5);
+  expect(popyBox().classList.contains('mini')).toBe(false);
+  expect(screen.getByText(/제게 검토를 맡겨 보세요/)).toBeTruthy();
+  expect(localStorage.getItem('popybara_hidden')).toBeNull();
+});
+
+test('전역 Host: 마지막 단계에서 다시 숨기면 그대로 숨고, 떠났다 다시 오면 또 나타난다', () => {
+  localStorage.removeItem('popybara_hidden');
+  const { goStep } = renderRequestHost(5);
+  flush();
+  fireEvent.click(screen.getByRole('button', { name: '포피바라 숨기기' }));
+  flush();
+  expect(screen.queryByRole('button', { name: /말풍선 열고 닫기/ })).toBeNull();
+  goStep(4);
+  expect(screen.queryByRole('button', { name: /말풍선 열고 닫기/ })).toBeNull();
+  goStep(5);
+  expect(popyBox().classList.contains('mini')).toBe(false);
 });
 
 // ----- 홈 첫 인사(2026-12-11) -----
