@@ -1538,3 +1538,11 @@ export const validateAdiCdTargets = (
   });
   return { hasIncomplete, hasDuplicate };
 };
+
+// claude 수정 (2026-12-21): MASTER 결재 유지 수정 — 저장해도 제목 끝 상신일(YYMMDD)을 오늘로 바꾸지 않도록 지금 제목에서 읽는다
+/** 제목 끝 `_YYMMDD`(중복 번호 `_N` 이 붙어 있으면 그 앞)에서 상신일을 읽는다. 없으면 undefined. */
+const TITLE_DATE_RE = /_(\d{2})(\d{2})(\d{2})(?:_\d+)?$/;
+export const titleDateFromTitle = (title?: string | null): string | undefined => {
+  const m = TITLE_DATE_RE.exec(title ?? '');
+  return m ? `20${m[1]}-${m[2]}-${m[3]}` : undefined;
+};

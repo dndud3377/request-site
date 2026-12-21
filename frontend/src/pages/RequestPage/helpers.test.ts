@@ -14,7 +14,7 @@ import {
   nocOptionsForSt, findStNocMismatchViolations, isNocEditable, stChangeExtra, soleStSyncRowByLayerid,
   stPastePatches, stPasteReactivatedIds,
   resolveFlowStepSeq, splitStepseq, findFlowStepOrderErrors, formatFlowStepText, sortRowsBySp,
-  findAutoBorrowRowIds,
+  findAutoBorrowRowIds, titleDateFromTitle,
   findAutoNewRowIds,
 } from './helpers';
 import {
@@ -1787,6 +1787,20 @@ describe('findAutoBorrowRowIds', () => {
 
   it('STEP1 제품 이름이 비어 있으면 비교 기준이 없어 빈 목록', () => {
     expect(findAutoBorrowRowIds([row('a', 'O', '신규', 'PART_2000')], '  ')).toEqual([]);
+  });
+});
+
+// claude 수정 (2026-12-21): MASTER 결재 유지 수정 — 제목 끝 상신일을 그대로 두기 위해 지금 제목에서 읽는다
+describe('titleDateFromTitle', () => {
+  it('제목 끝 _YYMMDD 를 YYYY-MM-DD 로 읽는다(중복 번호 _N 이 붙어도)', () => {
+    expect(titleDateFromTitle('라인1(일반)_MAP(NEW)_R_P_X_요청서_261105')).toBe('2026-11-05');
+    expect(titleDateFromTitle('라인1(일반)_MAP(NEW)_R_P_X_[10~20]_261105_3')).toBe('2026-11-05');
+  });
+
+  it('날짜가 없으면 undefined', () => {
+    expect(titleDateFromTitle('기존 제목')).toBeUndefined();
+    expect(titleDateFromTitle('')).toBeUndefined();
+    expect(titleDateFromTitle(undefined)).toBeUndefined();
   });
 });
 

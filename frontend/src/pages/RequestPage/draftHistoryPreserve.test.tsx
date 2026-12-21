@@ -4,6 +4,9 @@
  * claude 수정 (2026-11-22): 반려·중단 문서를 수정 화면에서 임시저장하면 additional_notes.history 가
  * 빈 배열로 저장돼 이전 회차 변경 이력이 영구 삭제됐다(buildEnrichedForm 이 재상신이 아닐 때 history=[]).
  * - 임시저장 PATCH 에 불러온 history 가 그대로(건수·내용) 실려야 한다.
+ *
+ * claude 수정 (2026-12-21): 임시저장·자동저장이 상신 의견(reference_materials)을 빈 값으로 덮어쓰던 문제 —
+ * 불러온 상신 의견이 그대로 실려야 한다.
  */
 import React from 'react';
 import { render, screen, waitFor, act } from '@testing-library/react';
@@ -16,7 +19,14 @@ beforeAll(async () => { await i18n.changeLanguage('ko'); });
 
 window.HTMLElement.prototype.scrollIntoView = () => {};
 
-const mockState: { doc: unknown; payloads: string[] } = { doc: null, payloads: [] };
+const mockState: { doc: unknown; payloads: string[]; notes: string[]; idleSave: (() => void) | null } = {
+  doc: null, payloads: [], notes: [], idleSave: null,
+};
+
+// 20분 자동저장 콜백을 받아 두었다가 테스트에서 직접 부른다.
+jest.mock('../../hooks/useIdleTimer', () => ({
+  useIdleTimer: (cb: () => void) => { mockState.idleSave = cb; },
+}));
 
 jest.mock('../../components/RichTextEditor', () => ({
   __esModule: true,
@@ -33,8 +43,9 @@ jest.mock('../../contexts/AuthContext', () => ({
 jest.mock('../../api/client', () => ({
   documentsAPI: {
     get: () => Promise.resolve({ data: mockState.doc }),
-    update: (_id: number, body: { additional_notes: string }) => {
+    update: (_id: number, body: { additional_notes: string; reference_materials: string }) => {
       mockState.payloads.push(body.additional_notes);
+      mockState.notes.push(body.reference_materials);
       return Promise.resolve({ data: { id: 1 } });
     },
     create: () => Promise.resolve({ data: { id: 1 } }),
@@ -76,6 +87,8 @@ const SAVED_HISTORY = [
   snapshot('2026-11-10T01:00:00.000Z', '요구사항 2차'),
 ];
 
+const SUBMIT_NOTE = '상신 의견 원문';
+
 const docWithHistory = (status: string) => ({
   id: 1,
   status,
@@ -86,7 +99,7 @@ const docWithHistory = (status: string) => ({
   requester_department: '원부서',
   product_name: 'PART_1000',
   production_date: '2026-09-01',
-  reference_materials: '',
+  reference_materials: SUBMIT_NOTE,
   additional_notes: JSON.stringify({
     detail: baseDetail('요구사항 3차'),
     jayerRows: [], oayerRows: [], bbRows: [], history: SAVED_HISTORY,
@@ -101,9 +114,10 @@ const flush = async (times = 20) => {
   }
 };
 
-async function openAndSaveDraft(status: string) {
+async function openEditPage(status: string) {
   mockState.doc = docWithHistory(status);
   mockState.payloads = [];
+  mockState.notes = [];
   render(
     <MemoryRouter initialEntries={[{ pathname: '/request', state: { editDocId: 1 } }]}>
       <ToastProvider>
@@ -113,6 +127,10 @@ async function openAndSaveDraft(status: string) {
   );
   await waitFor(() => expect(screen.getByDisplayValue('고객사A')).toBeDefined());
   await flush();
+}
+
+async function openAndSaveDraft(status: string) {
+  await openEditPage(status);
   const saveBtn = Array.from(document.querySelectorAll('button'))
     .find((b) => b.textContent?.includes(i18n.t('request.save_draft'))) as HTMLButtonElement | undefined;
   if (!saveBtn) throw new Error('임시저장 버튼을 찾지 못했다');
@@ -126,5 +144,21 @@ describe('임시저장 시 변경 이력(history) 보존', () => {
     expect(mockState.payloads).toHaveLength(1);
     const saved = JSON.parse(mockState.payloads[0]);
     expect(saved.history).toEqual(SAVED_HISTORY);
+  });
+});
+
+describe('임시저장·자동저장 시 상신 의견 보존', () => {
+  it.each(['rejected', 'pause', 'under_review'])('%s 문서를 임시저장해도 상신 의견이 지워지지 않는다', async (status) => {
+    await openAndSaveDraft(status);
+    expect(mockState.notes).toEqual([SUBMIT_NOTE]);
+  });
+
+  it('20분 자동저장도 상신 의견을 지우지 않는다', async () => {
+    await openEditPage('pause');
+    if (!mockState.idleSave) throw new Error('자동저장 콜백을 받지 못했다');
+    const idleSave = mockState.idleSave;
+    await act(async () => { idleSave(); });
+    await flush(5);
+    expect(mockState.notes).toEqual([SUBMIT_NOTE]);
   });
 });

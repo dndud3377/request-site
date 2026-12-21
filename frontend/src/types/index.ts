@@ -86,6 +86,9 @@ export type Status =
   | 'approved'
   | 'rejected';
 
+// claude 수정 (2026-12-21): MASTER 가 결재를 유지한 채 내용만 고칠 수 있는 문서 상태(진행 중·중단)
+export const MASTER_EDIT_STATUSES: readonly Status[] = ['under_review', 'pause'];
+
 // claude 수정 (2026-11-04): 중복 상신 차단 — GET /documents/duplicate-check/ 응답 타입 신설
 /** 새로 상신하려는 내용과 같은(라인·제품·process_id) 반려/검토중/중단 문서. */
 export interface DuplicateDocument {
@@ -1126,6 +1129,14 @@ export interface HistorySnapshot {
   bbRows: BbTableRow[];
   // claude 수정 (2026-10-28): 직전 회차 XXXXXX 스냅샷 — 이 기능 배포 이전에 쌓인 회차에는 없다
   extraRows?: ExtraLayerSnapshotRow[];
+  // claude 수정 (2026-12-21): MASTER 가 결재를 유지한 채 고치기 직전 내용이면 채운다 — 같은 회차 안의 수정이라 회차 번호를 늘리지 않는다
+  masterEdit?: HistoryMasterEdit;
+}
+
+/** MASTER 의 진행 중·중단 의뢰서 수정 기록 — 이 스냅샷 다음 내용이 MASTER 가 고친 내용이다. */
+export interface HistoryMasterEdit {
+  name: string;        // 고친 MASTER 이름
+  loginid: string;
 }
 
 // ===== API Response Wrappers =====

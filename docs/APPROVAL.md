@@ -1445,6 +1445,48 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
 - 테스트: `backend/api/tests.py::LayerNpKeywordModelTest`(8)·`LayerNpSkipIntegrationTest`(14, 2026-12-17 O 관련 2건 기대값 변경·2건 추가)·`LayerNpKeywordsApiTest`(1),
   `frontend/src/components/PagedDetailView.jSkipRoute.test.tsx`(2). 러너: **`V-01`~`V-09`**(`docs/APPROVAL_CASES_VALIDATION.md` §3.12).
 
+### Case W — MASTER 결재 유지 수정: 진행 중·중단 의뢰서를 결재 그대로 두고 내용만 저장 (2026-12-21)
+
+- **의도(사용자)**: 상신 중인 요청서의 오타·잘못된 값을 고치려면 반려·중단을 거쳐야 했고(결재를 처음부터 다시 받는다),
+  쿼리·API 로 직접 고치면 오래 걸린다. MASTER 는 진행 중에도 반려·중단 없이 내용만 고쳐 저장할 수 있어야 한다.
+- **사용자 결정**: ① 이미 합의한 단계는 **그대로 유지**(결재 단계·경로를 다시 계산하지 않는다) ② 대상 상태는 **진행 중(`under_review`)·중단(`pause`)**
+  (승인 완료 문서는 범위 밖) ③ 고치기 전 내용은 **변경 이력에 기록**(결재 코멘트·메일 알림은 없다) ④ 결재 경로를 정하는 항목(요청 목적·상세 목적·
+  예외 구역 값 등)도 **전부 수정 허용** — 바꿔도 결재 경로는 다시 계산하지 않는다.
+- **서버**: 변경 없음. `doc_permissions.can_edit` 는 MASTER 를 모든 상태에서 허용하고, `update` 의 MAP 정보 잠금도 MASTER 는 제외한다(2026-11-05).
+  PATCH 는 내용만 바꾸고 결재 단계·상태를 건드리지 않는다. 철회 요청 확인 대기 중에는 종전대로 400(`_WITHDRAW_PENDING_EDIT_ERROR`).
+- **결재 현황 상세 모달**: `✏️ 수정 (결재 유지)`(`approval.master_edit`) — MASTER · 투어 아님 · 철회 요청 확인 대기 아님 ·
+  `status ∈ MASTER_EDIT_STATUSES`(`frontend/src/types/index.ts`, `['under_review','pause']`)일 때만 보인다(목록 행에는 없다).
+  누르면 `/request` 를 `state { editDocId, masterEdit: true }` 로 연다. 중단 문서의 `▶ 수정`(재개)은 그대로 있다.
+- **편집 화면(`RequestPage` — `isMasterEditMode`)**: MASTER + `state.masterEdit` + 불러온 문서 상태가 `MASTER_EDIT_STATUSES` 일 때만 켜진다.
+  - 제목·안내: `request.master_edit_title`/`master_edit_subtitle`. 중단 문서도 이 모드에서는 재개 모드가 아니다(`isResumeMode` 꺼짐).
+  - 마지막 단계 버튼이 `💾 저장 (결재 유지)`(`request.master_edit_save`). 검증은 상신과 같다(필수값·자동 미진행·자동 차용·SP 정렬·J/O 0행 확인).
+    통과하면 상신 모달 대신 확인 창(`request.master_edit_confirm_*`) → `documentsAPI.update` **한 번만** 부른다
+    (`submit`·`resubmit`·`requesterResubmit`·`resume`·`peerSubmit` 미호출). 성공하면 결재 현황으로 돌아간다.
+  - 임시저장 버튼과 20분 자동저장은 이 모드에서 꺼진다(검증·이력 없이 진행 중 문서를 덮어쓰지 않게).
+  - 그대로 남기는 값: 상신 의견(`reference_materials`), 제목 끝 상신일(`_YYMMDD`, `helpers.titleDateFromTitle`), 상신 당시
+    Validation System 값(`detail.validation_system_submitted`).
+- **변경 이력(`additional_notes.history[]`)**: 고치기 전 내용을 스냅샷으로 쌓고 `masterEdit: { name, loginid }` 를 붙인다(`HistorySnapshot.masterEdit`).
+  - 회차 이름(`utils/historyRounds.ts` `historyRoundLabels`): MASTER 수정 뒤 내용은 회차 번호를 늘리지 않는다 —
+    예: `1차 제출 → 2차 제출 → 2차 제출 (MASTER 수정: 이름) → 현재`. 현재 내용이 MASTER 가 고친 내용이면 `현재 (최신 · MASTER 수정: 이름)`.
+  - 진행 중 화면의 '바뀐 값' 강조 기준(`diffBaseSnapshot`): MASTER 수정 스냅샷을 건너뛰고 **직전 회차** — 결재자가 보던 직전 회차 대비 강조가
+    그대로 남고 MASTER 가 고친 값이 더해진다. 직전 회차가 없으면(1차 제출 중 수정) 처음 제출한 내용과 비교한다.
+  - 공정 탭 '적용된 Map Option' 회차(서버 `applied_map_option_snapshots`)는 서버 회차 기준이라 영향이 없다.
+- **주의**: 결재 경로를 정하는 값을 바꿔도 결재선은 그대로다(사용자 결정 ④). MASTER 가 편집하는 동안 다른 사람이 Validation System·Partial Shot 을
+  전용 API 로 바꾸면 MASTER 저장이 화면에 불러온 값으로 덮어쓴다(편집 화면 공통 — 동시 편집 잠금 없음).
+- **MASTER 수정 뒤 반려 → 재상신 (2026-12-21 확인 · 사용자 결정: 지금대로 둔다)**:
+  - R 생략(Case T, `_should_skip_r_stage`)·O 생략(Case U, `_should_skip_o_stage`)은 **반려 스냅샷 ↔ 재상신 내용**을 비교한다.
+    MASTER 수정은 반려 전에 저장돼 반려 스냅샷에 이미 들어 있으므로, 내용 그대로 재상신하면 MASTER 가 바꾼 MAP 정보·J-ayer·O-ayer 를
+    **R·O 가 다시 보지 않고 생략된다** — MASTER 수정을 합의된 내용으로 본다는 결정(①)과 같은 방향이다.
+    (대조: 의뢰자가 반려 **뒤** 같은 값을 바꾸면 종전대로 R·O 가 다시 생긴다 — `OSkipStageIntegrationTest.test_oayer_change_recreates_o` 등.)
+  - 실행 확인(상신 → PL → R → O 합의 → MASTER PATCH → P 반려 → 내용 그대로 재상신 → PL 합의): 수정 없음·MAP 정보(`map_value_x`)·
+    O-ayer(`st`)·J-ayer(`pp`) 수정 네 경우 모두 2회차 단계가 PL·P·J(R·RS·O 없음)로 같았다.
+  - 변경 이력: 재상신 때 MASTER 수정본이 표시 없는 스냅샷으로 쌓여 `1차 제출 → 1차 제출 (MASTER 수정: 이름) → 현재` 가 되고,
+    2회차 진행 중 화면의 강조 기준은 MASTER 수정본이다 — 2회차에는 의뢰자가 반려 뒤 고친 값만 강조되고 MASTER 가 바꾼 값은 '이력 확인'에서 본다.
+  - R 합의 뒤 MAP 정보 잠금은 저장본(MASTER 수정본) 기준이라 의뢰자는 MASTER 값 그대로 재상신할 수 있고 이전 값으로 되돌리지는 못한다(코드 확인, 실행 확인 안 함).
+  - 중단 → 재개 경로(O 생략이 중단 확정 스냅샷 기준)는 확인하지 않았다.
+- 테스트: `frontend/src/pages/RequestPage/masterEditSave.test.tsx`(4), `frontend/src/pages/ApprovalPage.masterEdit.test.tsx`(5),
+  `frontend/src/utils/historyRounds.test.ts`(6), `RequestPage/helpers.test.ts::titleDateFromTitle`(2).
+
 ### 영업일 계산 (`utils.py:158` `calculate_business_due_date`)
 - start_date(당일 포함) 기준 n번째 영업일. 주말 + `Holiday(isholiday='Y')` 제외.
 
@@ -2132,6 +2174,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 
 ## 7. 상세 보기(PagedDetailView) 변경 이력
 
+- **(2026-12-21) MASTER 결재 유지 수정 이력**: 변경 이력 회차 이름과 진행 중 화면의 비교 기준이 MASTER 수정 스냅샷(`history[].masterEdit`)을 회차와 구분한다 — 상세는 Case W.
 - **(2026-09-23 후속) "PRODUCT 담당자" Chip 위치를 "기본 정보" → "상세 정보"로 이동**: product
   담당자 피드백 — 바로 아래 "PRODUCT 담당자 Chip 추가" 항목에서 "고객/업체명 / 요구 사항" Chip
   줄(기본 정보 카드, `approval.section_basic`)에 넣었던 것을, 흐름도(`request.flow_chart`)가 아니라
