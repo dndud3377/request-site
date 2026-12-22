@@ -570,7 +570,7 @@ class RequestDocument(models.Model):
             if self.matches_np_keyword(table, r.get('sd'), r.get('pp')) and not self.is_np_row(r)
         ]
 
-    # claude 수정 (2026-12-21): 변경 감지가 '같은 Layer 의 ST O 행이 있는 미진행 행'은 비교하게 바뀌어 docstring 의 근거 문구를 정확히 고침
+    # claude 수정 (2026-12-22): 변경 감지의 미진행 행 비교 예외가 J 공유 필터 행으로 좁혀져 docstring 의 근거 문구를 맞춤
     def layer_rows_allow_skip(self, table, master_rows):
         """저장된 J/O 표와 지금 마스터 DB 행(`master_rows`, layer_drift._row_dict 형식)으로 그 표의 결재 단계를
         건너뛸 수 있는지 판정한다(순수 판정 — 조회·경로 확인은 호출부 책임).
@@ -578,8 +578,8 @@ class RequestDocument(models.Model):
         - 0행 표: 마스터 DB 도 0건일 때만 건너뛴다(화면 버그·조회 실패로 행이 사라진 채 상신된 경우를 막는다).
         - 그 밖: 저장 행과 마스터 행의 stepseq 목록이 **정확히 같고**, 마스터 행이 모두 키워드에 걸리며
           (마스터의 SD·PP 기준), 저장 행이 모두 ST 'X' + '미진행' 일 때만 건너뛴다.
-          변경 감지(`layer_drift._diff_rows`)는 같은 표에 같은 layerid 의 ST O 계열 행이 없는 미진행 행을 비교에서
-          빼는데, 건너뛰기 대상 표는 모든 행이 X·미진행이라 전부 비교에서 빠진다 — 그래서 여기서는 쓰지 않는다.
+          변경 감지(`layer_drift._diff_rows`)는 미진행 행을 비교에서 뺀다(예외는 같은 J 표에 같은 layerid 의 ST O 계열
+          행이 있는 J 공유 필터 행뿐). 건너뛰기 대상 표는 모든 행이 X·미진행이라 전부 비교에서 빠지므로 여기서는 쓰지 않는다.
         """
         saved_rows = self.get_detail().get(self.LAYER_ROWS_KEYS[table]) or []
         if not saved_rows:
