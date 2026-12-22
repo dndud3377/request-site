@@ -728,23 +728,6 @@ tr.row-auto-change-flash {
 .badge-mail-scheduled { background: transparent; color: #7c3aed; border: 1px solid #7c3aed; padding: 2px 9px; white-space: nowrap; }
 
 /* J/O-layer '변경 감지' 뱃지(결재 현황 목록·상세보기 공용) — 버튼이라 브라우저 기본 테두리를 지운다 */
-/* claude 수정 (2026-12-22): ACS check — 표 안 배지는 행 높이를 키우지 않게 작게, 고르지 않은 중복 행은 연한 회색 글자로 */
-.acs-badge { padding: 0 8px; font-size: 0.65rem; white-space: nowrap; }
-.table tr.acs-row-off td { color: #7b90b1; }
-.table tr.acs-row-pick { cursor: pointer; }
-.table tr.acs-row-group td { background: var(--bg-card-hover); color: var(--text-primary); font-weight: 700; }
-.acs-guide {
-  display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
-  background: var(--accent-light); border-radius: var(--radius-md); padding: 8px 14px; margin-bottom: 10px;
-  font-size: 0.82rem; color: var(--text-secondary);
-}
-.acs-guide-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.acs-guide-actions label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
-.acs-hint-link {
-  border: none; background: none; padding: 0; font-family: inherit; font-size: 0.78rem; text-align: right;
-  color: var(--danger); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
-}
-
 .badge-layer-drift { background: rgba(220, 53, 69, 0.1); color: #dc3545; border: none; font-family: inherit; }
 
 /* ===== 병렬 합의 단계 '현재 단계' 3행 2열 그리드(docs/APPROVAL.md §3.3) =====

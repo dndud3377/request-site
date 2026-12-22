@@ -48,8 +48,6 @@ import {
   ProcessDesignRuleOverride,
   DocumentDesignRuleOverride,
   ValidationSystemValue,
-  AcsSelections,
-  AcsCheckResponse,
   PartialShotValue,
   PartialShotUpdateResponse,
   LayerFilterSet,
@@ -440,12 +438,6 @@ const updateValidationSystem = async (docId: number, value: ValidationSystemValu
   return { data };
 };
 
-// claude 수정 (2026-12-22): ACS check 저장 — round 는 화면이 보고 있는 회차(그 사이 재상신됐으면 서버가 거부한다)
-const saveAcsCheck = async (docId: number, round: number, selections: AcsSelections) => {
-  const data = await post<AcsCheckResponse>(`/documents/${docId}/acs-check/`, { round, selections });
-  return { data };
-};
-
 // claude 수정 (2026-11-30): O 합의 뒤에도 변경 가능 — 합의한 O 가 대기중으로 돌아가면 응답 o_reset=true
 /**
  * 진행 중 문서의 Partial Shot 계측 필요 값을 상신자 본인이 변경한다.
@@ -707,7 +699,6 @@ export const documentsAPI = {
   rejectStep,
   updateValidationSystem,
   updatePartialShot,
-  saveAcsCheck,
   assignStep,
   addPostApprover,
   removePostApprover,

@@ -22,7 +22,7 @@ const doc = { id: 1, title: 'export-button-doc' } as unknown as RequestDocument;
 const renderButton = (shots: ExportAllScreenshots | null) => {
   const ref = createRef<PagedDetailViewHandle>();
   if (shots) {
-    (ref as React.MutableRefObject<PagedDetailViewHandle>).current = { captureAllScreenshots: async () => shots, openExtraTab: () => undefined };
+    (ref as React.MutableRefObject<PagedDetailViewHandle>).current = { captureAllScreenshots: async () => shots };
   }
   render(<ToastProvider><ExportAllButton doc={doc} pagedDetailViewRef={ref} /></ToastProvider>);
   return screen.getByRole('button');

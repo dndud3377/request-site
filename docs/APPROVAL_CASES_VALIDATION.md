@@ -162,12 +162,12 @@
  + 반려 지점 9 (§2.4)
  + 진행 중 이벤트 9 (§2.5)
  + 권한·인가·동시성 분기 (§3.10, §3.11)
-→ 동작이 갈리는 지점으로 압축한 실행 케이스 166건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신, 2026-12-17 X-18 추가, 2026-12-22 PE-15·PE-16 추가)
+→ 동작이 갈리는 지점으로 압축한 실행 케이스 164건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신, 2026-12-17 X-18 추가)
 ```
 
 ---
 
-## 3. 검증 케이스 166건 (러너 케이스 ID 와 1:1)
+## 3. 검증 케이스 164건 (러너 케이스 ID 와 1:1)
 
 각 케이스는 `python3 -m scripts.approval_cases.run_cases --case <ID>` 로 **개별 실행**된다.
 표의 "기대 결과"가 러너의 판정 기준이고, "근거"는 코드 대조 지점이다.
@@ -276,8 +276,6 @@
 | PE-12 | 레거시(EV 살아있음) | 검토자 없이도 통과 | `views.py:878` |
 | PE-13 | E comment 이력 존재 | 덮어쓰지 않고 덧붙임 | `views.py:907` |
 | PE-14 | P 완료 | TE_O·TE_J 완료 통보 | `views.py:1570` |
-| PE-15 | XXXXXX 중복 Layer 미선택, 검토자 없는 P 합의 (2026-12-22) | 400, `acs-check/` 저장 후 합의 성공. 중복 Layer 가 없는 조합이면 SKIP | APPROVAL.md ACS check |
-| PE-16 | XXXXXX 중복 Layer 미선택, 검토자 지정 (2026-12-22) | P 합의는 통과, PV 합의는 400 → 저장 후 합의 성공. 중복 없으면 SKIP | APPROVAL.md ACS check |
 
 ### 3.6 그룹 F — 최종 승인 판정 16건 (§2.3 종단 순열)
 
@@ -460,7 +458,7 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 
 ### 4-2. 실행
 ```bash
-python3 -m scripts.approval_cases.run_cases --list                  # 166건 목록
+python3 -m scripts.approval_cases.run_cases --list                  # 164건 목록
 python3 -m scripts.approval_cases.run_cases                         # 전체
 python3 -m scripts.approval_cases.run_cases --group F --group PE    # 그룹만
 python3 -m scripts.approval_cases.run_cases --case F-05 --case X-09 # 개별
@@ -607,7 +605,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 ## 9. 보고 형식
 
-### 9-1. 케이스 결과표(166행)
+### 9-1. 케이스 결과표(164행)
 러너의 `--report` 출력을 그대로 붙이고, SKIP 은 사유까지 남긴다.
 
 | ID | 판정 | 근거(실행 출력) | 비고 |
@@ -637,7 +635,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 1. `CLAUDE.md` → `docs/APPROVAL.md` → 이 문서 순으로 읽는다.
 2. §5 로 백엔드 전체 테스트를 돌려 기준선을 잡는다.
-3. §4 러너로 **166건을 전부** 실행하고 `--report` 로 결과를 남긴다.
+3. §4 러너로 **164건을 전부** 실행하고 `--report` 로 결과를 남긴다.
 4. FAIL·SKIP 은 §9 형식으로 보고한다. **SKIP 을 통과로 바꿔 적지 않는다.**
 5. §6 수동 시나리오로 화면 표시를 확인한다(러너가 만든 문서를 그대로 쓴다).
 6. **버그를 발견해도 고치지 않는다.** §9-2 로 보고하고 사용자의 결정을 기다린다.
