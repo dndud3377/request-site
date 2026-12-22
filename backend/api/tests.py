@@ -12606,11 +12606,29 @@ class LayerDriftAutoRejectTest(TestCase):
         self.assertIn('STEP S2', self.zone3_step.comment)
         self.assertNotIn('STEP S1', self.zone3_step.comment)
 
-    # ----- 미진행 행이라도 같은 표에 같은 layerid 의 ST O 행이 있으면 비교 대상 -----
-    # claude 수정 (2026-12-21): 같은 Layer 가 ST O 로 진행되면 미진행 행도 변경 감지(배지·자동 반려)하는지 검증
+    # ----- J 공유 필터에 걸리는 미진행 행은 J 표에 같은 layerid 의 ST O 행이 있으면 비교 대상 -----
+    # claude 수정 (2026-12-22): 비교 예외를 J 표의 J 공유 필터 행으로 한정 — 필터에 안 걸리는 행·O 표는 계속 제외되는지 검증
 
     def _row(self, noc, st, **kwargs):
         return {**self._saved(**kwargs), 'new_or_copy': noc, 'st': st}
+
+    def _filter(self, table='J', **words):
+        return LayerFilterSet.objects.create(table=table, label='f', words={'sp': [], 'sd': [], 'pp': [], **words})
+
+    def _assert_not_detected(self, doc):
+        self._cycle(3)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'under_review')
+        self.assertFalse(doc.layer_drift_detected)
+
+    def _same_layer_doc(self):
+        """J 표에 같은 layerid 의 미진행 행(S1, recipeid 가 마스터에서 바뀜)과 ST O 행(S2)이 있는 문서."""
+        self._master(stepseq='S1', recipeid='RNEW', layerid='L1', descript='DNEW')
+        self._master(stepseq='S2', layerid='L1')
+        return self._doc([
+            self._row('미진행', 'X', sp='S1', sd='DOLD', pp='ROLD', layerid='L1'),
+            self._row('신규', 'O', sp='S2', layerid='L1'),
+        ])
 
     def _master_ovl(self, stepseq='S1', recipeid='R1', layerid='L1', descript='D1'):
         from .models import PhotoStepS1Ov
@@ -12620,7 +12638,8 @@ class LayerDriftAutoRejectTest(TestCase):
         )
 
     def test_not_proceeding_row_with_same_layer_st_o_row_rejects(self):
-        """미진행 행과 같은 layerid 의 ST O 행이 같은 표에 있으면 미진행 행의 recipeid 변경으로 반려된다."""
+        """J 공유 필터에 걸리는 미진행 행은 같은 J 표에 같은 layerid 의 ST O 행이 있으면 recipeid 변경으로 반려된다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master(stepseq='S2', recipeid='R2', layerid='L1')
         doc = self._doc([
@@ -12640,6 +12659,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_same_layer_st_o_row_removed_from_master_rejects(self):
         """그런 미진행 행의 stepseq 가 마스터에서 사라지면 '행 삭제'로 반려된다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S2', layerid='L1')
         doc = self._doc([
             self._row('미진행', 'X', sp='S1', layerid='L1'),
@@ -12653,6 +12673,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_same_layer_st_o_row_sd_change_is_badge_only(self):
         """그런 미진행 행도 일반 행과 같다 — descript 만 바뀌면 배지만 뜨고 반려하지 않는다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', descript='DNEW', layerid='L1')
         self._master(stepseq='S2', layerid='L1')
         doc = self._doc([
@@ -12666,6 +12687,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_same_layer_st_o_d_row_rejects(self):
         """ST 'O (D)' 도 O 계열이다 — 같은 layerid 의 'O (D)' 행이 있으면 미진행 행 변경으로 반려된다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master(stepseq='S2', layerid='L1')
         doc = self._doc([
@@ -12678,6 +12700,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_layerid_compared_after_strip(self):
         """layerid 는 앞뒤 공백을 빼고 비교한다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master(stepseq='S2', layerid='L1')
         doc = self._doc([
@@ -12690,6 +12713,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_same_layer_only_x_rows_is_ignored(self):
         """같은 layerid 행이 있어도 ST 가 O 가 아니면(X·기등록, X·미진행) 계속 비교에서 빠진다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master(stepseq='S2', layerid='L1')
         self._master(stepseq='S3', layerid='L1')
@@ -12705,6 +12729,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_st_o_row_on_other_layer_is_ignored(self):
         """ST O 행이 있어도 layerid 가 다르면 미진행 행은 계속 비교에서 빠진다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master(stepseq='S2', layerid='L2')
         doc = self._doc([
@@ -12718,6 +12743,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_same_layer_st_o_row_only_in_other_table_is_ignored(self):
         """같은 layerid 의 ST O 행이 반대편 표(O)에만 있으면 J 표의 미진행 행은 계속 비교에서 빠진다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master_ovl(stepseq='S2', layerid='L1')
         doc = self._doc(
@@ -12731,6 +12757,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_not_proceeding_row_with_empty_layerid_is_ignored(self):
         """layerid 가 빈 미진행 행은 layerid 가 빈 ST O 행이 있어도 계속 비교에서 빠진다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='')
         self._master(stepseq='S2', layerid='')
         doc = self._doc([
@@ -12744,6 +12771,7 @@ class LayerDriftAutoRejectTest(TestCase):
 
     def test_layer_delete_row_with_same_layer_st_o_row_is_still_ignored(self):
         """layer삭제 행은 같은 layerid 의 ST O 행이 있어도 계속 비교에서 빠진다."""
+        self._filter(sp=['S1'])
         self._master(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master(stepseq='S2', layerid='L1')
         doc = self._doc([
@@ -12755,19 +12783,79 @@ class LayerDriftAutoRejectTest(TestCase):
         self.assertEqual(doc.status, 'under_review')
         self.assertFalse(doc.layer_drift_detected)
 
-    def test_oayer_not_proceeding_row_with_same_layer_st_o_row_rejects(self):
-        """O 표도 같은 규칙이다 — O 표 안에 같은 layerid 의 ST O 행이 있으면 미진행 행 변경으로 반려된다."""
+    def test_not_proceeding_row_without_j_filter_is_ignored(self):
+        """J 공유 필터가 없으면(직접 미진행을 고른 경우) 같은 layerid 의 ST O 행이 있어도 비교에서 빠진다."""
+        self._assert_not_detected(self._same_layer_doc())
+
+    def test_not_proceeding_row_not_matching_j_filter_is_ignored(self):
+        """J 공유 필터가 있어도 그 행이 걸리지 않으면 비교에서 빠진다."""
+        self._filter(sp=['S9'], sd=['NOPE'], pp=['NOPE'])
+        self._assert_not_detected(self._same_layer_doc())
+
+    def test_not_proceeding_row_matching_only_env_keyword_is_ignored(self):
+        """.env '자동 미진행' 키워드에만 걸리는 미진행 행은 비교에서 빠진다."""
+        with self.settings(LAYER_NP_KEYWORDS={'J': {'sd': ['DOLD'], 'pp': []}, 'O': {'sd': [], 'pp': []}}):
+            self._assert_not_detected(self._same_layer_doc())
+
+    def test_not_proceeding_row_matching_env_keyword_and_j_filter_rejects(self):
+        """.env 키워드와 J 공유 필터에 둘 다 걸리면 비교한다."""
+        self._filter(sd=['DOLD'])
+        doc = self._same_layer_doc()
+        with self.settings(LAYER_NP_KEYWORDS={'J': {'sd': ['DOLD'], 'pp': []}, 'O': {'sd': [], 'pp': []}}):
+            self._cycle(2)
+        doc.refresh_from_db()
+        self.assertEqual(doc.status, 'rejected')
+
+    def test_j_filter_matches_saved_sd_and_pp_case_insensitively(self):
+        """필터 판정은 문서에 저장된 SD·PP 로도 한다(대소문자 무관·부분 일치)."""
+        for words in ({'sd': ['dol']}, {'pp': ['rol']}):
+            with self.subTest(words=words):
+                LayerFilterSet.objects.all().delete()
+                self.PhotoStepS1.objects.all().delete()
+                self._filter(**words)
+                doc = self._same_layer_doc()
+                self._cycle(2)
+                doc.refresh_from_db()
+                self.assertEqual(doc.status, 'rejected')
+
+    def test_o_filter_does_not_apply_to_j_table(self):
+        """O 공유 필터에 걸리는 것은 J 표 판정에 쓰지 않는다."""
+        self._filter(table='O', sp=['S1'])
+        self._assert_not_detected(self._same_layer_doc())
+
+    def test_deleting_j_filter_clears_badge_and_does_not_reject(self):
+        """배지가 뜬 뒤 J 공유 필터를 지우면 다음 주기에 배지가 사라지고 반려되지 않는다."""
+        j_filter = self._filter(sp=['S1'])
+        doc = self._same_layer_doc()
+        self._cycle()
+        doc.refresh_from_db()
+        self.assertTrue(doc.layer_drift_detected)
+        j_filter.delete()
+        self._assert_not_detected(doc)
+
+    def test_oayer_not_proceeding_row_is_ignored_even_with_filters(self):
+        """O 표에는 적용하지 않는다 — J·O 공유 필터에 걸리고 같은 layerid 의 ST O 행이 있어도 비교에서 빠진다."""
+        self._filter(table='J', sp=['S1'])
+        self._filter(table='O', sp=['S1'])
         self._master_ovl(stepseq='S1', recipeid='RNEW', layerid='L1')
         self._master_ovl(stepseq='S2', layerid='L1')
         doc = self._doc([], oayer_rows=[
             self._row('미진행', 'X', sp='S1', pp='ROLD', layerid='L1'),
             self._row('신규', 'O', sp='S2', layerid='L1'),
         ])
-        self._cycle(2)
-        doc.refresh_from_db()
-        self.assertEqual(doc.status, 'rejected')
-        self.zone3_step.refresh_from_db()
-        self.assertIn('O-layer STEP S1', self.zone3_step.comment)
+        self._assert_not_detected(doc)
+
+    def test_j_filter_is_read_once_per_cycle(self):
+        """J 공유 필터는 문서 수와 관계없이 주기마다 한 번만 조회한다."""
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        self._master()
+        for _ in range(3):
+            self._doc([self._saved()])
+        with CaptureQueriesContext(connection) as ctx:
+            self._cycle()
+        table = LayerFilterSet._meta.db_table
+        self.assertEqual(sum(table in q['sql'] for q in ctx.captured_queries), 1)
 
     # ----- stepseq 끝 문구(DRIFT_IGNORED_STEPSEQ_SUFFIXES) 제외 -----
     # claude 수정 (2026-10-22): stepseq 가 지정 문구로 끝나면 값 변경·삭제·신규 추가 모두 무시하는지 검증
