@@ -11,7 +11,7 @@ import Modal, { ConfirmModal } from '../components/Modal';
 import LayerDriftModal from '../components/LayerDriftModal';
 import { useToast } from '../components/Toast';
 import { useAuth } from '../contexts/AuthContext';
-import PagedDetailView, { ReviewItemsPanelProps, PagedDetailViewHandle } from '../components/PagedDetailView';
+import PagedDetailView, { AcsCheckControl, ReviewItemsPanelProps, PagedDetailViewHandle } from '../components/PagedDetailView';
 // claude 수정 (2026-12-21): 합의·반려·중단·철회 사유 '내 문구'
 import CommentPhrasePicker from '../components/CommentPhrasePicker';
 import { ReviewItemsNotice } from '../components/ReviewItems';
@@ -23,7 +23,7 @@ import {
   sanitizePresetValues, isPresetActive, hasAnyPresetFilter, buildPresetSummary,
 } from '../components/FilterPresetModals';
 import RouteChangeModal from '../components/RouteChangeModal';
-import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, UserGroup, ReviewItem, LayerFilterSet, LayerFilterPreview, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor, MASTER_EDIT_STATUSES } from '../types';
+import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, AcsSelections, UserGroup, ReviewItem, LayerFilterSet, LayerFilterPreview, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor, MASTER_EDIT_STATUSES } from '../types';
 import { formatDate, formatTime } from '../utils/date';
 import ExportAllButton from '../components/ExportAllButton';
 import FilterManageModal from './RequestPage/components/FilterManageModal';
@@ -39,6 +39,7 @@ import {
 import { OPTION_LINE, OPTION_REQUEST_PURPOSE, MAP_TYPE_CLONE, MAP_TYPE_EXISTING, MAP_TYPE_DELETE_REQ } from './RequestPage/constants';
 import { TOUR_APPROVAL_DOCS, TOUR_APPROVAL_MY_IDS, TOUR_APPROVAL_DETAIL_DOC, TOUR_APPROVAL_ASSIGN_DOC, TOUR_ASSIGN_MEMBERS, TOUR_REVIEW_ITEM_CANDIDATES, TOUR_PAUSE_REASON } from './approvalTourSeed';
 import StepGuideTour, { StepGuideGroup } from '../components/StepGuideTour';
+import { canEditAcsCheck, isAcsCheckBlocking, isAcsCheckDone } from '../utils/acsCheck';
 import { usePopybaraApprovalDocument } from '../components/Popybara/PopybaraProvider';
 
 // "그룹 지정" 하이라이트 가이드 투어 시연용 — 실제 목록(allDocs/docs)은 건드리지 않고
@@ -572,6 +573,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   const [reviewItemCandidates, setReviewItemCandidates] = useState<UserWithRole[]>([]);
   const [reviewerSelectedIds, setReviewerSelectedIds] = useState<string[]>([]);
   const [reviewerDropdownOpen, setReviewerDropdownOpen] = useState(false);
+  // claude 수정 (2026-12-22): ACS check 에서 고르는 중인 값 — 어느 문서·회차를 보고 고른 것인지 함께 들고 있어, 재상신으로 표가 바뀌면 버려진다
+  const [acsDraft, setAcsDraft] = useState<{ docId: number; round: number; selections: AcsSelections } | null>(null);
 
   const handleLoadTeamMembers = async (agent: AgentType): Promise<UserWithRole[]> => {
     // 투어: 실제 API 대신 샘플 팀 인원을 반환(실제 지정 UI와 동일하게 select 채움)
@@ -1036,6 +1039,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     setAssigningUserId('');
     setTeamMembers([]);
     setRouteModalOpen(false);
+    setAcsDraft(null);
     setReviewerSelectedIds([]);
     setReviewerCandidates([]);
     setReviewerDropdownOpen(false);
@@ -1307,6 +1311,38 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     } catch {
       addToast(t('common.process_error'), 'error');
     }
+  };
+
+  // claude 수정 (2026-12-22): XXXXXX 탭 ACS check — 고를 수 있는 사람(P 담당자·검토자·MASTER)에게만 버튼과 선택 모드를 연다
+  const startAcsCheck = (doc: RequestDocument): void =>
+    setAcsDraft({ docId: doc.id, round: getCurrentRound(doc), selections: { ...(isAcsCheckDone(doc) ? doc.acs_check?.selections : undefined) } });
+
+  const handleSaveAcsCheck = async (docId: number, round: number, selections: AcsSelections): Promise<void> => {
+    setProcessing(true);
+    try {
+      await documentsAPI.saveAcsCheck(docId, round, selections);
+      setAcsDraft(null);
+      addToast(t('approval.acs_saved'), 'success');
+      await refreshAndSelect(docId);
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t('common.process_error'), 'error');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const buildAcsCheckControl = (doc: RequestDocument | null): AcsCheckControl | undefined => {
+    if (!doc || isTourMode || !canEditAcsCheck(doc, (step) => canUserAgree(currentUser, step))) return undefined;
+    const round = getCurrentRound(doc);
+    const draft = acsDraft && acsDraft.docId === doc.id && acsDraft.round === round ? acsDraft.selections : null;
+    return {
+      draft,
+      saving: processing,
+      onStart: () => startAcsCheck(doc),
+      onPick: (layerid, index) => setAcsDraft((prev) => prev && { ...prev, selections: { ...prev.selections, [layerid]: index } }),
+      onCancel: () => setAcsDraft(null),
+      onSave: () => { if (draft) handleSaveAcsCheck(doc.id, round, draft); },
+    };
   };
 
   // ===== J-ayer 검토 항목 =====
@@ -2923,6 +2959,9 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
         // E(MASK) 합의는 검토자(EV)가 한 명 이상 필요 — 하단 [합의] 버튼의 needsReviewerPick 과 같은 규칙
         const masterNeedsReviewer = pickedStep?.agent === 'E' && isAgree
           && reviewerSelectedIds.length === 0 && existingReviewers.length === 0;
+        // claude 수정 (2026-12-22): MASTER 가 P·P 검토자를 대신 합의할 때도 ACS check 가 필요하다(서버와 같은 규칙)
+        const masterNeedsAcs = isAgree && isAcsCheckBlocking(selected, pickedStep, reviewerSelectedIds.length > 0 || existingReviewers.length > 0);
+        const masterAcsEditing = isAgree && (pickedStep?.agent === 'P' || pickedStep?.agent === 'PV') && !!buildAcsCheckControl(selected)?.draft;
         const reviewerOptions = reviewerCandidates.filter((u) =>
           u.loginid !== pickedStep?.assignee_loginid && !existingReviewers.includes(u.loginid)
         );
@@ -2943,7 +2982,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 <button
                   className={isAgree ? 'btn btn-primary' : 'btn btn-danger'}
                   onClick={handleConfirmAction}
-                  disabled={processing || (masterPick && (!pickedStep || masterNeedsReviewer))}
+                  disabled={processing || (masterPick && (!pickedStep || masterNeedsReviewer || masterNeedsAcs || masterAcsEditing))}
                 >
                   {masterPick
                     ? t(isAgree ? 'approval.master_act_submit_agree' : 'approval.master_act_submit_reject')
@@ -2998,6 +3037,12 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                         </p>
                       )}
                     </div>
+                  )}
+                  {(masterNeedsAcs || masterAcsEditing) && (
+                    <p style={{ margin: '6px 0 0', fontSize: '0.78rem', color: 'var(--danger)' }}>
+                      {t(masterAcsEditing ? 'approval.acs_editing_hint'
+                        : pickedStep?.agent === 'PV' ? 'approval.acs_required_hint_reviewer' : 'approval.acs_required_hint')}
+                    </p>
                   )}
                 </div>
               )}
@@ -3336,6 +3381,17 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
           const needsReviewerPick = reviewerPickStep?.agent === 'E'
             && reviewerSelectedIds.length === 0
             && existingReviewerLoginids.length === 0;
+          // claude 수정 (2026-12-22): P·P 검토자는 XXXXXX 중복 Layer 를 고르기(ACS check) 전에는 합의할 수 없다.
+          // MASTER 는 [합의] 창에서 고른 단계 기준으로 따로 막는다. 고르다 만 값이 있으면 저장·취소를 먼저 하게 한다.
+          const acsControl = buildAcsCheckControl(selected);
+          const acsHasReviewer = reviewerSelectedIds.length > 0 || existingReviewerLoginids.length > 0;
+          const isAcsStep = !isTourMode && !masterActsByPick && (actableStep?.agent === 'P' || actableStep?.agent === 'PV');
+          const acsEditing = isAcsStep && !!acsControl?.draft;
+          const needsAcsCheck = isAcsStep && isAcsCheckBlocking(selected, actableStep, acsHasReviewer);
+          const openAcsCheck = (): void => {
+            pagedDetailViewRef.current?.openExtraTab();
+            if (!acsControl?.draft) startAcsCheck(selected);
+          };
 
           // claude 수정 (2026-10-27): 작성자 본인에 더해 공유 그룹 멤버도 결재 경로 변경·중단 요청 취소·후결자 관리 가능
           // 결재 경로 변경 가능 여부: 작성자 본인·공유 그룹 멤버 또는 MASTER, 진행 중(under_review)인 문서.
@@ -3966,9 +4022,18 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                       )}
                     </div>
                   )}
+                  {(acsEditing || needsAcsCheck) && (
+                    <button type="button" className="acs-hint-link" onClick={openAcsCheck}>
+                      {t(acsEditing ? 'approval.acs_editing_hint'
+                        : actableStep.agent === 'PV' ? 'approval.acs_required_hint_reviewer' : 'approval.acs_required_hint')}
+                    </button>
+                  )}
+                  {isAcsStep && !acsEditing && !needsAcsCheck && !isAcsCheckDone(selected) && (
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>{t('approval.acs_handed_hint')}</span>
+                  )}
                   <button
                     className="btn btn-primary"
-                    disabled={processing || needsReviewerPick}
+                    disabled={processing || needsReviewerPick || acsEditing || needsAcsCheck}
                     onClick={() => (masterActsByPick ? openMasterAct('agree') : triggerAgree(actableStep.agent))}
                   >
                     {t('approval.agree')}
@@ -4116,6 +4181,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
               onResetJayerColorFilter={() => handleResetColorFilter('J')}
               onResetOayerColorFilter={() => handleResetColorFilter('O')}
               onOpenLayerDrift={isLayerDriftVisible(selected) ? () => openLayerDrift(selected) : undefined}
+              acsCheck={buildAcsCheckControl(selected)}
             />
           </div>
         )}
