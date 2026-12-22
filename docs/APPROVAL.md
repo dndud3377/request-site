@@ -322,6 +322,8 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
 - ✅ **(2026-08) P 완료가 최종 승인 조건**: P(+PV) 완료는 이제 `approve_step` 최종 판정의
   독립 조건(`p_ok`)이며, P/PV 합의 자체가 판정을 트리거한다(P 가 마지막일 수 있으므로).
 - PV(검토자)는 **담당자(P) 합의 후에만** 처리 가능(순차 진행, R단계 RV와 동일한 가드).
+- ✅ **(2026-12-22) ACS check 필수**: XXXXXX 스냅샷에 Layer 가 중복된 행이 있으면 하나를 골라야 P 단계가 끝난다.
+  검토자가 없으면 담당자(P), 있으면 검토자(PV)가 고른다. 안 고르면 `approve-step` 400. 아래 "ACS check" 절 참고.
 - 어느 쪽(담당자 또는 검토자 중 누구든)이 반려해도 즉시 `status → rejected`.
 
 ### Case G — P / J / O / E 최종 합의 (`approve_step` agent in P/PV/J/O/E/EV/RA, `views.py:509`)
@@ -2048,6 +2050,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 | MASK 검토자(EV) 추가 (2026-09) | `add-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, E 담당자 합의 후 |
 | MASK 검토자(EV) 제거 (2026-09) | `remove-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, pending인 EV만, 최소 1명 유지 |
 | Validation System 변경 (2026-08) | `validation-system/` | `value`(`'YES'`/`'NO'`) — 상신자 본인 또는 MASTER, `under_review`/`pause` 에서만, E 단계 완료 전까지. 메일 없음(2026-09) |
+| ACS check 저장 (2026-12-22) | `acs-check/` | `round`, `selections`(`{"<layerid>": <스냅샷 행 순번>}`) — P 담당자(선점 후 같은 팀) / P 합의 후엔 대기 중인 PV 본인 / MASTER. 메일 없음 |
 | Partial Shot 변경 (2026-09, 2026-11-30 잠금 폐지) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. O 합의 이력 잠금(2026-11-05)은 폐지. `under_review` 에서 이번 회차 **합의한 O** 가 있으면 O 를 대기중으로 되돌리고 O팀 도착 메일(`stage_arrival`), 응답 `{message, o_reset: true}`. 그 외 메일 없음 |
 | 이력 바로 등록 (MASTER 전용) | `direct-approve/` | `submitted_at`, `approved_at` — 결재선을 만들지 않고 `draft → approved` |
 | 검토 항목 추가 (2026-08) | `review-item-add/` | `title` |
@@ -3456,3 +3459,52 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
    J/P 등 3구역이 바로 열리면 정상. R·O 가 대기중으로 다시 생기면 실패.
 3. 대조군: X표시 변경 여부 등 다른 MAP 정보는 같은 화면에서 바꿀 수 없어야 한다(잠금 유지).
 4. 상세 모달 '의뢰 상세' 탭 → CC 적용 여부 칩이 빨간 테두리(변경 강조) + 이력 확인으로 이전 값이 보이면 정상.
+
+---
+
+## ACS check — XXXXXX 중복 Layer 선택 (2026-12-22)
+
+- **요청(의도)**: P팀이 XXXXXX 탭에서 Layer 가 중복된 행 중 하나를 고르고, 고르지 않으면 P 단계가 넘어가지 않게 한다.
+  검토자가 있으면 검토자가 반드시 고르고 합의하고, 검토자 없이 바로 합의하면 담당자가 고르고 합의한다.
+
+### 동작
+- **대상**: `extra_layer_snapshot` 에서 `layerid`(앞뒤 공백 제거)가 2행 이상 같은 묶음. 3행 이상이어도 하나만 고른다.
+  Layer 가 빈 행끼리는 중복이 아니다. 중복이 없거나 스냅샷이 0건이면 ACS check 없이 종전대로 합의한다.
+- **합의 차단**(`approve_step`, 저장·검토자 생성보다 먼저 400)
+
+  | 합의하는 단계 | 검토자 | 미선택일 때 |
+  |---|---|---|
+  | P 담당자 | 없음 | 400 |
+  | P 담당자 | 함께 지정했거나 이미 있음 | 통과 — 검토자가 고른다 |
+  | PV 검토자 | — | 400 |
+
+- **저장**(`POST /api/documents/<id>/acs-check/`): 중복 Layer 를 **전부** 골라야 저장된다(일부 저장 없음).
+  화면이 보던 `round` 가 현재 회차와 다르면 400(그 사이 재상신되면 행 순번이 다른 행을 가리킨다).
+  진행할 수 없는 문서(중단·반려 등)는 400, 권한이 없으면 403.
+- **고칠 수 있는 기간**: P 담당자 합의 전에는 P 단계를 합의할 수 있는 사람, 합의 후에는 아직 합의하지 않은 PV 본인. MASTER 는 둘 다 가능.
+  검토자가 여러 명이면 선택은 한 세트를 같이 쓰고, **한 명이라도 합의하면 잠긴다**.
+  단 선택이 비어 있으면(배포 전에 합의한 검토자가 있는 문서) 남은 검토자가 고를 수 있다.
+- **저장 위치**: `RequestDocument.acs_check` (JSONField, `null=True` — blue/green 배포 중 이전 코드의 INSERT 호환, 마이그레이션 `0075`).
+  `{"selections": {"<layerid>": <행 순번>}, "by_loginid", "by_name", "at"}`. 상세 응답에만 싣고 읽기 전용이다.
+- **재상신**: 스냅샷을 새로 뜨면서 `acs_check` 도 비운다(`reset_document_drift`) → 새 회차에서 다시 고른다. 지난 회차의 선택은 남지 않는다.
+- 배포 시점에 P 단계가 진행 중이던 문서에도 적용된다. 메일은 없다.
+- 판정 함수는 백엔드 `layer_drift.acs_duplicate_layers`·`is_acs_selection_complete` 와 프론트 `utils/acsCheck.ts` 가 같은 규칙이다 — 한쪽만 고치지 않는다.
+- 화면 표시·export 는 `docs/REQUEST.md` "ACS check 표시" 참고.
+
+### 주의(발견 보고, 미수정)
+- `detail.line` 이 `'라인1'` 형식이면 XXXXXX 스냅샷이 0건이라(`docs/REQUEST.md` 2026-10-28 절 '주의') 중복도 없는 것으로 보여 **ACS check 없이 합의된다**.
+
+### 테스트
+- 백엔드 `AcsCheckTest`(15건), 프론트 `utils/acsCheck.test.ts`·`pages/ApprovalPage.acsCheck.test.tsx`, 케이스 러너 `PE-15`·`PE-16`.
+
+### 수동 검증
+준비: XXXXXX 마스터에 같은 Layer 가 2행 이상인 라인·조리법으로 상신 → PL·R 합의까지 진행.
+1. **P 담당자(검토자 없음)**: 결재 현황 → 문서 → [검토중] → 합의 버튼이 비활성이고 옆에 빨간 안내. XXXXXX 탭에 빨간 점과 '선택 필요'.
+   [ACS check] → 하나 빼고 고르면 [저장] 비활성 → 전부 고르고 [저장] → 고른 행 `ACS` 배지, 고르지 않은 중복 행은 연한 회색 → [합의] 성공.
+2. **P 담당자(검토자 지정)**: 고르지 않고 검토자를 지정하면 "ACS check는 검토자가 합니다." 안내와 함께 [합의] 가능.
+3. **P 검토자**: 2번 문서를 열면 합의가 비활성 → ACS check 저장 → [합의] 성공. 이후 XXXXXX 탭에 선택 버튼이 없어야 한다.
+4. **다른 팀(J·O 등)**: XXXXXX 탭에 [ACS check] 버튼이 없고, 고른 결과만 보인다.
+5. **MASTER**: 대신 합의 창에서도 고르기 전에는 P/PV 합의가 막힌다.
+6. **재상신**: 반려 → 재상신하면 선택이 비워지고 P 단계에서 다시 골라야 한다.
+7. **대조군**: Layer 중복이 없는 문서는 버튼·안내 없이 종전대로 합의된다.
+- 실패 신호: 고르지 않았는데 P 단계가 완료됨 / 중복이 없는데 합의가 막힘 / 재상신 후 이전 선택이 남음.
