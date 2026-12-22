@@ -28,7 +28,7 @@ from .models import (
     PhotoStepS1, PhotoStepS3, PhotoStepS4, PhotoStepS5,
     PhotoStepS1Ov, PhotoStepS3Ov, PhotoStepS4Ov, PhotoStepS5Ov,
     PhotoStepS1Cd, PhotoStepS3Cd, PhotoStepS4Cd, PhotoStepS5Cd,
-    ApprovalStep, PauseRequest, RequestDocument, WithdrawRequest,
+    ApprovalStep, LayerFilterSet, PauseRequest, RequestDocument, WithdrawRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -76,9 +76,12 @@ ZONE3_AGENTS = ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
 # 요청 기준(new_or_copy)이 이 값인 J/O-layer 행은 변경 감지 비교에서 뺀다(배지·자동 반려 모두 없음).
 DRIFT_EXCLUDED_NEW_OR_COPY = ('layer삭제', '미진행')
 
-# claude 수정 (2026-12-21): 미진행 행이라도 같은 표의 다른 행이 같은 layerid 를 ST O 계열로 진행하면 비교한다(사용자 결정)
-# 그 Layer 는 실제로 진행되므로 마스터 DB 변경을 놓치지 않기 위함이다. layer삭제 행은 예외 없이 계속 뺀다.
+# claude 수정 (2026-12-22): 미진행 행 비교 예외를 J 표의 J 공유 필터(LayerFilterSet) 행으로 한정(사용자 결정)
+# J 공유 필터에 걸리는 미진행 행은 같은 J 표의 다른 행이 같은 layerid 를 ST O 계열로 진행하면 비교한다 — 그 Layer 는
+# 실제로 진행되므로 마스터 DB 변경을 놓치지 않기 위함이다. O 표의 미진행 행과 layer삭제 행은 예외 없이 계속 뺀다.
 DRIFT_NOT_PROCEEDING = '미진행'
+# 위 예외에 쓰는 공유 필터의 대상 표(LayerFilterSet.table) — J 만.
+DRIFT_FILTER_TABLE = 'J'
 # ST 'O 계열' — 프론트 constants.ts isStO 와 같다('O' 또는 'O (D)').
 DRIFT_ACTIVE_ST_VALUES = ('O', 'O (D)')
 
@@ -173,11 +176,20 @@ def _is_active_st(row):
     return str(row.get('st') or '').strip() in DRIFT_ACTIVE_ST_VALUES
 
 
-def _drift_excluded_seqs(saved_rows):
+# claude 수정 (2026-12-22): 미진행 행 비교 예외 판정용 J 공유 필터 키워드 조회 추가
+def _get_jayer_filter_words():
+    """지금 저장된 J 공유 필터들의 키워드(words) 목록."""
+    return list(LayerFilterSet.objects.filter(table=DRIFT_FILTER_TABLE).values_list('words', flat=True))
+
+
+# claude 수정 (2026-12-22): 미진행 행은 공유 필터(filter_words_list)에 걸릴 때만 예외로 비교하도록 조건 추가
+def _drift_excluded_seqs(saved_rows, filter_words_list=()):
     """변경 감지 비교에서 뺄 stepseq 집합 — 요청 기준이 DRIFT_EXCLUDED_NEW_OR_COPY 인 저장 행의 sp.
 
-    단 '미진행' 행은 같은 표의 **다른 행**이 같은 layerid(공백 제외, 빈 값 아님)를 ST O 계열로 갖고 있으면
-    빼지 않는다(2026-12-21) — 그 Layer 는 진행되므로 일반 행처럼 비교한다(배지·자동 반려 모두).
+    단 '미진행' 행은 아래 두 조건을 모두 만족하면 빼지 않고 일반 행처럼 비교한다(배지·자동 반려 모두).
+      - filter_words_list(공유 필터 키워드 목록) 중 하나에 걸린다. 행에는 미진행이 된 이유가 저장되지 않으므로
+        **지금 저장된** 필터와 행의 SP·SD·PP 로 판정한다. 목록이 비면(O 표 포함) 미진행 행은 모두 뺀다.
+      - 같은 표의 **다른 행**이 같은 layerid(공백 제외, 빈 값 아님)를 ST O 계열로 갖고 있다 — 그 Layer 는 진행된다.
     """
     active_counts = {}
     for row in saved_rows:
@@ -192,14 +204,14 @@ def _drift_excluded_seqs(saved_rows):
         if row.get('new_or_copy') == DRIFT_NOT_PROCEEDING:
             layerid = _layerid_key(row)
             others = active_counts.get(layerid, 0) - (1 if _is_active_st(row) else 0)
-            if layerid and others > 0:
+            if layerid and others > 0 and any(LayerFilterSet.row_matches(words, row) for words in filter_words_list):
                 continue
         excluded.add(row.get('sp'))
     return excluded
 
 
-# claude 수정 (2026-12-21): 제외 stepseq 판정을 _drift_excluded_seqs 로 옮김 — 같은 Layer 가 ST O 로 진행되는 미진행 행은 비교
-def _diff_rows(saved_rows, live_rows):
+# claude 수정 (2026-12-22): 미진행 행 비교 예외에 쓸 공유 필터 키워드(filter_words_list) 인자 추가 — J 표만 넘긴다
+def _diff_rows(saved_rows, live_rows, filter_words_list=()):
     """저장된 행 전체(자동채움 + 수동입력)와 현재 마스터 DB 행을 stepseq(sp) 기준으로 비교해
     `docs/CHANGE_STATUS.md`(변경 현황) 화면과 같은 {removed, added} 모양으로 반환한다.
 
@@ -209,11 +221,11 @@ def _diff_rows(saved_rows, live_rows):
 
     요청 기준(new_or_copy)이 DRIFT_EXCLUDED_NEW_OR_COPY(layer삭제·미진행)인 저장 행의 stepseq 는
     저장값·마스터 값 양쪽에서 빼고 비교한다 — 저장 행만 빼면 마스터에 남은 같은 stepseq 가
-    '신규 추가'로 잡히기 때문이다. 단 같은 표에 같은 layerid 의 ST O 계열 행이 있는 '미진행' 행은
-    빼지 않는다(`_drift_excluded_seqs`). DRIFT_IGNORED_STEPSEQ_SUFFIXES 로 끝나는 stepseq 도 같은
-    이유로 양쪽에서 뺀다.
+    '신규 추가'로 잡히기 때문이다. 단 filter_words_list(공유 필터 키워드)에 걸리고 같은 표에 같은
+    layerid 의 ST O 계열 행이 있는 '미진행' 행은 빼지 않는다(`_drift_excluded_seqs`).
+    DRIFT_IGNORED_STEPSEQ_SUFFIXES 로 끝나는 stepseq 도 같은 이유로 양쪽에서 뺀다.
     """
-    excluded_seqs = _drift_excluded_seqs(saved_rows)
+    excluded_seqs = _drift_excluded_seqs(saved_rows, filter_words_list)
     saved_by_seq = {row.get('sp'): row for row in saved_rows
                     if row.get('sp') and row.get('sp') not in excluded_seqs
                     and not _is_ignored_stepseq(row.get('sp'))}
@@ -277,12 +289,15 @@ def _diff_snapshot_rows(saved_rows, live_rows):
     return {'removed': removed, 'added': added}
 
 
-def compute_document_layer_drift(document, job_file_rows=None, ovl_rows=None, extra_rows=None):
+# claude 수정 (2026-12-22): 미진행 행 비교 예외용 J 공유 필터 키워드(jayer_filter_words) 인자 추가 — O 표에는 적용하지 않는다
+def compute_document_layer_drift(document, job_file_rows=None, ovl_rows=None, extra_rows=None,
+                                 jayer_filter_words=None):
     """문서 하나의 J-layer/O-layer/XXXXXX diff 를 계산한다. line/process_id 가 없으면 빈 결과.
 
     job_file_rows/ovl_rows/extra_rows 를 넘기면(배치 조회 결과) DB 를 다시 조회하지 않고 그대로
     쓴다 — recompute_all_in_progress 의 라인당 배치 조회 결과를 문서별로 재사용하기 위함.
     None 이면(단일 문서 호출부는 그대로) 기존처럼 문서 하나 기준으로 직접 조회한다.
+    jayer_filter_words(J 공유 필터 키워드 목록)도 같은 방식이다 — J-layer 비교에만 쓴다.
 
     Only MAP·MAP 삭제 요청서는 검토 대상에서 제외한다 — 프론트가 이 두 목적에서는 J-layer/
     O-layer 표를 강제로 비우지만(작성 화면에 그 표 자체가 없다) line/process_id 는 그대로
@@ -316,7 +331,9 @@ def compute_document_layer_drift(document, job_file_rows=None, ovl_rows=None, ex
             job_file_rows = get_job_file_layer_rows(line, process)
         if ovl_rows is None:
             ovl_rows = get_ovl_layer_rows(line, process)
-        jayer_diff = _diff_rows(jayer_saved, job_file_rows)
+        if jayer_filter_words is None:
+            jayer_filter_words = _get_jayer_filter_words()
+        jayer_diff = _diff_rows(jayer_saved, job_file_rows, jayer_filter_words)
         oayer_diff = _diff_rows(oayer_saved, ovl_rows)
 
     if extra_rows is None:
@@ -591,6 +608,8 @@ def recompute_all_in_progress():
             doc_lines_processes.append((line, process))
 
     job_file_cache, ovl_cache, extra_cache = _batch_fetch_layer_rows(doc_lines_processes)
+    # claude 수정 (2026-12-22): J 공유 필터 키워드는 주기마다 한 번만 읽어 모든 문서에 쓴다
+    jayer_filter_words = _get_jayer_filter_words()
 
     to_update = []
     to_reject = []
@@ -606,6 +625,7 @@ def recompute_all_in_progress():
             previous_changes = _cached_critical_changes(document)
             diff = compute_document_layer_drift(
                 document, job_file_rows=job_rows, ovl_rows=ovl_rows, extra_rows=extra_rows,
+                jayer_filter_words=jayer_filter_words,
             )
             detected = any(diff[layer][kind] for layer in LAYER_KEYS for kind in ('removed', 'added'))
             document.layer_drift_detected = detected
