@@ -3,7 +3,7 @@ import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import type { TFunction } from 'i18next';
 import html2canvas from 'html2canvas';
-import { APPLIED_MAP_OPTION_STATUS_NO_ENTRY, RequestDocument, UserRole, DetailFormState, ValidationSystemValue, PartialShotValue, FlowChartRow, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, HistorySnapshot, MergePair, MergeRowInfo, MergeRefMode, AdiCdStep, LayerFilterSet, ColorFilterSet, RoundSubmitter } from '../types';
+import { APPLIED_MAP_OPTION_STATUS_NO_ENTRY, RequestDocument, UserRole, DetailFormState, ValidationSystemValue, PartialShotValue, FlowChartRow, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, AcsSelections, HistorySnapshot, MergePair, MergeRowInfo, MergeRefMode, AdiCdStep, LayerFilterSet, ColorFilterSet, RoundSubmitter } from '../types';
 import Modal, { useModalFullscreen } from './Modal';
 import { ST_CELL_COLOR } from '../utils/stCellColor';
 import { bbTabColor } from '../utils/bbTabColors';
@@ -12,6 +12,7 @@ import { hasRichNoteContent, isRichHtml, richNoteToText } from '../utils/richNot
 import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionScope, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
 import { buildAdiCdTargets } from '../utils/approvalTable';
 import { diffBaseSnapshot, historyRoundLabels } from '../utils/historyRounds';
+import { AcsLayerGroup, acsDuplicateLayers, isAcsCheckDone, isAcsCheckNeeded, isAcsSelectionComplete } from '../utils/acsCheck';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
   VALIDATION_CELL_COLOR, VS_TARGET, VS_NONTARGET, VS_NA, isMapDeleteEditType, isOverlayOnlyPurpose, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
@@ -807,6 +808,8 @@ const ETC_PAGE_KEY = 'etc';
 // claude 수정 (2026-12-07): P팀용 '공정' 탭 신설 — 전체 export 가 공정 탭도 캡처하도록 탭 위치를 key 로 찾는다
 /** 탭 목록에서 '공정' 탭을 찾는 식별자(전체 export 캡처용). */
 const PROCESS_PAGE_KEY = 'process';
+// claude 수정 (2026-12-22): XXXXXX 탭 — 결재 화면의 ACS check 안내가 이 탭을 열 때 찾는다
+const EXTRA_PAGE_KEY = 'extra';
 // claude 수정 (2026-11-13): 전체 export 가 결재 경로 탭도 캡처하도록 탭 위치를 key 로 찾는다
 /** 탭 목록에서 '결재 경로' 탭을 찾는 식별자(전체 export 캡처용). */
 const ROUTE_PAGE_KEY = 'route';
@@ -1108,13 +1111,16 @@ function OayerTable({
 
 // claude 수정 (2026-10-28): 상세 모달 XXXXXX 표 — 상신 시점 스냅샷(조회 전용). J/O-layer 표와 같은 변경 강조·'이력 확인'
 // 을 쓰되, 사용자 입력 컬럼(ST·신규/차용 등)·필터·색상 적용은 없다.
+// claude 수정 (2026-12-22): acsGroups 를 주면 맨 앞에 ACS check 칸 — 고른 행은 'ACS' 배지, 고르지 않은 중복 행은 연한 회색, 아직 안 골랐으면 '선택 필요'
 function ExtraLayerTable({
   rows,
   changedRowIds = new Set<string>(),
   prevRowMap,
   historyMode = false,
   rounds = [],
-}: { rows: ExtraLayerRow[] } & TableHistoryProps<ExtraLayerRow>) {
+  acsGroups,
+  acsSelections = {},
+}: { rows: ExtraLayerRow[]; acsGroups?: AcsLayerGroup[]; acsSelections?: AcsSelections } & TableHistoryProps<ExtraLayerRow>) {
   const { t } = useTranslation();
   const [diffId, setDiffId] = useState<string | null>(null);
   if (!rows || rows.length === 0) return <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>{t('common.no_data')}</div>;
@@ -1123,6 +1129,7 @@ function ExtraLayerTable({
   const diffRounds = diffId && historyMode ? buildRowTimeline(rows, rounds, (r) => r.extraRows, diffId, LAYER_ROW_MATCH_KEYS) : null;
   const fields = toDiffFields(EXTRA_DIFF_FIELDS, t);
   const hasPrev = rounds.length > 1;
+  const acsGroupByRow = new Map((acsGroups ?? []).flatMap((g) => g.indexes.map((i): [number, AcsLayerGroup] => [i, g])));
   return (
     <>
       {diffRounds
@@ -1135,14 +1142,17 @@ function ExtraLayerTable({
           <thead>
             <tr>
               {hasPrev && <th style={{ width: 64 }}></th>}
+              {acsGroups && <th style={{ width: 90 }}>{t('request.acs_check')}</th>}
               <th>{t('request.col_updated_date')}</th><th>{t('request.process_id')}</th><th>{t('request.col_sp')}</th><th>{t('request.col_sd')}</th><th>{t('request.col_layer')}</th><th>{t('request.col_pp')}</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((r) => {
+            {rows.map((r, i) => {
               const isChanged = changedRowIds.has(r.id);
+              const acsGroup = acsGroupByRow.get(i);
+              const acsPicked = acsGroup ? acsSelections[acsGroup.layerid] : undefined;
               return (
-                <tr key={r.id} style={isChanged ? changedRowStyle : undefined}>
+                <tr key={r.id} className={acsPicked !== undefined && acsPicked !== i ? 'acs-row-off' : undefined} style={isChanged ? changedRowStyle : undefined}>
                   {hasPrev && (
                     <td style={{ textAlign: 'center' }}>
                       {isChanged && canOpenRowHistory(r.id, { prevRowMap, historyMode, rounds }) && (
@@ -1150,10 +1160,102 @@ function ExtraLayerTable({
                       )}
                     </td>
                   )}
+                  {acsGroups && (
+                    <td>
+                      {acsGroup && acsPicked === undefined && <span className="badge badge-rejected acs-badge">{t('request.acs_need')}</span>}
+                      {acsPicked === i && <span className="badge badge-approved acs-badge">{t('request.acs_badge')}</span>}
+                    </td>
+                  )}
                   <td>{r.updated || '-'}</td><td>{r.process_id}</td><td>{r.sp}</td><td>{r.sd}</td><td>{r.layerid}</td><td>{r.pp}</td>
                 </tr>
               );
             })}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+// claude 수정 (2026-12-22): ACS check 선택 모드 — 중복 Layer 묶음마다 한 행을 고른다. 고르던 값(draft)은 호출부가 들고 있어 탭을 옮겨도 남는다.
+/**
+ * 'ACS check' 를 눌렀을 때 XXXXXX 표 자리에 뜨는 선택 표. 기본은 중복 행만 Layer 별로 모아 보이고,
+ * '중복만 보기'를 끄면 전체 표에서 앞뒤 행과 함께 고른다. 묶음을 전부 골라야 저장할 수 있다.
+ */
+function AcsCheckTable({ rows, groups, acsCheck }: { rows: ExtraLayerRow[]; groups: AcsLayerGroup[]; acsCheck: AcsCheckControl }) {
+  const { t } = useTranslation();
+  const [onlyDuplicates, setOnlyDuplicates] = useState(true);
+  const draft = acsCheck.draft ?? {};
+  const groupByRow = new Map(groups.flatMap((g) => g.indexes.map((i): [number, AcsLayerGroup] => [i, g])));
+  const pickedCount = groups.filter((g) => draft[g.layerid] !== undefined).length;
+
+  const renderRow = (index: number): React.ReactNode => {
+    const r = rows[index];
+    const group = groupByRow.get(index);
+    const picked = group ? draft[group.layerid] : undefined;
+    const pick = (): void => { if (group && !acsCheck.saving) acsCheck.onPick(group.layerid, index); };
+    return (
+      <tr
+        key={r.id}
+        className={group ? `acs-row-pick${picked !== undefined && picked !== index ? ' acs-row-off' : ''}` : undefined}
+        onClick={pick}
+      >
+        <td style={{ whiteSpace: 'nowrap' }}>
+          {group && (
+            <input
+              type="radio"
+              name={`acs-${group.layerid}`}
+              checked={picked === index}
+              disabled={acsCheck.saving}
+              onChange={pick}
+              onClick={(e) => e.stopPropagation()}
+              aria-label={t('request.acs_pick_aria', { layer: group.layerid, sp: r.sp })}
+              style={{ verticalAlign: 'middle', cursor: 'pointer' }}
+            />
+          )}
+          {picked === index && <span className="badge badge-approved acs-badge" style={{ marginLeft: 6 }}>{t('request.acs_badge')}</span>}
+        </td>
+        <td>{r.updated || '-'}</td><td>{r.process_id}</td><td>{r.sp}</td><td>{r.sd}</td><td>{r.layerid}</td><td>{r.pp}</td>
+      </tr>
+    );
+  };
+
+  return (
+    <>
+      <div className="acs-guide">
+        <span>{t('request.acs_guide')} <strong>{pickedCount}/{groups.length}</strong></span>
+        <div className="acs-guide-actions">
+          <label>
+            <input type="checkbox" checked={onlyDuplicates} onChange={(e) => setOnlyDuplicates(e.target.checked)} />
+            {t('request.acs_only_duplicates')}
+          </label>
+          <button type="button" className="btn btn-secondary btn-sm" disabled={acsCheck.saving} onClick={acsCheck.onCancel}>{t('common.cancel')}</button>
+          <button type="button" className="btn btn-primary btn-sm" disabled={acsCheck.saving || !isAcsSelectionComplete(groups, draft)} onClick={acsCheck.onSave}>{t('common.save')}</button>
+        </div>
+      </div>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="table table-compact" style={{ marginBottom: 8 }}>
+          <thead>
+            <tr>
+              <th style={{ width: 90 }}>{t('request.acs_check')}</th>
+              <th>{t('request.col_updated_date')}</th><th>{t('request.process_id')}</th><th>{t('request.col_sp')}</th><th>{t('request.col_sd')}</th><th>{t('request.col_layer')}</th><th>{t('request.col_pp')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {onlyDuplicates
+              ? groups.map((g) => (
+                <React.Fragment key={g.layerid}>
+                  <tr className="acs-row-group">
+                    <td colSpan={7}>
+                      {t('request.col_layer')} {g.layerid}{' '}
+                      <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>{t('request.acs_group_count', { count: g.indexes.length })}</span>{' '}
+                      {draft[g.layerid] === undefined && <span className="badge badge-rejected acs-badge">{t('request.acs_need')}</span>}
+                    </td>
+                  </tr>
+                  {g.indexes.map(renderRow)}
+                </React.Fragment>
+              ))
+              : rows.map((_, i) => renderRow(i))}
           </tbody>
         </table>
       </div>
@@ -1751,6 +1853,19 @@ export interface PagedDetailViewProps {
   onResetOayerColorFilter?: () => void;
   /** '변경 감지' 뱃지 클릭 시 diff 모달을 여는 호출부(ApprovalPage) 핸들러. 넘기지 않으면 뱃지 자체가 뜨지 않는다. */
   onOpenLayerDrift?: () => void;
+  /** claude 수정 (2026-12-22): XXXXXX 탭 ACS check 선택 — 지금 고를 수 있는 사람에게만 넘긴다. 없으면 저장된 결과만 보인다. */
+  acsCheck?: AcsCheckControl;
+}
+
+/** ACS check 선택 상태와 동작 — 상태는 호출부(ApprovalPage)가 소유한다(합의 버튼도 이 상태를 보고 잠긴다). */
+export interface AcsCheckControl {
+  /** 고르는 중인 값. null 이면 선택 모드가 아니다. */
+  draft: AcsSelections | null;
+  saving: boolean;
+  onStart: () => void;
+  onPick: (layerid: string, index: number) => void;
+  onCancel: () => void;
+  onSave: () => void;
 }
 
 /** 전체 export(제목 옆 버튼)가 상세 정보/MAP 정보 탭을 화면 그대로 캡처할 때 쓰는 핸들. */
@@ -1760,6 +1875,8 @@ export interface PagedDetailViewHandle {
    * 호출 전의 탭·전체화면 상태로 복원한 뒤 캡처된 이미지를 반환한다.
    */
   captureAllScreenshots: () => Promise<ExportAllScreenshots>;
+  /** claude 수정 (2026-12-22): XXXXXX 탭으로 이동한다(ACS check 안내를 눌렀을 때). */
+  openExtraTab: () => void;
 }
 
 const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(function PagedDetailView({
@@ -1776,6 +1893,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   onOpenJayerColorFilterManage, onOpenOayerColorFilterManage,
   onResetJayerColorFilter, onResetOayerColorFilter,
   onOpenLayerDrift,
+  acsCheck,
 }, ref) {
   const { t } = useTranslation();
   const { isFullscreen, setIsFullscreen } = useModalFullscreen();
@@ -1882,6 +2000,11 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   // (결재 경로 섹션의 `rounds`(회차 번호 배열)와 다른 값이라 이름을 구분한다.)
   // claude 수정 (2026-10-28): 회차마다 XXXXXX 스냅샷(extraRows)도 싣는다. id 접두어를 회차마다 달리해 내용으로 짝짓게 한다.
   const extra = toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_CURRENT_ID_PREFIX);
+  // claude 수정 (2026-12-22): ACS check — 끝난 결과는 모두에게, '선택 필요' 안내는 P팀·MASTER 에게만 보인다
+  const acsGroups = acsDuplicateLayers(doc.extra_layer_snapshot);
+  const acsSaved = acsGroups.length > 0 && isAcsCheckDone(doc);
+  const acsNeeded = (role === 'TE_P' || role === 'MASTER') && isAcsCheckNeeded(doc);
+  const acsEditing = !!acsCheck?.draft;
   const roundSnaps: RoundSnapshot[] = [
     ...history.map((snap, i) => ({
       label: historyLabels.labels[i],
@@ -2587,7 +2710,8 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
     </button>
   );
 
-type Page = { label: string; content: React.ReactNode; key?: string };
+// claude 수정 (2026-12-22): dot — 탭 이름 옆 상태 점(ACS check 필요 빨강 / 완료 초록)
+type Page = { label: string; content: React.ReactNode; key?: string; dot?: 'open' | 'done' };
   const pages: Page[] = [
     {
       label: t('request.section_detail'),
@@ -2821,6 +2945,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
 
       return { detail: detailShot, map: mapShot, process: processShot, etc: etcShot, route: routeShot };
     },
+    openExtraTab: () => setPageIdx(pages.findIndex((page) => page.key === EXTRA_PAGE_KEY)),
   }));
 
   if (showMap) {
@@ -3604,13 +3729,27 @@ type Page = { label: string; content: React.ReactNode; key?: string };
   }
   // claude 수정 (2026-10-28): XXXXXX 페이지 — 상신 시점 스냅샷을 J/O-layer 처럼 표로 보여준다(조회 전용, 모든 문서 유형)
   pages.push({
+    key: EXTRA_PAGE_KEY,
+    dot: acsNeeded ? 'open' : acsCheck && acsSaved ? 'done' : undefined,
     label: t('request.extra_li'),
     content: (
       <div style={cardStyle}>
         <div style={{ ...sectionTitle, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <span>{t('request.extra_li')}</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, textTransform: 'none', letterSpacing: 0 }}>
+            {!acsEditing && acsSaved && (
+              <>
+                <span className="badge badge-approved">✓ {t('request.acs_done')}</span>
+                <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)' }}>{doc.acs_check?.by_name}</span>
+              </>
+            )}
+            {!acsEditing && acsNeeded && <span className="badge badge-rejected">{t('request.acs_need_count', { count: acsGroups.length })}</span>}
             <span style={{ fontSize: '0.8rem', fontWeight: 500, color: 'var(--text-muted)', textTransform: 'none', letterSpacing: 0 }}>{t('request.total_count_items', { count: extra.length })}</span>
+            {acsCheck && !acsEditing && (
+              <button type="button" onClick={acsCheck.onStart} className={`btn ${acsSaved ? 'btn-secondary' : 'btn-primary'} btn-sm`} style={{ fontSize: '0.75rem', padding: '2px 10px' }}>
+                {t(acsSaved ? 'request.acs_check_redo' : 'request.acs_check')}
+              </button>
+            )}
             <button onClick={exportExtra} className="btn btn-secondary btn-sm" style={{ fontSize: '0.75rem', padding: '2px 10px' }}>📊 export</button>
             {allHistBtn('extra')}
           </div>
@@ -3628,7 +3767,15 @@ type Page = { label: string; content: React.ReactNode; key?: string };
             </button>
           </div>
         )}
-        <ExtraLayerTable rows={extra} changedRowIds={changedExtraIds} prevRowMap={prevExtraMap} historyMode={historyMode} rounds={extraRoundSnaps} />
+        {acsCheck && acsEditing ? (
+          <AcsCheckTable rows={extra} groups={acsGroups} acsCheck={acsCheck} />
+        ) : (
+          <ExtraLayerTable
+            rows={extra} changedRowIds={changedExtraIds} prevRowMap={prevExtraMap} historyMode={historyMode} rounds={extraRoundSnaps}
+            acsGroups={acsSaved || acsNeeded ? acsGroups : undefined}
+            acsSelections={acsSaved ? doc.acs_check?.selections : undefined}
+          />
+        )}
       </div>
     ),
   });
@@ -4284,6 +4431,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 }}
               >
                 {page.label}
+                {page.dot && <span className={`ri-dot ri-dot-${page.dot}`} style={{ marginLeft: 6, verticalAlign: 'middle' }} aria-hidden="true" />}
               </button>
             );
           })}
