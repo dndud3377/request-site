@@ -163,31 +163,6 @@ def approve_step(actor, doc_id, agent, reviewer_loginids=None, expect=200, comme
     return _expect(actor.post(f'/api/documents/{doc_id}/approve-step/', data), expect, f'{agent} 합의')
 
 
-# claude 수정 (2026-12-22): ACS check — XXXXXX 중복 Layer 가 있으면 P(검토자 없음)·PV 합의 전에 골라야 한다
-def acs_selections(doc):
-    """상세 응답에서 중복 Layer 마다 첫 행을 고른 선택값을 만든다(중복이 없으면 {})."""
-    groups = {}
-    for index, row in enumerate(doc.get('extra_layer_snapshot') or []):
-        layerid = str(row.get('layerid') or '').strip()
-        if layerid:
-            groups.setdefault(layerid, []).append(index)
-    return {layerid: indexes[0] for layerid, indexes in groups.items() if len(indexes) > 1}
-
-
-def save_acs_check(actor, doc_id, selections, expect=200):
-    round_no = max((s.get('round') or 1) for s in fetch(actor, doc_id)['approval_steps'])
-    return _expect(actor.post(f'/api/documents/{doc_id}/acs-check/', {'round': round_no, 'selections': selections}),
-                   expect, 'ACS check 저장')
-
-
-def pass_acs_check(actor, doc_id):
-    """고를 중복 Layer 가 있고 아직 안 골랐으면 고른다 — 없으면 아무것도 하지 않는다."""
-    doc = fetch(actor, doc_id)
-    selections = acs_selections(doc)
-    if selections and not (doc.get('acs_check') or {}).get('selections'):
-        save_acs_check(actor, doc_id, selections)
-
-
 def reject_step(actor, doc_id, agent, expect=200, comment='케이스 검증 반려'):
     return _expect(actor.post(f'/api/documents/{doc_id}/reject-step/', {'agent': agent, 'comment': comment}),
                    expect, f'{agent} 반려')
@@ -313,12 +288,9 @@ def to_parallel(ctx, *, plel=False, pl_count=1, **kw):
 
 def complete_p(ctx, doc_id, reviewers=()):
     claim_step(ctx.actor('TE_P', 0), doc_id, 'P')
-    if not reviewers:
-        pass_acs_check(ctx.actor('TE_P', 0), doc_id)
     approve_step(ctx.actor('TE_P', 0), doc_id, 'P',
                  reviewer_loginids=[r['loginid'] for r in reviewers])
     for i, _ in enumerate(reviewers):
-        pass_acs_check(ctx.actor('TE_P', i + 1), doc_id)
         approve_step(ctx.actor('TE_P', i + 1), doc_id, 'PV')
 
 
