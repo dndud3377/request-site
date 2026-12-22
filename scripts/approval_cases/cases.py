@@ -690,6 +690,7 @@ def pe03(ctx):
     F.claim_step(ctx.actor('TE_P', 0), doc_id, 'P')
     F.approve_step(ctx.actor('TE_P', 0), doc_id, 'P',
                    reviewer_loginids=[r['loginid'] for r in reviewers])
+    F.pass_acs_check(ctx.actor('TE_P', 1), doc_id)
     F.approve_step(ctx.actor('TE_P', 1), doc_id, 'PV')
     F.complete_j(ctx, doc_id)
     F.complete_o(ctx, doc_id)
@@ -815,6 +816,44 @@ def pe13(ctx):
 @case('PE-14', 'PE', 'P 완료 시 TE_O·TE_J 완료 통보')
 def pe14(ctx):
     _skip_mail('P 완료 통보(notify_p_completed) 수신자')
+
+
+# claude 수정 (2026-12-22): ACS check(XXXXXX 중복 Layer 선택) 합의 차단 케이스 추가
+def _need_acs_duplicates(actor, doc_id):
+    selections = F.acs_selections(F.fetch(actor, doc_id))
+    if not selections:
+        raise CaseSkip('이 라인/조리법의 XXXXXX 스냅샷에 중복 Layer 가 없어 ACS check 대상이 아니다.')
+    return selections
+
+
+@case('PE-15', 'PE', '중복 Layer 미선택: 검토자 없는 P 합의 → 400, ACS check 후 합의')
+def pe15(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    selections = _need_acs_duplicates(author, doc_id)
+    owner = ctx.actor('TE_P', 0)
+    F.claim_step(owner, doc_id, 'P')
+    F.approve_step(owner, doc_id, 'P', expect=400)
+    F.expect_steps(F.fetch(author, doc_id), 'P', count=1, action='pending')
+    F.save_acs_check(owner, doc_id, selections)
+    F.approve_step(owner, doc_id, 'P')
+    F.expect_steps(F.fetch(author, doc_id), 'P', count=1, action='approved')
+    return f'doc={doc_id}'
+
+
+@case('PE-16', 'PE', '중복 Layer 미선택: 검토자 지정 시 P 는 통과, PV 는 400 → ACS check 후 합의')
+def pe16(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=2)
+    doc_id, author, pls = F.to_parallel(ctx)
+    selections = _need_acs_duplicates(author, doc_id)
+    F.claim_step(ctx.actor('TE_P', 0), doc_id, 'P')
+    F.approve_step(ctx.actor('TE_P', 0), doc_id, 'P', reviewer_loginids=[ctx.user('TE_P', 1)['loginid']])
+    reviewer = ctx.actor('TE_P', 1)
+    F.approve_step(reviewer, doc_id, 'PV', expect=400)
+    F.save_acs_check(reviewer, doc_id, selections)
+    F.approve_step(reviewer, doc_id, 'PV')
+    F.expect_steps(F.fetch(author, doc_id), 'PV', count=1, action='approved')
+    return f'doc={doc_id}'
 
 
 # ============================================================ F. 최종 승인 판정
@@ -969,6 +1008,7 @@ def f13(ctx):
     F.complete_o(ctx, doc_id)
     F.expect_no_step(F.fetch(author, doc_id), 'R', '(PV 가 남았는데 R 이 열렸다)')
     F.expect_doc_status(author, doc_id, 'under_review', '(PV 가 남았는데 승인됐다)')
+    F.pass_acs_check(ctx.actor('TE_P', 1), doc_id)
     F.approve_step(ctx.actor('TE_P', 1), doc_id, 'PV')
     F.expect_steps(F.fetch(author, doc_id), 'R', count=1, action='pending')
     return f'doc={doc_id}'

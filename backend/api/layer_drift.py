@@ -662,14 +662,54 @@ def capture_extra_layer_snapshot(document):
     document.extra_layer_snapshot = json.dumps(rows, ensure_ascii=False)
 
 
+# claude 수정 (2026-12-22): ACS check — XXXXXX 스냅샷에서 Layer 가 중복된 행 중 하나를 고르는 판정
+def acs_duplicate_layers(document):
+    """XXXXXX 스냅샷에서 Layer 가 2행 이상 겹치는 묶음을 `{layerid: [행 순번, ...]}` 로 돌려준다.
+
+    Layer 는 앞뒤 공백을 빼고 비교하며, 빈 값끼리는 중복으로 보지 않는다. 스냅샷이 없거나
+    깨져 있으면 중복이 없는 것으로 본다. 프론트 `acsDuplicateLayers`(utils/acsCheck.ts)와 같은 규칙이다.
+    """
+    try:
+        rows = json.loads(document.extra_layer_snapshot or '[]')
+    except (TypeError, ValueError):
+        return {}
+    if not isinstance(rows, list):
+        return {}
+    groups = {}
+    for index, row in enumerate(rows):
+        layerid = _layerid_key(row) if isinstance(row, dict) else ''
+        if layerid:
+            groups.setdefault(layerid, []).append(index)
+    return {layerid: indexes for layerid, indexes in groups.items() if len(indexes) > 1}
+
+
+def is_acs_selection_complete(document, selections):
+    """selections 가 중복 Layer 를 빠짐없이, 묶음 안의 행 하나씩으로 채웠는지 여부."""
+    if not isinstance(selections, dict):
+        return False
+    groups = acs_duplicate_layers(document)
+    # bool 은 int 의 하위 타입이라 True 가 1번 행으로 통과하지 않게 타입을 정확히 본다.
+    return set(selections) == set(groups) and all(
+        type(selections[layerid]) is int and selections[layerid] in indexes
+        for layerid, indexes in groups.items()
+    )
+
+
+def is_acs_check_done(document):
+    """이 문서의 ACS check 가 끝났는지 여부 — 중복 Layer 가 없으면 할 일이 없으므로 True."""
+    return is_acs_selection_complete(document, (document.acs_check or {}).get('selections') or {})
+
+
 def reset_document_drift(document):
     """재상신 시점에 배지를 무조건 초기화하고(재계산이 아니라 리셋 — 다음 스케줄러 주기부터 다시
     감지 대상) XXXXXX 스냅샷도 이 시점 값으로 새로 캡처한다.
     """
     capture_extra_layer_snapshot(document)
+    # claude 수정 (2026-12-22): ACS check 선택은 스냅샷 행 순번을 가리키므로 스냅샷과 함께 비운다(재상신하면 다시 고른다)
+    document.acs_check = {}
     document.layer_drift_detected = False
     document.layer_drift_detail = ''
     document.layer_drift_checked_at = timezone.now()
     document.save(update_fields=[
-        'extra_layer_snapshot', 'layer_drift_detected', 'layer_drift_detail', 'layer_drift_checked_at',
+        'extra_layer_snapshot', 'acs_check', 'layer_drift_detected', 'layer_drift_detail', 'layer_drift_checked_at',
     ])

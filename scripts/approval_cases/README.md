@@ -1,6 +1,6 @@
 # 결재 경우의 수 케이스 러너 (개발환경 전용)
 
-`docs/APPROVAL_CASES_VALIDATION.md` 에 열거한 **164개 케이스를 개발환경에서 실제로 실행**한다.
+`docs/APPROVAL_CASES_VALIDATION.md` 에 열거한 **166개 케이스를 개발환경에서 실제로 실행**한다.
 
 - **개발용 사이트의 Django REST API 를 직접 호출**해 케이스마다 의뢰서를 **실제로 상신**하고
   결재를 끝까지 진행한다. 화면 조작이나 모의 객체 없이
@@ -140,7 +140,7 @@ GET /api/form-options/ovl-layer/         → O-layer 행
 | 파일 | 역할 |
 |---|---|
 | `run_cases.py` | CLI 진입점 · 결과 표/보고서 출력 |
-| `cases.py` | 케이스 164건 정의(문서의 ID 와 1:1) |
+| `cases.py` | 케이스 166건 정의(문서의 ID 와 1:1) |
 | `flows.py` | 상신·합의·반려·중단·철회 조작 + 검증 헬퍼 |
 | `payload.py` | 화면과 같은 모양의 의뢰서 payload 빌더 |
 | `masterdata.py` | 실제 DB 마스터 데이터·역할 계정 탐색 |
@@ -151,6 +151,7 @@ GET /api/form-options/ovl-layer/         → O-layer 행
 | 케이스 | 이유 | 대신 확인할 방법 |
 |---|---|---|
 | R-13, PE-14, F-15, X-03, X-04 | 메일 수신자 산출은 API 로 관측되지 않는다 | `backend/api/tests.py` `RecipientResolutionTest` |
+| PE-15, PE-16 | 고른 조합의 XXXXXX 스냅샷에 중복 Layer 가 없으면 ACS check 대상이 아니다(2026-12-22) | 백엔드 테스트 `AcsCheckTest` |
 | PE-11, PE-12 | 레거시 데이터 상태(검토자 없는 E approved 등)를 새 문서로 만들 수 없다 | 백엔드 테스트 |
 | M-07 | 중단·재개가 같은 날이면 연장분이 0일이라 관측 불가 | 백엔드 테스트 |
 | X-08 | 프론트 계산(`utils/approvalTable.ts`) | `approvalTable.test.ts` · 화면 |
