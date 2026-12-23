@@ -3,7 +3,7 @@
  */
 import ExcelJS from 'exceljs';
 import i18n from '../i18n';
-import { acsDuplicateLayers, canEditAcsCheck, isAcsCheckBlocking, isAcsCheckDone, isAcsCheckNeeded, isAcsSelectionComplete } from './acsCheck';
+import { acsDuplicateLayers, extraLayerBlocks, canEditAcsCheck, isAcsCheckBlocking, isAcsCheckDone, isAcsCheckNeeded, isAcsSelectionComplete } from './acsCheck';
 import { exportExtraLayer } from './detailExport';
 import type { ApprovalStepFrontend, ExtraLayerSnapshotRow, RequestDocument } from '../types';
 
@@ -36,6 +36,25 @@ describe('중복 Layer 판정', () => {
   it('중복이 없으면 할 일이 없으므로 완료로 본다(acs_check 가 null 이어도)', () => {
     expect(isAcsCheckDone(makeDoc({ extra_layer_snapshot: [row('01', '10')], acs_check: null }))).toBe(true);
     expect(isAcsCheckDone(makeDoc({ acs_check: null }))).toBe(false);
+  });
+});
+
+describe('표시 순서(extraLayerBlocks)', () => {
+  // 순번 1·3 이 같은 Layer 인데 사이에 다른 행(2)이 끼어 있다
+  const SPLIT = [row('01', '10'), row('02', '20'), row('03', '30'), row('04', '20')];
+
+  it('떨어져 있는 같은 Layer 를 처음 나온 자리에 모은다', () => {
+    expect(extraLayerBlocks(SPLIT)).toEqual([[0], [1, 3], [2]]);
+    expect(extraLayerBlocks(undefined)).toEqual([]);
+  });
+
+  it('고른 행을 묶음 맨 위로 올리고 나머지는 원래 순서를 지킨다', () => {
+    expect(extraLayerBlocks(SPLIT, { 20: 3 })).toEqual([[0], [3, 1], [2]]);
+    expect(extraLayerBlocks(ROWS, { 20: 2, 50: 5 })).toEqual([[0], [2, 1], [5, 3, 4], [6], [7]]);
+  });
+
+  it('묶음에 없는 순번이 저장돼 있으면 무시한다', () => {
+    expect(extraLayerBlocks(SPLIT, { 20: 2 })).toEqual([[0], [1, 3], [2]]);
   });
 });
 
@@ -98,16 +117,19 @@ describe('XXXXXX export 의 ACS 열', () => {
 
   beforeEach(async () => { await i18n.changeLanguage('ko'); });
 
-  it('끝난 문서는 맨 앞 ACS 열에 고른 행만 표시한다', async () => {
+  // 열 순서: Layer / (ACS check) / Update 날짜 / 조리법 / SP / SD / PP
+  it('끝난 문서는 Layer 다음 ACS 열에 고른 행만 표시하고, 고른 행이 묶음 맨 위다', async () => {
     const rows = await readRows(makeDoc({ acs_check: { selections: VALID } }));
-    expect(rows[0][0]).toBe('ACS check');
-    expect(rows.slice(1).map((r) => r[0])).toEqual(['', '', 'ACS', 'ACS', '', '', '', '']);
-    expect(rows[3][3]).toBe('03');
+    expect(rows[0].slice(0, 2)).toEqual(['Layer', 'ACS check']);
+    expect(rows.slice(1).map((r) => [r[0].trim(), r[1], r[4]])).toEqual([
+      ['10', '', '01'], ['20', 'ACS', '03'], ['20', '', '02'], ['50', 'ACS', '04'], ['50', '', '05'], ['50', '', '06'], ['', '', '07'], ['', '', '08'],
+    ]);
   });
 
-  it('고르지 않은 문서는 기존 6개 열 그대로다', async () => {
+  it('고르지 않은 문서는 ACS 열 없이 6개 열이다', async () => {
     const rows = await readRows(makeDoc());
     expect(rows[0]).toHaveLength(6);
-    expect(rows[1][2]).toBe('01');
+    expect(rows[0][0]).toBe('Layer');
+    expect(rows[1][3]).toBe('01');
   });
 });
