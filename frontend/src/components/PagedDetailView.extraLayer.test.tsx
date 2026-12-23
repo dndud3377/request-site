@@ -1,6 +1,6 @@
 /**
- * claude 수정 (2026-10-28): 상세 모달 XXXXXX 페이지 — 상신 시점 스냅샷(extra_layer_snapshot)을 J-layer 앞 6개 컬럼으로
- * 보여주고, 재상신 이력(history[].extraRows)으로 회차 비교(변경 강조·이력 확인·모든 이력 확인)를 한다.
+ * claude 수정 (2026-12-23): 상세 모달 XXXXXX 페이지 — 상신 시점 스냅샷(extra_layer_snapshot)을 Layer 가 맨 앞인 6개 컬럼으로
+ * 보여주고(같은 Layer 끼리는 Layer 칸을 합쳐 묶는다), 재상신 이력(history[].extraRows)으로 회차 비교(변경 강조·이력 확인·모든 이력 확인)를 한다.
  * 짝짓기는 J/O-layer 와 같은 내용 규칙(공정ID+PP → 공정ID+Layer)이다. extraRows 가 없는(기능 배포 전) 회차는 비교에서 뺀다.
  */
 import React, { useState } from 'react';
@@ -63,21 +63,29 @@ const flaggedPps = (utils: RenderResult): string[] =>
 const dataTable = (utils: RenderResult): HTMLTableElement => utils.container.querySelector('table.table-compact') as HTMLTableElement;
 
 describe('XXXXXX 페이지 — 표시', () => {
-  it('O-ayer 정보 다음 페이지로 XXXXXX 가 생기고, 스냅샷을 J-layer 앞 6개 컬럼으로 보여준다', () => {
+  it('O-ayer 정보 다음 페이지로 XXXXXX 가 생기고, 스냅샷을 Layer 가 맨 앞인 6개 컬럼으로 보여준다', () => {
     const utils = render(<Harness doc={makeDoc(PREV)} tab={TAB.extra} />);
     const table = dataTable(utils);
     const headers = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent);
     expect(headers).toEqual([
-      i18n.t('request.col_updated_date'), i18n.t('request.process_id'), i18n.t('request.col_sp'),
-      i18n.t('request.col_sd'), i18n.t('request.col_layer'), i18n.t('request.col_pp'),
+      i18n.t('request.col_layer'), i18n.t('request.col_updated_date'), i18n.t('request.process_id'),
+      i18n.t('request.col_sp'), i18n.t('request.col_sd'), i18n.t('request.col_pp'),
     ]);
     const firstRow = Array.from(table.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map((td) => td.textContent);
-    expect(firstRow).toEqual(['20261001 10:30', 'FPID1', '10', 'D_10', '1', 'RCP_A']);
+    expect(firstRow).toEqual(['1', '20261001 10:30', 'FPID1', '10', 'D_10', 'RCP_A']);
     expect(table.querySelectorAll('tbody tr')).toHaveLength(3);
     expect(utils.getByText(i18n.t('request.total_count_items', { count: 3 }))).toBeTruthy();
     // 사용자 입력 컬럼·필터·색상 적용은 없다.
     expect(utils.queryByText(i18n.t('request.col_st_j'))).toBeNull();
     expect(utils.queryByText(i18n.t('request.layer_filter_manage_btn'))).toBeNull();
+  });
+
+  it('같은 Layer 는 떨어져 있어도 한 묶음으로 붙고 Layer 칸만 합쳐진다', () => {
+    const rows = [snapRow('10', 'RCP_A', '1'), snapRow('20', 'RCP_B', '2'), snapRow('30', 'RCP_C', '1')];
+    const trs = Array.from(dataTable(render(<Harness doc={makeDoc(rows)} tab={TAB.extra} />)).querySelectorAll('tbody tr:not(.extra-gap)'));
+    expect(trs.map((tr) => tr.lastElementChild?.textContent)).toEqual(['RCP_A', 'RCP_C', 'RCP_B']);
+    expect(trs.map((tr) => tr.querySelector<HTMLTableCellElement>('.extra-layer-cell')?.rowSpan)).toEqual([2, undefined, 1]);
+    expect(trs.map((tr) => tr.className.includes('extra-box'))).toEqual([true, true, false]);
   });
 
   it('O-ayer 정보 페이지 인덱스는 그대로다(XXXXXX 는 그 뒤에 붙는다)', () => {
