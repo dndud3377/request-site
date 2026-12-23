@@ -214,7 +214,6 @@
     "acs_done": "ACS check 완료",
     "acs_guide": "Layer마다 하나씩 고르세요.",
     "acs_only_duplicates": "중복만 보기",
-    "acs_group_count": "{{count}}행 중 1개",
     "acs_pick_aria": "Layer {{layer}}, {{sp}} 선택",
     "bb_li": "뼈찜 정보",
     "bb_autofill_btn": "📋 Backbone 자동 채움",
