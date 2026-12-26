@@ -159,7 +159,7 @@ import {
   resolveFlowStepSeq, findFlowStepOrderErrors, FlowStepOrderError,
   layeridFieldConsensus, soleParticipantByLayerid, soleStSyncRowByLayerid, stClearExtra, stChangeExtra, isNocEditable, nocOptionsForSt,
   stPastePatches, stPasteReactivatedIds,
-  isInterAutoYesProcess, isNumericValue, sortRowsBySp, isNumCheckRequired, isNumCheckImageRequired,
+  isInterAutoYesProcess, isNumericValue, sortRowsBySp, isNumCheckRequired, isNumCheckExcludedProcess, isNumCheckImageRequired,
   findAutoBorrowRowIds,
   findAutoNewRowIds,
   matchesNpKeyword, isNpRow, findNpKeywordRowIds,
@@ -584,6 +584,7 @@ export default function RequestPage(): React.ReactElement {
   const [numCheckConfig, setNumCheckConfig] = useState<NumCheckConfig>({
     image_threshold: NUM_CHECK_IMAGE_THRESHOLD_DEFAULT,
     lower_threshold: NUM_CHECK_LOWER_THRESHOLD_DEFAULT,
+    excluded_processes: [],
   });
   // claude 수정 (2026-11-10): 불러온 문서가 '숫자 확인 필수' 도입 전 문서(저장본에 num_check 키 없음)인가 —
   // 참이면 PPPP 판정·자동 전환·필수 검증을 하지 않고, 저장 시 num_check 키들을 보내지 않아 계속 기존 문서로 남긴다.
@@ -597,9 +598,10 @@ export default function RequestPage(): React.ReactElement {
         setNumCheckConfig((prev) => ({
           image_threshold: Number.isFinite(cfg.image_threshold) ? cfg.image_threshold : prev.image_threshold,
           lower_threshold: Number.isFinite(cfg.lower_threshold) ? cfg.lower_threshold : prev.lower_threshold,
+          excluded_processes: Array.isArray(cfg.excluded_processes) ? cfg.excluded_processes : prev.excluded_processes,
         }));
       } catch {
-        // 조회 실패 시 기본값(13/9)을 그대로 쓴다 — 백엔드 기본값과 같다
+        // 조회 실패 시 기본값(13/9)을 그대로 쓴다 — 백엔드 기본값과 같다. 제외 조합법도 빈 목록이라 숫자 확인을 유지한다
       }
     })();
     return () => { cancelled = true; };
@@ -2196,7 +2198,7 @@ export default function RequestPage(): React.ReactElement {
   // claude 수정 (2026-11-10): '숫자 확인 필수' — PPPP 판정으로 해당 여부 자동 고정 · 숫자 ≥ 기준값이면 사진 필수 · 조건 해제 시 초기화
   // 판정 = MAP 목적 NEW + J/O 의 모든 행(활성·비활성 무관) 중 pp 에 판정 단어 포함(대소문자 무관).
   // claude 수정 (2026-11-10): 도입 전 문서(numCheckLegacy)는 판정하지 않는다 — 자동 전환·안내·필수 검증이 모두 꺼진다
-  const numCheckActive = !numCheckLegacy && isNumCheckRequired(detail.map_type, jayerRows, oayerRows);
+  const numCheckByPp = !numCheckLegacy && isNumCheckRequired(detail.map_type, jayerRows, oayerRows);
   const numCheckImages = detail.num_check_images ?? [];
   // claude 수정 (2026-11-11): 사진 필수 판정을 '숫자 ≥ 기준값' → '이상 보기 선택'으로, 기본 빈 칸을 최소 사진 수(2)만큼으로 변경
   const numCheckImageRequired = detail.num_check === NUM_CHECK_APPLIES
@@ -2212,12 +2214,24 @@ export default function RequestPage(): React.ReactElement {
   const savedNumCheckIncomplete = !(savedNumCheckDetail.num_check_value ?? '').trim()
     || (isNumCheckImageRequired(savedNumCheckDetail.num_check_value)
       && (savedNumCheckDetail.num_check_images ?? []).length < NUM_CHECK_MIN_IMAGES);
+  // claude 수정 (2026-12-26): 숫자 확인 제외 분류(.env NUM_CHECK_EXCLUDED_NANO)의 조합법이면 PPPP 가 있어도 '해당 없음'으로 둔다.
+  // 결재가 이어지는 문서의 '해당 있음'은 유지한다 — MAP 잠금 문서는 R 이 합의한 값(기준값, 없으면 다 채워진 저장본),
+  // MASTER 결재 유지 수정은 저장된 값. 백엔드 RequestDocument._num_check_change_allowed 와 같은 규칙.
+  const savedNumCheckApplies = savedNumCheckDetail.num_check === NUM_CHECK_APPLIES && !savedNumCheckIncomplete;
+  const numCheckKeepAgreed = mapInfoLocked && numCheckBaseline
+    ? numCheckBaseline.num_check === NUM_CHECK_APPLIES
+    : (mapInfoLocked || isMasterEditMode) && savedNumCheckApplies;
+  const numCheckExcluded = numCheckByPp && !numCheckKeepAgreed
+    && isNumCheckExcludedProcess(detail.process_selection, numCheckConfig.excluded_processes);
+  const numCheckActive = numCheckByPp && !numCheckExcluded;
   const numCheckUnlocked = mapInfoLocked && !numCheckLegacy && detail.num_check === NUM_CHECK_APPLIES
     && (numCheckBaseline
       ? numCheckBaseline.num_check !== NUM_CHECK_APPLIES
       : ((savedNumCheckDetail.num_check || NUM_CHECK_NONE) !== NUM_CHECK_APPLIES || savedNumCheckIncomplete));
   // 판정이 바뀌면 해당 여부를 맞춘다: 참 → '해당 있음', 거짓 → '해당 없음' + 숫자·사진 비움
-  // (조건부 항목 해제 시 숨은 값까지 비우는 R-2~R-5 규칙). deps 가 numCheckActive 라 전환에서만 실행된다.
+  // (조건부 항목 해제 시 숨은 값까지 비우는 R-2~R-5 규칙). deps 가 numCheckActive·numCheckExcluded 라 전환에서만 실행된다.
+  // numCheckExcluded 도 보는 이유: '해당 있음'으로 저장된 문서를 나중에 제외된 분류로 열면 numCheckActive 는 계속 거짓이라
+  // 그것만으로는 저장값이 비워지지 않는다.
   // 첫 화면은 항상 거짓(map_type 미선택·J/O 없음)이라 저장 문서를 불러와도 저장값을 지우지 않는다.
   // isLoadingEditRef 로 막지 않는 이유: 그 값은 사용자의 일부 조작에서만 풀려, 불러온 문서에서 요청 목적을
   // Only MAP 으로 바꿔 J/O 가 비는 경우에도 값이 남는다(테스트로 확인).
@@ -2248,7 +2262,7 @@ export default function RequestPage(): React.ReactElement {
     ));
     setErrors((prev) => (prev.num_check_value || prev.num_check_images
       ? { ...prev, num_check_value: '', num_check_images: '' } : prev));
-  }, [numCheckActive]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [numCheckActive, numCheckExcluded]); // eslint-disable-line react-hooks/exhaustive-deps
   // '이하'를 고르거나 선택을 비우면 사진 영역이 사라지므로 사진·빈 칸도 비운다. 전환에서만 실행 — 위와 같은 이유로 로드 값은 보존된다.
   useEffect(() => {
     if (numCheckImageRequired) return;
@@ -6172,6 +6186,7 @@ export default function RequestPage(): React.ReactElement {
           mapInfoLocked={mapInfoLocked}
           interAutoLocked={interAutoLocked}
           numCheckActive={numCheckActive}
+          numCheckExcluded={numCheckExcluded}
           numCheckImageRequired={numCheckImageRequired}
           numCheckConfig={numCheckConfig}
           numCheckEmptySlots={numCheckEmptySlots}
