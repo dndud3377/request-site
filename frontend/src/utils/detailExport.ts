@@ -3,7 +3,6 @@ import type { TFunction } from 'i18next';
 import { RequestDocument, DetailFormState, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, MergeRowInfo, ColorFilterSet, ValidationSystemValue } from '../types';
 import { ST_CELL_COLOR } from './stCellColor';
 import { bbTabColor } from './bbTabColors';
-import { acsDuplicateLayers, isAcsCheckDone } from './acsCheck';
 import { formatAppliedMapOptionView, resolveAppliedMapOptionView } from './appliedMapOption';
 import { richNoteToText } from './richNote';
 import {
@@ -171,14 +170,9 @@ function addOvlSheet(
 // claude 수정 (2026-10-28): 상세 모달 XXXXXX 페이지 export — 상신 시점 스냅샷을 J-layer 앞 6개 컬럼으로 담는다(색상 없음)
 const EXTRA_EXPORT_ID_PREFIX = 'export';
 
-// claude 수정 (2026-12-22): ACS check 가 끝난 문서는 맨 앞에 ACS 열을 두고 고른 행에만 'ACS' 를 적는다(없으면 기존 열 그대로)
-function addExtraSheet(wb: ExcelJS.Workbook, t: TFunction, doc: RequestDocument): void {
-  const rows: ExtraLayerRow[] = toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_EXPORT_ID_PREFIX);
-  const hasAcs = acsDuplicateLayers(doc.extra_layer_snapshot).length > 0 && isAcsCheckDone(doc);
-  const selectedIndexes = new Set(Object.values(doc.acs_check?.selections ?? {}));
+function addExtraSheet(wb: ExcelJS.Workbook, t: TFunction, rows: ExtraLayerRow[]): void {
   const ws = wb.addWorksheet(t('request.extra_li'));
   ws.columns = [
-    ...(hasAcs ? [{ header: t('request.acs_check'), key: 'acs', width: 12 }] : []),
     { header: t('request.col_updated_date'), key: 'updated', width: 16 },
     { header: t('request.process_id'), key: 'process_id', width: 14 },
     { header: t('request.col_sp'), key: 'sp', width: 10 },
@@ -186,11 +180,8 @@ function addExtraSheet(wb: ExcelJS.Workbook, t: TFunction, doc: RequestDocument)
     { header: t('request.col_layer'), key: 'layerid', width: 10 },
     { header: t('request.col_pp'), key: 'pp', width: 14 },
   ];
-  rows.forEach((r, i) => {
-    ws.addRow({
-      acs: selectedIndexes.has(i) ? t('request.acs_badge') : '',
-      updated: r.updated, process_id: r.process_id, sp: r.sp, sd: r.sd, layerid: r.layerid, pp: r.pp,
-    });
+  rows.forEach((r) => {
+    ws.addRow({ updated: r.updated, process_id: r.process_id, sp: r.sp, sd: r.sd, layerid: r.layerid, pp: r.pp });
   });
 }
 
@@ -730,7 +721,7 @@ export async function exportOayer(
 
 export async function exportExtraLayer(doc: RequestDocument, t: TFunction): Promise<void> {
   const wb = new ExcelJS.Workbook();
-  addExtraSheet(wb, t, doc);
+  addExtraSheet(wb, t, toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_EXPORT_ID_PREFIX));
   await downloadWorkbook(wb, `${doc.title}_${t('request.extra_li')}_${getNowString()}.xlsx`);
 }
 
@@ -818,7 +809,7 @@ export async function exportAll(
   addOvlSheet(wb, t, oayer, colorFilters.oayerColorFilterSets, colorFilters.activeOayerColorFilterIds);
   addOvlInfoSheet(wb, t, detail);
   // claude 수정 (2026-10-28): 전체 export 에 XXXXXX 시트를 OVL 뒤에 추가(상세 모달 탭 순서와 같다)
-  addExtraSheet(wb, t, doc);
+  addExtraSheet(wb, t, toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_EXPORT_ID_PREFIX));
   addBbSheet(wb, t, detail, bb);
   // claude 수정 (2026-12-07): 기타 시트 앞에 '공정' 캡처·텍스트 시트 추가(상세 모달 탭 순서와 같다)
   const processSheetName = t('request.section_process');
