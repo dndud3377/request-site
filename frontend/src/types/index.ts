@@ -454,8 +454,6 @@ export interface RequestDocument {
   // claude 수정 (2026-12-09): 지금 APPLIED_MAP_OPTION_KEYWORDS 에 등록된 Map Option 번호(오름차순, 읽기 전용) — 공정 탭 안내 문구용.
   // applied_map_option_snapshots 의 options 도 서버가 이 규칙으로 다시 매칭해 내려준다. 배포 전 응답에는 없을 수 있다.
   applied_map_option_registered?: number[];
-  // claude 수정 (2026-12-22): XXXXXX 탭 ACS check 선택 (읽기 전용, POST documents/{id}/acs-check/ 로만 바뀐다). 고른 적이 없으면 {} 또는 null.
-  acs_check?: AcsCheck | null;
 }
 
 /**
@@ -793,21 +791,6 @@ export interface ExtraLayerSnapshotRow {
   areaname: string;
   layerid: string;
   updated: string;
-}
-
-// claude 수정 (2026-12-22): ACS check — 중복 Layer 마다 고른 스냅샷 행 순번 `{"<layerid>": <순번>}`
-export type AcsSelections = Record<string, number>;
-
-export interface AcsCheck {
-  selections?: AcsSelections;
-  by_loginid?: string;
-  by_name?: string;
-  at?: string;
-}
-
-export interface AcsCheckResponse {
-  message: string;
-  acs_check: AcsCheck;
 }
 
 // claude 수정 (2026-10-28): 상세 모달 XXXXXX 표의 한 행 — 스냅샷을 J-layer 앞 6개 컬럼 이름으로 옮긴 표시용 행

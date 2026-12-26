@@ -212,10 +212,6 @@ class RequestDocument(models.Model):
     # 상신 계열 액션 시점의 마스터 DB 값을 여기 스냅샷으로 캡처해 저장값 대용으로 쓴다
     # (`layer_drift.capture_extra_layer_snapshot`/`reset_document_drift` 참고).
     extra_layer_snapshot = models.TextField(blank=True, verbose_name='XXXXXX 레이어 상신 시점 스냅샷(JSON)')
-    # claude 수정 (2026-12-22): ACS check — 위 스냅샷에서 Layer 가 중복된 행 중 P팀이 고른 행. 스냅샷이 새로 캡처되면 함께 비운다.
-    # `{"selections": {"<layerid>": <스냅샷 행 순번>}, "by_loginid": "...", "by_name": "...", "at": "ISO"}` (고른 적 없으면 {})
-    # null=True: blue/green 배포 중 이 컬럼을 모르는 이전 코드의 INSERT 가 깨지지 않게 한다(docs/DEPLOY.md §5). 읽을 때 None 은 {} 로 본다.
-    acs_check = models.JSONField(default=dict, null=True, blank=True, verbose_name='ACS check 선택')
 
     class Meta:
         verbose_name = '의뢰서'

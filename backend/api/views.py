@@ -1897,16 +1897,6 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        # claude 수정 (2026-12-22): ACS check 필수 — XXXXXX 의 중복 Layer 를 고르지 않으면 P 단계를 끝낼 수 없다.
-        # 검토자(PV)가 있으면 검토자가, 없으면 담당자(P)가 골라야 한다. E 검토자 필수와 같은 이유로 쓰기보다 먼저 막는다.
-        if agent in ('P', 'PV') and not layer_drift.is_acs_check_done(document):
-            handed_to_reviewer = agent == 'P' and (
-                any(str(lid or '').strip() for lid in (request.data.get('reviewer_loginids') or []))
-                or ApprovalStep.objects.filter(document=document, agent='PV', round=max_round).exists()
-            )
-            if not handed_to_reviewer:
-                return Response({'error': self._ACS_CHECK_REQUIRED_ERROR}, status=status.HTTP_400_BAD_REQUEST)
-
         # P/E 담당자 합의 시 함께 지정된 검토자(PV/EV) 생성 — 별도 지정 API 없이
         # 이 합의 요청 한 번으로 담당자 합의 + 검토자 지정이 함께 처리된다.
         # 검증은 담당자 단계를 승인 저장하기 전에 마쳐(문제가 있으면 아무 것도 만들지 않음),
@@ -2257,70 +2247,6 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 assignee=reviewer_user, assignee_name=(reviewer_user.username or reviewer_user.loginid),
             )
             mailer.enqueue_stage_arrival(document, review_agent, rv_step, recipient_name=rv_step.assignee_name)
-
-    # claude 수정 (2026-12-22): ACS check — XXXXXX 중복 Layer 선택 저장(P 담당자·검토자 전용)
-    _ACS_CHECK_REQUIRED_ERROR = 'XXXXXX 의 중복 Layer 를 모두 선택(ACS check)해야 합의할 수 있습니다.'
-
-    def _acs_check_edit_error(self, user, document, round_no):
-        """지금 이 사용자가 ACS check 를 저장할 수 있으면 None, 아니면 400/403 Response 를 돌려준다.
-
-        - P 담당자 합의 전: P 단계를 합의할 수 있는 사람(검토중 선점 후 같은 팀, MASTER)
-        - P 담당자 합의 후: 아직 합의하지 않은 지정 검토자(PV) 본인, MASTER
-        - 검토자가 한 명이라도 합의하면 그 선택으로 굳는다. 단 선택이 비어 있으면(기능 배포 전에 합의한
-          검토자가 있는 문서) 남은 검토자가 고를 수 있게 열어 둔다 — 안 그러면 영구 정지한다.
-        """
-        steps = list(ApprovalStep.objects.filter(document=document, agent__in=('P', 'PV'), round=round_no))
-        p_step = next((s for s in steps if s.agent == 'P'), None)
-        if p_step is None:
-            return Response({'error': 'P 단계에서만 ACS check 를 할 수 있습니다.'}, status=status.HTTP_400_BAD_REQUEST)
-        if p_step.action == 'pending':
-            candidates = [p_step]
-        else:
-            reviewers = [s for s in steps if s.agent == 'PV']
-            candidates = [s for s in reviewers if s.action == 'pending']
-            settled = any(s.action == 'approved' for s in reviewers) and layer_drift.is_acs_check_done(document)
-            if not candidates or settled:
-                return Response({'error': '이미 합의된 ACS check 는 변경할 수 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not any(self._can_act_on_step(user, s) for s in candidates):
-            return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
-        return None
-
-    @action(detail=True, methods=['post'], url_path='acs-check')
-    @transaction.atomic
-    def save_acs_check(self, request, pk=None):
-        """ACS check 저장 — body `{"round": n, "selections": {"<layerid>": <스냅샷 행 순번>}}`.
-
-        중복 Layer 를 전부 골라야 저장된다(일부만 저장하지 않는다). round 는 화면이 보고 있던 회차다 —
-        그 사이 재상신돼 스냅샷이 바뀌었으면 행 순번이 다른 행을 가리키므로 거부한다.
-        """
-        document = self.get_object()
-        document = RequestDocument.objects.select_for_update().get(pk=document.pk)
-        blocked = self._blocked_progress_response(document)
-        if blocked:
-            return blocked
-
-        max_round = self._max_round(document)
-        denied = self._acs_check_edit_error(request.user, document, max_round)
-        if denied:
-            return denied
-        if request.data.get('round') != max_round:
-            return Response({'error': '의뢰서가 다시 상신되었습니다. 새로고침 후 다시 선택해 주세요.'},
-                            status=status.HTTP_400_BAD_REQUEST)
-
-        selections = request.data.get('selections')
-        if not layer_drift.acs_duplicate_layers(document):
-            return Response({'error': '중복된 Layer 가 없습니다.'}, status=status.HTTP_400_BAD_REQUEST)
-        if not layer_drift.is_acs_selection_complete(document, selections):
-            return Response({'error': '중복된 Layer 마다 한 행씩 모두 선택해 주세요.'}, status=status.HTTP_400_BAD_REQUEST)
-
-        document.acs_check = {
-            'selections': selections,
-            'by_loginid': getattr(request.user, 'loginid', ''),
-            'by_name': getattr(request.user, 'username', '') or getattr(request.user, 'loginid', ''),
-            'at': timezone.now().isoformat(),
-        }
-        document.save(update_fields=['acs_check'])
-        return Response({'message': 'ACS check 를 저장했습니다.', 'acs_check': document.acs_check})
 
     def _can_manage_ev_reviewers(self, user):
         """MASK 검토자(EV) 추가/제거 인가 — TE_E 팀원 전원 또는 MASTER.
