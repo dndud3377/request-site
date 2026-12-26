@@ -176,6 +176,11 @@ def _keyword_list(env_name):
     return [w.strip() for w in os.environ.get(env_name, '').split(',') if w.strip()]
 
 
+# claude 수정 (2026-12-26): '숫자 확인 필수' 제외 분류 — 홈 '연간 제품별 의뢰 현황'의 디자인룰 분류를 화면에 보이는 나노 숫자로 적는다
+# (쉼표 구분, 예: 28,65). 조합법이 이 분류면 PPPP 가 있어도 '해당 없음'이다. 미분류 조합법은 제외하지 않는다. 비우면 기능 꺼짐.
+# 숫자가 아닌 항목은 경고 로그 후 무시한다(판정은 api/design_rule_stats.py). 바꾼 뒤 backend 재시작이 필요하다.
+NUM_CHECK_EXCLUDED_NANO = _keyword_list('NUM_CHECK_EXCLUDED_NANO')
+
 LAYER_NP_KEYWORDS = {
     'J': {'sd': _keyword_list('JAYER_AUTO_NP_SD_KEYWORDS'), 'pp': _keyword_list('JAYER_AUTO_NP_PP_KEYWORDS')},
     'O': {'sd': _keyword_list('OAYER_AUTO_NP_SD_KEYWORDS'), 'pp': _keyword_list('OAYER_AUTO_NP_PP_KEYWORDS')},
