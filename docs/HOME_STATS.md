@@ -254,6 +254,9 @@ DELETE /api/design-rule-documents/{id}/  — 매핑 해제("분류 해제")
 
 ## 8. 주의사항
 
+- **(2026-12-26) 이 분류는 의뢰서 작성의 '숫자 확인 필수' 제외에도 쓰인다** — `.env` `NUM_CHECK_EXCLUDED_NANO` 에 적은 나노의
+  조합법은 숫자 확인을 요구하지 않는다. 따라서 MASTER 가 조합법 매핑을 바꾸면 차트뿐 아니라 새로 작성하는 의뢰서의
+  숫자 확인 여부도 바뀐다. 의뢰서 단위 매핑은 영향이 없다. 상세는 `docs/REQUEST.md` 2026-12-26 항목.
 - **마이그레이션 필수** — 배포 시 `python manage.py migrate` (`0013_design_rule_overrides`,
   2026-08-06 재정렬 전 번호는 `0012`. 상세는 `docs/REQUEST.md` §4.1 2026-08-06 이력 참조).
   누락하면 그래프 API 가 500 을 낸다.
