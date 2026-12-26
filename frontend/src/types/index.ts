@@ -1282,6 +1282,9 @@ export interface NumCheckConfig {
   image_threshold: number;
   /** '이하' 보기의 기준값(.env NUM_CHECK_LOWER_THRESHOLD, 기본 9) */
   lower_threshold: number;
+  // claude 수정 (2026-12-26): 숫자 확인을 요구하지 않는 분류(디자인룰)의 조합법 목록 추가
+  /** 숫자 확인 제외 분류(.env NUM_CHECK_EXCLUDED_NANO)에 속한 조합법 — 비우면 빈 목록 */
+  excluded_processes: string[];
 }
 
 // claude 수정 (2026-11-16): J/O-ayer '자동 미진행' 키워드 응답 타입 추가(.env JAYER_/OAYER_AUTO_NP_SD/PP_KEYWORDS)
