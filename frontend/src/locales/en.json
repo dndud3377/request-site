@@ -214,6 +214,7 @@
     "acs_done": "ACS check done",
     "acs_guide": "Pick one row for each layer.",
     "acs_only_duplicates": "Duplicates only",
+    "acs_group_count": "Pick 1 of {{count}} rows",
     "acs_pick_aria": "Layer {{layer}}, select {{sp}}",
     "bb_li": "Bone Stew Info",
     "bb_autofill_btn": "📋 Backbone Auto-fill",
