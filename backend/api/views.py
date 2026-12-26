@@ -6408,7 +6408,7 @@ def form_options_mapname(request):
     return JsonResponse({'options': options})
 
 
-# claude 수정 (2026-11-11): '숫자 확인 필수' 기준값 조회 API — 이하 기준(lower_threshold, .env NUM_CHECK_LOWER_THRESHOLD) 추가
+# claude 수정 (2026-12-26): '숫자 확인 필수' 기준값 조회 API — 제외 분류의 조합법 목록(excluded_processes) 추가
 @api_view(['GET'])
 @permission_classes([IsAuthenticatedInProd])
 def form_options_num_check_config(request):
@@ -6417,6 +6417,7 @@ def form_options_num_check_config(request):
     '이상'을 고르면 사진 첨부(2장 이상)가 필수다.
     값은 `settings.NUM_CHECK_IMAGE_THRESHOLD`(기본 13) · `settings.NUM_CHECK_LOWER_THRESHOLD`(기본 9) — .env.
     정수면 정수로 돌려준다(화면 표시 '13.0' 방지).
+    `excluded_processes` 는 숫자 확인을 요구하지 않는 조합법 목록이다(.env NUM_CHECK_EXCLUDED_NANO, 비우면 빈 목록).
     """
     def _num(value):
         value = float(value)
@@ -6425,6 +6426,7 @@ def form_options_num_check_config(request):
     return JsonResponse({
         'image_threshold': _num(settings.NUM_CHECK_IMAGE_THRESHOLD),
         'lower_threshold': _num(settings.NUM_CHECK_LOWER_THRESHOLD),
+        'excluded_processes': design_rule_stats.num_check_excluded_processes(),
     })
 
 
