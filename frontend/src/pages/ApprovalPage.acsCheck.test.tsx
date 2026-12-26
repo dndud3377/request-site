@@ -66,7 +66,6 @@ const agree = (): HTMLButtonElement => button('approval.agree');
 const openTab = (): void => { fireEvent.click(button('request.extra_li')); };
 const pick = (layer: string, sp: string): void => { fireEvent.click(screen.getByLabelText(i18n.t('request.acs_pick_aria', { layer, sp }))); };
 const rowOf = (sp: string): HTMLElement => screen.getByText(`D${sp}`).closest('tr') as HTMLElement;
-const shownSps = (): string[] => screen.getAllByText(/^D0\d$/).map((el) => el.textContent ?? '');
 
 beforeEach(async () => { await i18n.changeLanguage('ko'); mockAuth.currentUser.role = 'TE_P'; });
 
@@ -100,24 +99,6 @@ describe('ACS check — 담당자(검토자 없음)', () => {
       within(rowOf(sp)).queryByText('ACS') !== null, rowOf(sp).className.includes('acs-row-off'),
     ])).toEqual([[false, false], [false, true], [true, false], [true, false], [false, true]]);
     expect(screen.queryByText(i18n.t('request.acs_need'))).toBeNull();
-    // 고른 행(03, 04)이 묶음 맨 위로 올라가고 Layer 칸은 묶음마다 하나다
-    expect(shownSps()).toEqual(['D01', 'D03', 'D02', 'D04', 'D05']);
-    expect(Array.from(document.querySelectorAll('.extra-layer-cell')).map((td) => td.textContent)).toEqual(['10', '20', '50']);
-  });
-
-  it('고르기 전에는 묶음마다 선택 필요가 하나씩만 보인다', async () => {
-    await openDetail(makeDoc());
-    openTab();
-    expect(screen.getAllByText(i18n.t('request.acs_need'))).toHaveLength(2);
-  });
-
-  it('고르는 동안에는 행 순서가 바뀌지 않고, 합친 Layer 칸을 눌러도 선택되지 않는다', async () => {
-    await openDetail(makeDoc({ acs_check: { selections: SELECTIONS } }));
-    openTab();
-    fireEvent.click(button('request.acs_check_redo'));
-    expect(shownSps()).toEqual(['D02', 'D03', 'D04', 'D05']);
-    fireEvent.click(document.querySelector('.extra-layer-cell') as HTMLElement);
-    expect(within(rowOf('03')).getByText('ACS')).toBeTruthy();
   });
 
   it('다시 고르는 중에는 저장·취소 전까지 합의가 잠긴다', async () => {

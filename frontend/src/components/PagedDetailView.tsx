@@ -12,7 +12,7 @@ import { hasRichNoteContent, isRichHtml, richNoteToText } from '../utils/richNot
 import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionScope, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
 import { buildAdiCdTargets } from '../utils/approvalTable';
 import { diffBaseSnapshot, historyRoundLabels } from '../utils/historyRounds';
-import { AcsLayerGroup, acsDuplicateLayers, extraLayerBlocks, isAcsCheckDone, isAcsCheckNeeded, isAcsSelectionComplete } from '../utils/acsCheck';
+import { AcsLayerGroup, acsDuplicateLayers, isAcsCheckDone, isAcsCheckNeeded, isAcsSelectionComplete } from '../utils/acsCheck';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
   VALIDATION_CELL_COLOR, VS_TARGET, VS_NONTARGET, VS_NA, isMapDeleteEditType, isOverlayOnlyPurpose, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
@@ -1109,71 +1109,9 @@ function OayerTable({
   );
 }
 
-/** XXXXXX 표의 기본 칸 수 — Layer·Update 날짜·조리법·SP·SD·PP */
-const EXTRA_BASE_COL_COUNT = 6;
-
-// claude 수정 (2026-12-23): XXXXXX 표 틀 — Layer 가 맨 앞 칸이고, 같은 Layer 행은 Layer 칸을 합쳐 옅은 파란 상자로 묶는다
-/**
- * XXXXXX 조회 표와 ACS check 선택 표가 함께 쓰는 틀. blocks 는 `extraLayerBlocks` 가 정한 표시 순서(행 순번 묶음)이고,
- * heads/renderCells 는 Layer 칸과 날짜 칸 사이에 끼울 칸(이력 확인·ACS check)이다.
- */
-function ExtraLayerGrid({
-  rows, blocks, colCount, heads, renderCells, rowProps,
-}: {
-  rows: ExtraLayerRow[];
-  blocks: number[][];
-  colCount: number;
-  heads: React.ReactNode;
-  renderCells: (index: number, block: number[]) => React.ReactNode;
-  rowProps: (index: number, block: number[]) => { className?: string; style?: React.CSSProperties; onClick?: () => void };
-}) {
-  const { t } = useTranslation();
-  const isBox = (block: number[] | undefined): boolean => !!block && block.length > 1;
-  return (
-    <div style={{ overflowX: 'auto' }}>
-      <table className="table table-compact extra-layer-table" style={{ marginBottom: 8 }}>
-        <thead>
-          <tr>
-            <th style={{ width: 80 }}>{t('request.col_layer')}</th>
-            {heads}
-            <th>{t('request.col_updated_date')}</th><th>{t('request.process_id')}</th><th>{t('request.col_sp')}</th><th>{t('request.col_sd')}</th><th>{t('request.col_pp')}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {blocks.map((block, b) => {
-            const box = isBox(block);
-            return (
-              <React.Fragment key={rows[block[0]].id}>
-                {(box || isBox(blocks[b - 1])) && <tr className="extra-gap" aria-hidden="true"><td colSpan={colCount} /></tr>}
-                {block.map((index, pos) => {
-                  const r = rows[index];
-                  const { className, style, onClick } = rowProps(index, block);
-                  const boxClass = box
-                    ? `extra-box${pos === 0 ? ' extra-box-first' : ''}${pos === block.length - 1 ? ' extra-box-last' : ''}`
-                    : isBox(blocks[b + 1]) ? 'extra-before-box' : '';
-                  return (
-                    <tr key={r.id} className={[boxClass, className].filter(Boolean).join(' ') || undefined} style={style} onClick={onClick}>
-                      {pos === 0 && (
-                        // 합친 칸은 첫 행에 속하므로, 눌러도 첫 행이 선택되지 않게 막는다
-                        <td className="extra-layer-cell" rowSpan={block.length} onClick={box ? (e) => e.stopPropagation() : undefined}>{r.layerid}</td>
-                      )}
-                      {renderCells(index, block)}
-                      <td>{r.updated || '-'}</td><td>{r.process_id}</td><td>{r.sp}</td><td>{r.sd}</td><td>{r.pp}</td>
-                    </tr>
-                  );
-                })}
-              </React.Fragment>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
 // claude 수정 (2026-10-28): 상세 모달 XXXXXX 표 — 상신 시점 스냅샷(조회 전용). J/O-layer 표와 같은 변경 강조·'이력 확인'
 // 을 쓰되, 사용자 입력 컬럼(ST·신규/차용 등)·필터·색상 적용은 없다.
-// claude 수정 (2026-12-23): acsGroups 를 주면 Layer 옆에 ACS check 칸 — 고른 행은 'ACS' 배지로 묶음 맨 위에, 고르지 않은 중복 행은 아래에 흐리게, 아직 안 골랐으면 묶음마다 '선택 필요' 하나
+// claude 수정 (2026-12-22): acsGroups 를 주면 맨 앞에 ACS check 칸 — 고른 행은 'ACS' 배지, 고르지 않은 중복 행은 연한 회색, 아직 안 골랐으면 '선택 필요'
 function ExtraLayerTable({
   rows,
   changedRowIds = new Set<string>(),
@@ -1199,58 +1137,50 @@ function ExtraLayerTable({
         : diffCur && (
           <RowDiffModal title={t('request.extra_row_history')} fields={fields} curRow={diffCur} prevRow={diffPrev ?? null} onClose={() => setDiffId(null)} />
         )}
-      <ExtraLayerGrid
-        rows={rows}
-        blocks={extraLayerBlocks(rows, acsSelections)}
-        colCount={EXTRA_BASE_COL_COUNT + (hasPrev ? 1 : 0) + (acsGroups ? 1 : 0)}
-        heads={(
-          <>
-            {hasPrev && <th style={{ width: 64 }}></th>}
-            {acsGroups && <th style={{ width: 90 }}>{t('request.acs_check')}</th>}
-          </>
-        )}
-        rowProps={(i, block) => {
-          const acsPicked = acsSelections[acsGroupByRow.get(i)?.layerid ?? ''];
-          const isChanged = changedRowIds.has(rows[i].id);
-          const boxed = block.length > 1;
-          return {
-            className: [acsPicked !== undefined && acsPicked !== i && 'acs-row-off', isChanged && boxed && 'extra-changed'].filter(Boolean).join(' '),
-            style: isChanged && !boxed ? changedRowStyle : undefined,
-          };
-        }}
-        renderCells={(i, block) => {
-          const r = rows[i];
-          const acsGroup = acsGroupByRow.get(i);
-          const acsPicked = acsGroup ? acsSelections[acsGroup.layerid] : undefined;
-          return (
-            <>
-              {hasPrev && (
-                <td className="extra-hist-cell" style={{ textAlign: 'center' }}>
-                  {changedRowIds.has(r.id) && canOpenRowHistory(r.id, { prevRowMap, historyMode, rounds }) && (
-                    <button style={histBtnStyle} onClick={() => setDiffId(r.id)}>{t('request.history_check_btn')}</button>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="table table-compact" style={{ marginBottom: 8 }}>
+          <thead>
+            <tr>
+              {hasPrev && <th style={{ width: 64 }}></th>}
+              {acsGroups && <th style={{ width: 90 }}>{t('request.acs_check')}</th>}
+              <th>{t('request.col_updated_date')}</th><th>{t('request.process_id')}</th><th>{t('request.col_sp')}</th><th>{t('request.col_sd')}</th><th>{t('request.col_layer')}</th><th>{t('request.col_pp')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => {
+              const isChanged = changedRowIds.has(r.id);
+              const acsGroup = acsGroupByRow.get(i);
+              const acsPicked = acsGroup ? acsSelections[acsGroup.layerid] : undefined;
+              return (
+                <tr key={r.id} className={acsPicked !== undefined && acsPicked !== i ? 'acs-row-off' : undefined} style={isChanged ? changedRowStyle : undefined}>
+                  {hasPrev && (
+                    <td style={{ textAlign: 'center' }}>
+                      {isChanged && canOpenRowHistory(r.id, { prevRowMap, historyMode, rounds }) && (
+                        <button style={histBtnStyle} onClick={() => setDiffId(r.id)}>{t('request.history_check_btn')}</button>
+                      )}
+                    </td>
                   )}
-                </td>
-              )}
-              {acsGroups && acsGroup && acsPicked === undefined
-                ? i === block[0] && (
-                  <td rowSpan={block.length}><span className="badge badge-rejected acs-badge">{t('request.acs_need')}</span></td>
-                )
-                : acsGroups && (
-                  <td>{acsPicked === i && <span className="badge badge-approved acs-badge">{t('request.acs_badge')}</span>}</td>
-                )}
-            </>
-          );
-        }}
-      />
+                  {acsGroups && (
+                    <td>
+                      {acsGroup && acsPicked === undefined && <span className="badge badge-rejected acs-badge">{t('request.acs_need')}</span>}
+                      {acsPicked === i && <span className="badge badge-approved acs-badge">{t('request.acs_badge')}</span>}
+                    </td>
+                  )}
+                  <td>{r.updated || '-'}</td><td>{r.process_id}</td><td>{r.sp}</td><td>{r.sd}</td><td>{r.layerid}</td><td>{r.pp}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }
 
 // claude 수정 (2026-12-22): ACS check 선택 모드 — 중복 Layer 묶음마다 한 행을 고른다. 고르던 값(draft)은 호출부가 들고 있어 탭을 옮겨도 남는다.
 /**
- * 'ACS check' 를 눌렀을 때 XXXXXX 표 자리에 뜨는 선택 표. 조회 표와 같은 상자 모양이고, 기본은 중복 묶음만 보이며
+ * 'ACS check' 를 눌렀을 때 XXXXXX 표 자리에 뜨는 선택 표. 기본은 중복 행만 Layer 별로 모아 보이고,
  * '중복만 보기'를 끄면 전체 표에서 앞뒤 행과 함께 고른다. 묶음을 전부 골라야 저장할 수 있다.
- * 고르는 동안에는 행이 튀지 않게 순서를 바꾸지 않는다 — 고른 행은 저장한 뒤 조회 표에서 맨 위로 올라간다.
  */
 function AcsCheckTable({ rows, groups, acsCheck }: { rows: ExtraLayerRow[]; groups: AcsLayerGroup[]; acsCheck: AcsCheckControl }) {
   const { t } = useTranslation();
@@ -1259,10 +1189,35 @@ function AcsCheckTable({ rows, groups, acsCheck }: { rows: ExtraLayerRow[]; grou
   const groupByRow = new Map(groups.flatMap((g) => g.indexes.map((i): [number, AcsLayerGroup] => [i, g])));
   const pickedCount = groups.filter((g) => draft[g.layerid] !== undefined).length;
 
-  const blocks = extraLayerBlocks(rows);
-  const pick = (index: number): void => {
+  const renderRow = (index: number): React.ReactNode => {
+    const r = rows[index];
     const group = groupByRow.get(index);
-    if (group && !acsCheck.saving) acsCheck.onPick(group.layerid, index);
+    const picked = group ? draft[group.layerid] : undefined;
+    const pick = (): void => { if (group && !acsCheck.saving) acsCheck.onPick(group.layerid, index); };
+    return (
+      <tr
+        key={r.id}
+        className={group ? `acs-row-pick${picked !== undefined && picked !== index ? ' acs-row-off' : ''}` : undefined}
+        onClick={pick}
+      >
+        <td style={{ whiteSpace: 'nowrap' }}>
+          {group && (
+            <input
+              type="radio"
+              name={`acs-${group.layerid}`}
+              checked={picked === index}
+              disabled={acsCheck.saving}
+              onChange={pick}
+              onClick={(e) => e.stopPropagation()}
+              aria-label={t('request.acs_pick_aria', { layer: group.layerid, sp: r.sp })}
+              style={{ verticalAlign: 'middle', cursor: 'pointer' }}
+            />
+          )}
+          {picked === index && <span className="badge badge-approved acs-badge" style={{ marginLeft: 6 }}>{t('request.acs_badge')}</span>}
+        </td>
+        <td>{r.updated || '-'}</td><td>{r.process_id}</td><td>{r.sp}</td><td>{r.sd}</td><td>{r.layerid}</td><td>{r.pp}</td>
+      </tr>
+    );
   };
 
   return (
@@ -1278,39 +1233,32 @@ function AcsCheckTable({ rows, groups, acsCheck }: { rows: ExtraLayerRow[]; grou
           <button type="button" className="btn btn-primary btn-sm" disabled={acsCheck.saving || !isAcsSelectionComplete(groups, draft)} onClick={acsCheck.onSave}>{t('common.save')}</button>
         </div>
       </div>
-      <ExtraLayerGrid
-        rows={rows}
-        blocks={onlyDuplicates ? blocks.filter((b) => b.length > 1) : blocks}
-        colCount={EXTRA_BASE_COL_COUNT + 1}
-        heads={<th style={{ width: 90 }}>{t('request.acs_check')}</th>}
-        rowProps={(i) => {
-          const group = groupByRow.get(i);
-          if (!group) return {};
-          const picked = draft[group.layerid];
-          return { className: `acs-row-pick${picked !== undefined && picked !== i ? ' acs-row-off' : ''}`, onClick: () => pick(i) };
-        }}
-        renderCells={(i) => {
-          const group = groupByRow.get(i);
-          const picked = !!group && draft[group.layerid] === i;
-          return (
-            <td style={{ whiteSpace: 'nowrap' }}>
-              {group && (
-                <input
-                  type="radio"
-                  name={`acs-${group.layerid}`}
-                  checked={picked}
-                  disabled={acsCheck.saving}
-                  onChange={() => pick(i)}
-                  onClick={(e) => e.stopPropagation()}
-                  aria-label={t('request.acs_pick_aria', { layer: group.layerid, sp: rows[i].sp })}
-                  style={{ verticalAlign: 'middle', cursor: 'pointer' }}
-                />
-              )}
-              {picked && <span className="badge badge-approved acs-badge" style={{ marginLeft: 6 }}>{t('request.acs_badge')}</span>}
-            </td>
-          );
-        }}
-      />
+      <div style={{ overflowX: 'auto' }}>
+        <table className="table table-compact" style={{ marginBottom: 8 }}>
+          <thead>
+            <tr>
+              <th style={{ width: 90 }}>{t('request.acs_check')}</th>
+              <th>{t('request.col_updated_date')}</th><th>{t('request.process_id')}</th><th>{t('request.col_sp')}</th><th>{t('request.col_sd')}</th><th>{t('request.col_layer')}</th><th>{t('request.col_pp')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {onlyDuplicates
+              ? groups.map((g) => (
+                <React.Fragment key={g.layerid}>
+                  <tr className="acs-row-group">
+                    <td colSpan={7}>
+                      {t('request.col_layer')} {g.layerid}{' '}
+                      <span style={{ fontWeight: 500, color: 'var(--text-muted)' }}>{t('request.acs_group_count', { count: g.indexes.length })}</span>{' '}
+                      {draft[g.layerid] === undefined && <span className="badge badge-rejected acs-badge">{t('request.acs_need')}</span>}
+                    </td>
+                  </tr>
+                  {g.indexes.map(renderRow)}
+                </React.Fragment>
+              ))
+              : rows.map((_, i) => renderRow(i))}
+          </tbody>
+        </table>
+      </div>
     </>
   );
 }

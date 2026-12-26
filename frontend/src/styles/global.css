@@ -728,25 +728,11 @@ tr.row-auto-change-flash {
 .badge-mail-scheduled { background: transparent; color: #7c3aed; border: 1px solid #7c3aed; padding: 2px 9px; white-space: nowrap; }
 
 /* J/O-layer '변경 감지' 뱃지(결재 현황 목록·상세보기 공용) — 버튼이라 브라우저 기본 테두리를 지운다 */
-/* claude 수정 (2026-12-23): ACS check — 표 안 배지는 행 높이를 키우지 않게 작게, 고르지 않은 중복 행은 흐린 회색 글자로(고른 행은 다른 행과 똑같이) */
+/* claude 수정 (2026-12-22): ACS check — 표 안 배지는 행 높이를 키우지 않게 작게, 고르지 않은 중복 행은 연한 회색 글자로 */
 .acs-badge { padding: 0 8px; font-size: 0.65rem; white-space: nowrap; }
-.table tr.acs-row-off td:not(.extra-layer-cell) { color: var(--text-disabled); }
+.table tr.acs-row-off td { color: #7b90b1; }
 .table tr.acs-row-pick { cursor: pointer; }
-/* claude 수정 (2026-12-23): XXXXXX 표 — 같은 Layer 행을 옅은 파란 상자로 묶는다. 둥근 모서리·상자 간격을 위해 칸 테두리를 분리한다 */
-.table.extra-layer-table { border-collapse: separate; border-spacing: 0; }
-.table tr.extra-gap td, .table tr.extra-gap:hover td { height: 6px; padding: 0; border: none; background: none; }
-.table tr.extra-before-box td { border-bottom: none; }
-.table tr.extra-box td { border-bottom: 1px solid var(--border-light); }
-.table tr.extra-box td.extra-layer-cell { border: solid var(--blue-400); border-width: 1.5px 0 1.5px 1.5px; border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
-.table tr.extra-box-first td { border-top: 1.5px solid var(--blue-400); }
-.table tr.extra-box-last td, .table tr.extra-box td[rowspan] { border-bottom: 1.5px solid var(--blue-400); }
-.table tr.extra-box td:last-child { border-right: 1.5px solid var(--blue-400); }
-.table tr.extra-box-first td:last-child { border-top-right-radius: var(--radius-sm); }
-.table tr.extra-box-last td:last-child { border-bottom-right-radius: var(--radius-sm); }
-/* 상자 안의 변경 행 강조 — 행 전체 외곽선은 합친 Layer 칸을 가로지르므로 나머지 칸에만 그린다 */
-.table tr.extra-changed td:not(.extra-layer-cell) { background: rgba(220, 53, 69, 0.04); box-shadow: inset 0 2px #dc3545, inset 0 -2px #dc3545; }
-.table tr.extra-changed td.extra-hist-cell { box-shadow: inset 2px 2px #dc3545, inset 0 -2px #dc3545; }
-.table tr.extra-changed td:last-child { box-shadow: inset -2px 2px #dc3545, inset 0 -2px #dc3545; }
+.table tr.acs-row-group td { background: var(--bg-card-hover); color: var(--text-primary); font-weight: 700; }
 .acs-guide {
   display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;
   background: var(--accent-light); border-radius: var(--radius-md); padding: 8px 14px; margin-bottom: 10px;

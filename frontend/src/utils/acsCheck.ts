@@ -12,32 +12,13 @@ export interface AcsLayerGroup {
  * XXXXXX 스냅샷에서 Layer 가 2행 이상 겹치는 묶음(처음 나온 순서). 앞뒤 공백은 무시하고 빈 값끼리는 중복으로 보지 않는다.
  * 서버 `layer_drift.acs_duplicate_layers` 와 같은 규칙이다 — 한쪽만 바꾸면 합의 버튼과 서버 검증이 어긋난다.
  */
-export const acsDuplicateLayers = (rows: readonly Pick<ExtraLayerSnapshotRow, 'layerid'>[] | undefined): AcsLayerGroup[] => {
+export const acsDuplicateLayers = (rows: readonly ExtraLayerSnapshotRow[] | undefined): AcsLayerGroup[] => {
   const groups = new Map<string, number[]>();
   (rows ?? []).forEach((r, i) => {
     const layerid = String(r.layerid ?? '').trim();
     if (layerid) groups.set(layerid, [...(groups.get(layerid) ?? []), i]);
   });
   return Array.from(groups, ([layerid, indexes]) => ({ layerid, indexes })).filter((g) => g.indexes.length > 1);
-};
-
-// claude 수정 (2026-12-23): XXXXXX 표·export 가 같은 Layer 끼리 붙여 보이도록 하는 표시 순서
-/**
- * XXXXXX 행을 보여 줄 순서 — 중복 Layer 는 처음 나온 자리에 한 묶음으로 모으고, 고른 행을 묶음 맨 위로 올린다.
- * 나머지 행은 한 행짜리 묶음으로 원래 순서를 지킨다. 값은 스냅샷 행 순번이다(선택값이 순번을 가리키므로 순번 자체는 바꾸지 않는다).
- */
-export const extraLayerBlocks = (
-  rows: readonly Pick<ExtraLayerSnapshotRow, 'layerid'>[] | undefined,
-  selections: AcsSelections = {},
-): number[][] => {
-  const groupByRow = new Map(acsDuplicateLayers(rows).flatMap((g) => g.indexes.map((i): [number, AcsLayerGroup] => [i, g])));
-  return (rows ?? []).flatMap((_, i) => {
-    const group = groupByRow.get(i);
-    if (!group) return [[i]];
-    if (group.indexes[0] !== i) return [];
-    const picked = selections[group.layerid];
-    return [group.indexes.includes(picked) ? [picked, ...group.indexes.filter((x) => x !== picked)] : group.indexes];
-  });
 };
 
 /** 묶음마다 그 안의 행이 하나씩 골라져 있는지 (묶음이 없으면 true). */
