@@ -88,6 +88,32 @@ PL 이 아닌 사용자도 자기가 참여했던 의뢰서를 볼 수 있다.
 
 ---
 
+## 2.6 엑셀 다운로드 (2026-12-26)
+
+'이력 조회' **제목 바로 옆 아이콘**(툴팁 '엑셀 다운로드')을 누르면, 지금 어느 탭을 보고 있든 **그 사용자에게 보이는 탭 전부**를
+탭마다 시트 1장씩 한 파일(`이력조회_YYYYMMDD_HHMMSS.xlsx`)로 받는다. 구현: `utils/historyListExport.ts` + `HistoryPage.tsx`(`buildExportSheet`).
+
+- **시트 = 화면의 탭**: 탭과 시트가 같은 목록(`visibleTabs`)을 쓴다. 시트 순서도 탭 순서와 같다.
+  - MASTER: 전체 · MY · 라인별 · 반려 · **철회**
+  - 그 외: 전체 · MY · 라인별 · 반려 — **철회 시트 자체가 없다**(사용자 결정). 철회 API 도 부르지 않으며 서버도 403 이다.
+  - 탭을 역할별로 숨기거나 추가할 때는 `visibleTabs` 만 고치면 시트도 함께 바뀐다. 시트 목록을 따로 만들지 않는다.
+- **행**: 10건 페이지와 무관하게 탭의 전체 건수. 화면의 **검색어와 헤더 정렬이 모든 시트에 적용**된다. 0건인 탭은 제목 줄만 있는 시트로 남는다.
+- **컬럼**: 공통 `번호 / 라인 / 목적 / MAP 목적 / 제목 / 제품명 / 의뢰자 / 부서 / 상태 / 상신일` + 아래
+
+| 시트 | 추가 컬럼 |
+|---|---|
+| 전체 · MY · 라인별 | 결재 완료일 |
+| 반려 | 반려일 / 반려 단계 / 반려자 / 반려 사유 / 회차 |
+| 철회 (MASTER) | 삭제일 / 삭제 경로 / 철회 사유 |
+
+- '반려 단계'의 검토자(RV/PV/EV)는 팀 이름을 붙여 `PHPSI 검토자` 처럼 적는다(라벨이 모두 '검토자'라 구분되지 않기 때문).
+- 날짜는 화면과 같은 형식의 **글자**다(결재 현황 목록 다운로드와 동일).
+- 조회 중·조회 실패·파일 생성 중이거나 받을 이력이 1건도 없으면 아이콘이 비활성화된다. 생성 실패 시 오류 토스트.
+- 라인 이름에 엑셀 시트 이름으로 못 쓰는 문자(`* ? : \ / [ ]`)가 있으면 `_` 로 바꾸고, 31자 초과는 자르며, 겹치면 `(2)` 를 붙인다(`toSheetName`).
+- 프론트 전용 — API 변경 없음. 가이드 기능 키는 추가하지 않았다. 테스트: `HistoryPage.export.test.tsx`.
+
+---
+
 ## 3. 상세 모달
 
 - **결재 완료 문서**: 행 클릭 시 `GET /api/documents/{id}/` 로 상세를 한 번 더 받아 연다
@@ -203,7 +229,9 @@ MASTER 는 의뢰서 작성 화면에서 결재를 전혀 거치지 않고 문�
 `col_product`, `col_type`, `col_requester`, `col_status`, `col_submitted`, `col_approved`,
 `col_rejected`, `delete`, `delete_title`, `delete_confirm`, `delete_success`,
 `delete_snapshot_title`, `delete_snapshot_confirm`, `delete_snapshot_success`,
-`pagination_nav`, `pagination_go_to_page`(§2.5), `col_sort_hint`(§2 헤더 정렬)
+`pagination_nav`, `pagination_go_to_page`(§2.5), `col_sort_hint`(§2 헤더 정렬),
+`export_btn`, `export_generating`, `export_error`, `export_file_prefix`, `export_col_department`,
+`export_col_rejected_agent`, `export_col_rejected_by`, `export_col_reject_comment`, `export_col_round`(§2.6)
 
 이력 바로 등록(§4.5)의 문구는 작성 화면 소속이라 `request.*` 에 있다 —
 `direct_history`, `direct_history_register`, `direct_history_submitted_at`,

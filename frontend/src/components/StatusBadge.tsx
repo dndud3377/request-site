@@ -5,7 +5,8 @@ interface StatusBadgeProps {
   status: string;
 }
 
-const STATUS_I18N_KEY: Record<string, string> = {
+// claude 수정 (2026-12-26): 이력 조회 엑셀 '상태' 칸이 배지와 같은 문구를 쓰도록 export
+export const STATUS_I18N_KEY: Record<string, string> = {
   draft: 'common.status_draft',
   submitted: 'common.status_submitted',
   under_review: 'common.status_under_review',

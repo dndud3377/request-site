@@ -1308,7 +1308,16 @@
     "delete_snapshot_confirm": "Delete the rejection history of \"{{title}}\" (round {{round}})? This action cannot be undone.",
     "delete_snapshot_success": "The rejection history has been deleted.",
     "pagination_nav": "Pagination",
-    "pagination_go_to_page": "Go to page {{page}}"
+    "pagination_go_to_page": "Go to page {{page}}",
+    "export_btn": "Download Excel",
+    "export_generating": "Generating Excel file…",
+    "export_error": "Failed to create the Excel file. Please try again.",
+    "export_file_prefix": "History",
+    "export_col_department": "Department",
+    "export_col_rejected_agent": "Rejected Stage",
+    "export_col_rejected_by": "Rejected By",
+    "export_col_reject_comment": "Rejection Reason",
+    "export_col_round": "Round"
   },
   "voc": {
     "title": "VOC",

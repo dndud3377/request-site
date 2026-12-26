@@ -13,6 +13,7 @@ import { getDocDetailFields } from '../utils/approvalTable';
 import { AgentType, RejectionSnapshot, RequestDocument, WithdrawDeletePath, WithdrawSnapshot } from '../types';
 import { formatDate, formatDateTime } from '../utils/date';
 import ExportAllButton from '../components/ExportAllButton';
+import { exportHistoryList, HistoryExportSheet } from '../utils/historyListExport';
 
 // ===== 필터 탭 키 =====
 // 전체/MY/라인N 은 결재 완료 문서(docs)를, 반려는 반려 이력(snapshots)을 대상으로 한다.
@@ -155,6 +156,26 @@ const AGENT_LABEL_KEY: Record<AgentType, `approval.agent_${AgentType}`> = {
   RS: 'approval.agent_RS',
 };
 
+// claude 수정 (2026-12-26): 엑셀 '반려 단계' 칸 — 검토자(RV/PV/EV)는 라벨이 모두 '검토자'라 앞에 팀 이름을 붙여 구분한다
+const REVIEWER_TEAM: Partial<Record<AgentType, AgentType>> = { RV: 'R', PV: 'P', EV: 'E' };
+
+/** 엑셀 시트에서 탭마다 다른 컬럼의 폭 */
+const EXPORT_WIDTH_DATE = 20;
+const EXPORT_WIDTH_SHORT = 16;
+const EXPORT_WIDTH_LONG = 50;
+
+/** 엑셀 다운로드 아이콘(표 문서 + 아래 화살표) */
+const ExcelDownloadIcon = (): React.ReactElement => (
+  <svg
+    width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"
+  >
+    <path d="M20 11V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h6" />
+    <path d="M3 9h17M3 14.5h9M9 3v17" />
+    <path d="M18 14v7M15 18.5l3 3 3-3" />
+  </svg>
+);
+
 /** 삭제 확인 대상 — 문서와 반려 이력은 지우는 API 가 다르다. */
 type DeleteTarget =
   | { kind: 'doc'; doc: RequestDocument }
@@ -192,6 +213,7 @@ export default function HistoryPage(): React.ReactElement {
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
   // 반려 이력 제목 옆 '변경 감지' 배지를 누르면, 반려 시점에 저장된 diff 를 모달로 보여준다.
   const [layerDriftSnap, setLayerDriftSnap] = useState<RejectionSnapshot | null>(null);
+  const [exporting, setExporting] = useState(false);
 
   const isRejectedTab = filter === FILTER_REJECTED;
   const isWithdrawnTab = filter === FILTER_WITHDRAWN;
@@ -277,27 +299,29 @@ export default function HistoryPage(): React.ReactElement {
     return i18n.exists(key) ? t(key as 'history.filter_line_1') : line;
   }, [t, i18n]);
 
+  // claude 수정 (2026-12-26): 화면 탭과 엑셀 시트가 같은 목록을 쓰도록 분리 — 보이지 않는 탭(MASTER 외 철회)은 엑셀에도 나가지 않는다
+  const visibleTabs = useMemo(() => [
+    { key: FILTER_ALL, label: t('history.filter_all') },
+    { key: FILTER_MY, label: t('history.filter_my') },
+    ...lineOptions.map((line) => ({
+      key: `${LINE_FILTER_PREFIX}${line}`,
+      label: lineLabel(line),
+    })),
+    { key: FILTER_REJECTED, label: t('history.filter_rejected') },
+    ...(isMaster ? [{ key: FILTER_WITHDRAWN, label: t('history.filter_withdrawn') }] : []),
+  ], [t, isMaster, lineOptions, lineLabel]);
+
   const filterTabs = useMemo(() => {
-    const base = [
-      { key: FILTER_ALL, label: t('history.filter_all') },
-      { key: FILTER_MY, label: t('history.filter_my') },
-      ...lineOptions.map((line) => ({
-        key: `${LINE_FILTER_PREFIX}${line}`,
-        label: lineLabel(line),
-      })),
-      { key: FILTER_REJECTED, label: t('history.filter_rejected') },
-      ...(isMaster ? [{ key: FILTER_WITHDRAWN, label: t('history.filter_withdrawn') }] : []),
-    ];
     const countOf = (key: string): number => {
       if (key === FILTER_REJECTED) return snapshots.length;
       if (key === FILTER_WITHDRAWN) return withdrawSnaps.length;
       return filterDocs(docs, key).length;
     };
-    return base.map(({ key, label }) => {
+    return visibleTabs.map(({ key, label }) => {
       const count = countOf(key);
       return { key, label: count > 0 ? `${label}(${count})` : label };
     });
-  }, [t, docs, snapshots, withdrawSnaps, isMaster, filterDocs, lineOptions, lineLabel]);
+  }, [visibleTabs, docs, snapshots, withdrawSnaps, filterDocs]);
 
   const visibleDocs = useMemo(
     () => (isRejectedTab || isWithdrawnTab ? [] : filterDocs(docs, filter)),
@@ -308,13 +332,15 @@ export default function HistoryPage(): React.ReactElement {
     : isWithdrawnTab ? withdrawSnaps.length === 0 : visibleDocs.length === 0;
 
   // claude 수정 (2026-10-20): 필터 → 정렬 → 페이지 자르기 순서. 정렬 해제 시 서버가 내려준 순서 그대로.
-  const sortedDocs = useMemo(() => {
-    if (!colSort) return visibleDocs;
+  // claude 수정 (2026-12-26): 엑셀 다운로드가 모든 탭에 같은 정렬을 적용하도록 정렬 함수를 분리
+  const sortDocs = useCallback((rows: RequestDocument[]): RequestDocument[] => {
+    if (!colSort) return rows;
     const getDate = colSort.key === 'submitted'
       ? (d: RequestDocument) => d.submitted_at
       : getApprovalCompletedAt;
-    return sortByDate(visibleDocs, getDate, colSort.dir);
-  }, [visibleDocs, colSort]);
+    return sortByDate(rows, getDate, colSort.dir);
+  }, [colSort]);
+  const sortedDocs = useMemo(() => sortDocs(visibleDocs), [sortDocs, visibleDocs]);
   const sortedSnapshots = useMemo(() => {
     if (!colSort) return snapshots;
     const getDate = colSort.key === 'submitted'
@@ -418,6 +444,72 @@ export default function HistoryPage(): React.ReactElement {
     return key ? t(key) : path;
   };
 
+  // claude 수정 (2026-12-26): 이력 조회 엑셀 다운로드 — 보이는 탭 전부를 탭마다 시트 1장으로, 페이지 구분 없이 담는다
+  const rejectedStageLabel = (agent: string): string => {
+    const key = AGENT_LABEL_KEY[agent as AgentType];
+    if (!key) return agent || '-';
+    const team = REVIEWER_TEAM[agent as AgentType];
+    return team ? `${t(AGENT_LABEL_KEY[team])} ${t(key)}` : t(key);
+  };
+
+  const buildExportSheet = (key: string, name: string): HistoryExportSheet => {
+    if (key === FILTER_REJECTED) {
+      return {
+        name,
+        extraColumns: [
+          { header: t('history.col_rejected'), width: EXPORT_WIDTH_DATE },
+          { header: t('history.export_col_rejected_agent'), width: EXPORT_WIDTH_SHORT },
+          { header: t('history.export_col_rejected_by'), width: EXPORT_WIDTH_SHORT },
+          { header: t('history.export_col_reject_comment'), width: EXPORT_WIDTH_LONG },
+          { header: t('history.export_col_round'), width: EXPORT_WIDTH_SHORT },
+        ],
+        rows: sortedSnapshots.map((snap) => ({
+          doc: snapshotToDocument(snap),
+          extra: [
+            formatDate(snap.rejected_at),
+            rejectedStageLabel(snap.rejected_agent),
+            snap.rejected_by_name || '-',
+            snap.reject_comment || '-',
+            snap.round,
+          ],
+        })),
+      };
+    }
+    if (key === FILTER_WITHDRAWN) {
+      return {
+        name,
+        extraColumns: [
+          { header: t('history.col_deleted'), width: EXPORT_WIDTH_DATE },
+          { header: t('history.col_delete_path'), width: EXPORT_WIDTH_DATE },
+          { header: t('history.col_withdraw_reason'), width: EXPORT_WIDTH_LONG },
+        ],
+        rows: sortedWithdrawSnaps.map((snap) => ({
+          doc: withdrawSnapshotToDocument(snap),
+          extra: [formatDateTime(snap.deleted_at), withdrawPathLabel(snap.delete_path), snap.reason || '-'],
+        })),
+      };
+    }
+    return {
+      name,
+      extraColumns: [{ header: t('history.col_approved'), width: EXPORT_WIDTH_DATE }],
+      rows: sortDocs(filterDocs(docs, key)).map((doc) => ({ doc, extra: [getApprovalCompletedDate(doc)] })),
+    };
+  };
+
+  const hasExportRows = docs.length > 0 || snapshots.length > 0 || (isMaster && withdrawSnaps.length > 0);
+  const exportLabel = exporting ? t('history.export_generating') : t('history.export_btn');
+
+  const handleExport = async () => {
+    setExporting(true);
+    try {
+      await exportHistoryList(visibleTabs.map(({ key, label }) => buildExportSheet(key, label)), t);
+    } catch {
+      addToast(t('history.export_error'), 'error');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   // claude 수정 (2026-11-22): 철회 이력은 원본이 지워졌으므로 스냅샷만으로 열고, 철회 정보를 함께 보여준다
   const openWithdrawDetail = (snap: WithdrawSnapshot) => {
     setSelected(withdrawSnapshotToDocument(snap));
@@ -484,7 +576,20 @@ export default function HistoryPage(): React.ReactElement {
   return (
     <div className="container page">
       <div className="page-header">
-        <h1>{t('history.title')}</h1>
+        {/* claude 수정 (2026-12-26): 제목 옆 엑셀 다운로드 아이콘 */}
+        <h1 style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          {t('history.title')}
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={handleExport}
+            disabled={loading || error || exporting || !hasExportRows}
+            title={exportLabel}
+            aria-label={exportLabel}
+          >
+            <ExcelDownloadIcon />
+          </button>
+        </h1>
         <p>{t('history.subtitle')}</p>
       </div>
 
