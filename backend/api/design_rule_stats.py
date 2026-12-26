@@ -26,15 +26,20 @@ HTTP 없이 집계 규칙만 직접 검증할 수 있다.
    그대로 유지되고, `label` 만 표시용으로 변환된다.
 """
 import json
+import logging
+import math
 from collections import defaultdict
 from datetime import datetime
 
+from django.conf import settings
 from django.db.models import Max, Min
 from django.utils import timezone
 
 from .models import (
     RequestDocument, DesignRule, ProcessDesignRuleOverride, DocumentDesignRuleOverride,
 )
+
+logger = logging.getLogger(__name__)
 
 # 버킷 종류 — 프론트가 i18n 라벨을 붙일 수 있도록 key 와 kind 를 함께 내려준다.
 KIND_RULE = 'rule'
@@ -152,6 +157,39 @@ def _to_nano_label(value):
         return None
     text = f'{nm:.6f}'.rstrip('0').rstrip('.')
     return f'{text}나노'
+
+
+# claude 수정 (2026-12-26): '숫자 확인 필수' 제외 분류(.env NUM_CHECK_EXCLUDED_NANO) 판정 신설 — 홈 차트와 같은 분류 기준을 쓴다
+def _num_check_excluded_labels():
+    """`settings.NUM_CHECK_EXCLUDED_NANO` 의 나노 숫자를 차트 라벨("28나노") 집합으로 바꾼다.
+
+    숫자로 해석되지 않는 항목은 경고 로그를 남기고 무시한다.
+    """
+    labels = set()
+    for item in settings.NUM_CHECK_EXCLUDED_NANO:
+        try:
+            nano = float(item)
+        except ValueError:
+            nano = math.nan
+        if not math.isfinite(nano):
+            logger.warning("[NUM_CHECK_EXCLUDED_NANO] 숫자가 아닌 항목을 무시합니다: %s", item)
+            continue
+        labels.add(_to_nano_label(str(nano / 1000)))
+    return labels
+
+
+def num_check_excluded_processes():
+    """'숫자 확인 필수'에서 제외할 조합법 목록(이름순).
+
+    조합법의 분류는 홈 차트와 같은 `build_process_design_rule_map()` 으로 정한다(조합법 수동 매핑 → 마스터 단일 매칭).
+    미분류(마스터에 없음·디자인룰 2개 이상·숫자 아님)는 제외하지 않는다. 의뢰서 단위 수동 매핑은 승인 문서에만
+    붙으므로 보지 않는다. 설정이 비어 있으면 DB 를 조회하지 않고 빈 목록을 돌려준다.
+    """
+    labels = _num_check_excluded_labels()
+    if not labels:
+        return []
+    resolved, _ambiguous = build_process_design_rule_map()
+    return sorted(process for process, rule in resolved.items() if _to_nano_label(rule) in labels)
 
 
 def _collect_year(year, resolved, doc_overrides):
