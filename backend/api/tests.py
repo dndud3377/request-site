@@ -21,6 +21,7 @@ from . import design_rule_stats
 from . import doc_permissions
 from .management.commands import backfill_title_flow_step
 from .models import (
+    DesignRule, ProcessDesignRuleOverride,
     ApprovalStep, DocumentReviewItem, DocumentReviewItemReviewer, MailNotification,
     Line, PauseRequest, RejectionSnapshot, RequestDocument, ReviewItemMaster, UserGroup,
     UserProfile, WithdrawRequest, LayerFilterSet, ProcessProduct, ProductProcessId, Guide,
@@ -14325,6 +14326,8 @@ class PersonalFilterPresetApiTest(TestCase):
 
 
 # claude 수정 (2026-11-10): '숫자 확인 필수' 사진 첨부 기준값 조회 API 테스트
+# claude 수정 (2026-12-26): 제외 조합법 목록(excluded_processes) 필드 추가 — 제외 분류를 비운 상태로 고정
+@override_settings(NUM_CHECK_EXCLUDED_NANO=[])
 class NumCheckConfigApiTest(TestCase):
     """GET /api/form-options/num-check-config/ 는 settings 의 이상·이하 기준값(.env)을 그대로 돌려준다."""
 
@@ -14348,15 +14351,142 @@ class NumCheckConfigApiTest(TestCase):
         ):
             res = self.client.get(self.URL)
         self.assertEqual(res.status_code, 200, res.content)
-        self.assertEqual(res.json(), {'image_threshold': 13, 'lower_threshold': 9})
+        self.assertEqual(res.json(), {'image_threshold': 13, 'lower_threshold': 9, 'excluded_processes': []})
 
     @override_settings(NUM_CHECK_IMAGE_THRESHOLD=25.0, NUM_CHECK_LOWER_THRESHOLD=20.0)
     def test_integer_thresholds_are_returned_as_int(self):
-        self.assertEqual(self.client.get(self.URL).json(), {'image_threshold': 25, 'lower_threshold': 20})
+        self.assertEqual(self.client.get(self.URL).json(), {'image_threshold': 25, 'lower_threshold': 20, 'excluded_processes': []})
 
     @override_settings(NUM_CHECK_IMAGE_THRESHOLD=12.5, NUM_CHECK_LOWER_THRESHOLD=8.5)
     def test_decimal_thresholds_are_kept(self):
-        self.assertEqual(self.client.get(self.URL).json(), {'image_threshold': 12.5, 'lower_threshold': 8.5})
+        self.assertEqual(self.client.get(self.URL).json(), {'image_threshold': 12.5, 'lower_threshold': 8.5, 'excluded_processes': []})
+
+
+# claude 수정 (2026-12-26): '숫자 확인 필수' 제외 분류(.env NUM_CHECK_EXCLUDED_NANO) 테스트 신설
+class NumCheckExcludedProcessTest(TestCase):
+    """제외 조합법 = 홈 차트와 같은 분류(조합법 수동 매핑 → 마스터 단일 매칭)가 제외 나노 숫자인 조합법."""
+
+    def setUp(self):
+        DesignRule.objects.create(process='PROC28', design_rule='0.028')
+        DesignRule.objects.create(process='PROC28B', design_rule='0.0280')
+        DesignRule.objects.create(process='PROC65', design_rule='0.065')
+        DesignRule.objects.create(process='AMBI', design_rule='0.028')
+        DesignRule.objects.create(process='AMBI', design_rule='0.065')
+        DesignRule.objects.create(process='TEXT', design_rule='abc')
+
+    @staticmethod
+    def _excluded(*nanos):
+        from api.design_rule_stats import num_check_excluded_processes
+        with override_settings(NUM_CHECK_EXCLUDED_NANO=list(nanos)):
+            return num_check_excluded_processes()
+
+    def test_empty_setting_excludes_nothing_without_query(self):
+        with self.assertNumQueries(0):
+            self.assertEqual(self._excluded(), [])
+
+    def test_matches_by_nano_number_regardless_of_notation(self):
+        self.assertEqual(self._excluded('28'), ['PROC28', 'PROC28B'])
+        self.assertEqual(self._excluded('28.0', '65'), ['PROC28', 'PROC28B', 'PROC65'])
+
+    def test_unclassified_processes_are_never_excluded(self):
+        """디자인룰 2개 이상(AMBI)·숫자 아님(TEXT)은 미분류라 제외하지 않는다."""
+        excluded = self._excluded('28', '65')
+        self.assertNotIn('AMBI', excluded)
+        self.assertNotIn('TEXT', excluded)
+
+    def test_process_override_takes_precedence(self):
+        ProcessDesignRuleOverride.objects.create(process='AMBI', design_rule='0.028')
+        ProcessDesignRuleOverride.objects.create(process='PROC28', design_rule='0.065')
+        self.assertEqual(self._excluded('28'), ['AMBI', 'PROC28B'])
+
+    def test_non_numeric_items_are_ignored_with_warning(self):
+        with self.assertLogs('api.design_rule_stats', level='WARNING') as logs:
+            self.assertEqual(self._excluded('28나노', 'nan', '65'), ['PROC65'])
+        self.assertEqual(len(logs.output), 2)
+
+    @override_settings(NUM_CHECK_EXCLUDED_NANO=['65'])
+    def test_config_api_returns_excluded_processes(self):
+        from rest_framework.test import APIClient
+        client = APIClient()
+        client.force_authenticate(
+            user=UserProfile.objects.create(loginid='nce_a', mail='nce_a@company.com', role='PL'))
+        res = client.get(NumCheckConfigApiTest.URL)
+        self.assertEqual(res.json()['excluded_processes'], ['PROC65'])
+
+
+# claude 수정 (2026-12-26): 제외 분류 + MAP 정보 잠금 — R 이 '해당 있음'으로 합의한 문서만 값을 유지하는지 검증
+@override_settings(NUM_CHECK_EXCLUDED_NANO=['28'])
+class MapInfoLockNumCheckExcludedTest(TestCase):
+    """잠긴 문서 저장: 제외 분류면 PPPP 가 있어도 '해당 없음' 허용, 단 R 합의 값이 '해당 있음'이면 거부."""
+
+    NONE = {'num_check': '해당 없음', 'num_check_value': '', 'num_check_images': []}
+    UNDER = {'num_check': '해당 있음', 'num_check_value': '9 이하', 'num_check_images': []}
+    EMPTY_APPLIES = {'num_check': '해당 있음', 'num_check_value': '', 'num_check_images': []}
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.author = UserProfile.objects.create(loginid='mlne_a', mail='mlne_a@company.com', role='NONE')
+        self.client.force_authenticate(user=self.author)
+        DesignRule.objects.create(process='PROC28', design_rule='0.028')
+        DesignRule.objects.create(process='PROC65', design_rule='0.065')
+
+    @staticmethod
+    def _notes(num, process, pp='X_PPPP'):
+        return json.dumps({
+            'detail': {'request_purpose': '신규', 'map_type': 'NEW', 'line': 'line1', 'process_id': 'P1',
+                       'process_selection': process, **num},
+            'jayerRows': [{'id': 'j1', 'sp': 'S1', 'pp': pp}], 'oayerRows': [],
+        }, ensure_ascii=False)
+
+    def _doc(self, saved, process='PROC28', baseline=None):
+        """R 이 합의해 잠긴 반려 문서. baseline 을 주면 그 값으로 반려 스냅샷(기준값)을 남긴다."""
+        doc = RequestDocument.objects.create(
+            title='제외 분류 잠금', requester=self.author, requester_name='작성자', requester_email='mlne_a@company.com',
+            requester_department='개발팀', product_name='PROD-1', status='rejected',
+            additional_notes=self._notes(saved, process),
+        )
+        ApprovalStep.objects.create(document=doc, agent='R', action='approved', round=1)
+        if baseline is not None:
+            RejectionSnapshot.objects.create(
+                document=doc, source_document_id=doc.id, title=doc.title, product_name=doc.product_name,
+                requester_name=doc.requester_name, requester_department=doc.requester_department, round=1,
+                rejected_at=timezone.now(), rejected_agent='P', rejected_by_loginid='system',
+                additional_notes=self._notes(baseline, process),
+            )
+        return doc
+
+    def _patch_status(self, doc, num, process='PROC28', pp='X_PPPP'):
+        res = self.client.patch(f'/api/documents/{doc.id}/',
+                                {'additional_notes': self._notes(num, process, pp)}, format='json')
+        return res.status_code
+
+    def test_baseline_none_can_be_saved_as_none(self):
+        """R 이 '해당 없음'으로 합의한 뒤 '해당 있음'으로 저장됐던 문서 → 제외 분류면 '해당 없음'으로 되돌릴 수 있다."""
+        self.assertEqual(self._patch_status(self._doc(self.UNDER, baseline=self.NONE), self.NONE), 200)
+
+    def test_not_excluded_category_is_still_rejected(self):
+        doc = self._doc(self.UNDER, process='PROC65', baseline=self.NONE)
+        self.assertEqual(self._patch_status(doc, self.NONE, process='PROC65'), 400)
+
+    def test_r_agreed_applies_keeps_value(self):
+        doc = self._doc(self.UNDER, baseline=self.UNDER)
+        self.assertEqual(self._patch_status(doc, self.NONE), 400)
+        self.assertEqual(self._patch_status(doc, self.UNDER), 200)
+
+    def test_without_baseline_complete_saved_value_is_kept(self):
+        self.assertEqual(self._patch_status(self._doc(self.UNDER), self.NONE), 400)
+
+    def test_without_baseline_incomplete_saved_value_can_be_none(self):
+        self.assertEqual(self._patch_status(self._doc(self.EMPTY_APPLIES), self.NONE), 200)
+
+    def test_none_with_leftover_value_is_rejected(self):
+        doc = self._doc(self.UNDER, baseline=self.NONE)
+        self.assertEqual(self._patch_status(doc, {**self.NONE, 'num_check_value': '9 이하'}), 400)
+
+    def test_applies_is_still_accepted_when_client_missed_the_list(self):
+        """화면이 제외 목록 조회에 실패하면 숫자 확인을 유지해 '해당 있음'을 보낸다 — 서버도 받는다."""
+        self.assertEqual(self._patch_status(self._doc(self.NONE, baseline=self.NONE), self.UNDER), 200)
 
 
 # claude 수정 (2026-11-13): '숫자 확인 자동 반려' 테스트를 System R(RS) 단계 테스트로 교체 — 생성·판정·대기·병렬 완료·MASTER 수동·중단/철회 대상

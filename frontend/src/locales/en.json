@@ -508,6 +508,7 @@
     "num_check_image_no": "Photo {{no}}",
     "num_check_active_hint": "A J-ayer/O-ayer pp contains '{{keyword}}', so this is fixed to 'Applicable'. If you select '{{over}}', at least {{min}} photos must be attached.",
     "num_check_locked_hint": "Becomes 'Applicable' only when the MAP purpose is NEW and a J-ayer/O-ayer pp contains '{{keyword}}'.",
+    "num_check_excluded_hint": "The product category of combination method '{{process}}' does not require a number check, so this is fixed to 'Not Applicable'.",
     "num_check_reopened_notice": "A J-ayer/O-ayer pp changed, so the number check is now 'Applicable'. You can enter the number check value and photos again even though the MAP information review is complete.",
     "reload_latest": "Reload latest values",
     "reload_latest_hint": "Reload this table with the latest values from the master DB",

@@ -891,7 +891,7 @@ class RequestDocument(models.Model):
             'num_check_images': images if isinstance(images, list) else [],
         }
 
-    # claude 수정 (2026-11-30): MAP 잠금 예외 — 기준을 'R 이 마지막으로 합의한 회차의 값'으로(저장 후에도 계속 수정 가능)
+    # claude 수정 (2026-12-26): 숫자 확인 제외 분류의 조합법은 PPPP 가 있어도 '해당 없음' 저장을 허용(R 이 '해당 있음'으로 합의한 문서는 유지)
     def _num_check_change_allowed(self, old_detail, new_detail, new_notes):
         """잠긴 문서에서 숫자 확인 3개 필드 변경을 허용하는가.
 
@@ -901,8 +901,13 @@ class RequestDocument(models.Model):
           값·사진을 자유롭게 고칠 수 있다(임시저장을 몇 번 해도 재상신 전까지).
         - 판정 '해당 있음' + 기준값도 '해당 있음': R 이 합의한 값 그대로일 때만 허용(되살리기). 그 밖은 잠금.
         - 기준값을 찾지 못함: 저장본 기준 대체 규칙 — 저장본이 '해당 있음'이 아니었거나, '해당 있음'이지만 덜 채워졌으면 허용.
+        - 판정은 '해당 있음'이지만 조합법이 숫자 확인 제외 분류(.env NUM_CHECK_EXCLUDED_NANO): '해당 없음'(값·사진 비움)도
+          허용한다. 단 R 이 '해당 있음'으로 합의한 문서(기준값이 '해당 있음', 기준값이 없으면 저장본이 다 채워진
+          '해당 있음')는 제외하지 않고 합의 값을 유지한다 — 값이 바뀌면 R·O 를 다시 거치게 되기 때문이다.
         숫자 확인 도입 전 문서(저장본에 num_check 키 없음)는 화면이 판정하지 않으므로 허용하지 않는다.
         """
+        from .design_rule_stats import num_check_excluded_processes
+
         if not isinstance(new_notes, dict):
             return False
         if 'num_check' not in (self.get_detail().get('detail', {}) or {}):
@@ -910,11 +915,20 @@ class RequestDocument(models.Model):
         expected = self.expected_num_check(
             new_detail.get('map_type'), new_notes.get('jayerRows'), new_notes.get('oayerRows'),
         )
+        baseline = self.num_check_baseline()
+        if expected == self.NUM_CHECK_APPLIES and new_detail.get('num_check') == self.NUM_CHECK_NONE:
+            if baseline is not None:
+                r_agreed_applies = baseline['num_check'] == self.NUM_CHECK_APPLIES
+            else:
+                r_agreed_applies = (old_detail.get('num_check') == self.NUM_CHECK_APPLIES
+                                    and not self.num_check_incomplete(old_detail))
+            process = (new_detail.get('process_selection') or '').strip()
+            if not r_agreed_applies and process in num_check_excluded_processes():
+                expected = self.NUM_CHECK_NONE
         if new_detail.get('num_check') != expected:
             return False
         if expected == self.NUM_CHECK_NONE:
             return not new_detail.get('num_check_value') and not new_detail.get('num_check_images')
-        baseline = self.num_check_baseline()
         if baseline is None:
             if old_detail.get('num_check') != self.NUM_CHECK_APPLIES:
                 return True

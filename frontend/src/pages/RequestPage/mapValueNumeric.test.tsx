@@ -12,6 +12,9 @@ import RequestPage from './index';
 import { ToastProvider } from '../../components/Toast';
 import i18n from '../../i18n';
 
+// claude 수정 (2026-12-26): jsdom 에 없는 scrollIntoView 대체 — 검증 오류 칸으로 스크롤하는 타이머가 테스트 종료 전에 돌면 간헐적으로 실패했다
+window.HTMLElement.prototype.scrollIntoView = () => {};
+
 beforeAll(async () => { await i18n.changeLanguage('ko'); });
 
 const LINE = '라인1';

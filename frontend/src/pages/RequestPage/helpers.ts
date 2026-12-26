@@ -1272,6 +1272,11 @@ export const isNumCheckRequired = (
   mapType === MAP_TYPE_NEW
   && [...jayerRows, ...oayerRows].some((r) => !!r.pp && r.pp.toLowerCase().includes(NUM_CHECK_PP_KEYWORD));
 
+// claude 수정 (2026-12-26): 숫자 확인 제외 분류의 조합법인지 판정 신설
+/** 이 조합법이 숫자 확인 제외 분류(서버가 준 목록)에 속하는가 — 앞뒤 공백은 무시한다. */
+export const isNumCheckExcludedProcess = (process: string | undefined, excludedProcesses: string[]): boolean =>
+  !!process?.trim() && excludedProcesses.includes(process.trim());
+
 // claude 수정 (2026-11-11): 숫자 입력 → '<기준값> 이상/이하' 드롭다운 — 저장값 생성·해석·판정 헬퍼로 교체
 /** 드롭다운 보기의 저장값 — '<기준값> <단어>'(예: '13 이상'). 화면 언어와 무관하게 한글 단어로 저장한다. */
 export const numCheckOptionValue = (threshold: number, word: typeof NUM_CHECK_OVER | typeof NUM_CHECK_UNDER): string =>
