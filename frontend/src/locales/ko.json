@@ -1322,7 +1322,16 @@
     "delete_snapshot_confirm": "\"{{title}}\" 의 반려 이력({{round}}회차)을 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
     "delete_snapshot_success": "반려 이력이 삭제되었습니다.",
     "pagination_nav": "페이지 이동",
-    "pagination_go_to_page": "{{page}} 페이지로 이동"
+    "pagination_go_to_page": "{{page}} 페이지로 이동",
+    "export_btn": "엑셀 다운로드",
+    "export_generating": "엑셀 파일 생성 중…",
+    "export_error": "엑셀 파일을 만들지 못했습니다. 다시 시도해 주세요.",
+    "export_file_prefix": "이력조회",
+    "export_col_department": "부서",
+    "export_col_rejected_agent": "반려 단계",
+    "export_col_rejected_by": "반려자",
+    "export_col_reject_comment": "반려 사유",
+    "export_col_round": "회차"
   },
   "voc": {
     "title": "VOC",
