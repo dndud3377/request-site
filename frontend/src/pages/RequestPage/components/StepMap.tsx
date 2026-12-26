@@ -122,6 +122,9 @@ interface StepMapProps {
   // claude 수정 (2026-11-10): '숫자 확인 필수'(해당 여부 드롭다운 + 숫자 + 사진) props
   /** PPPP 판정(NEW + J/O pp 에 판정 단어) — 참이면 '해당 있음', 거짓이면 '해당 없음'으로 고정(드롭다운은 항상 잠김) */
   numCheckActive: boolean;
+  // claude 수정 (2026-12-26): 제외 분류 안내 문구용
+  /** PPPP 가 있지만 조합법이 숫자 확인 제외 분류라 '해당 없음'으로 고정됐는가 — 안내 문구를 바꾼다 */
+  numCheckExcluded?: boolean;
   // claude 수정 (2026-11-11): 숫자 입력 → '이상/이하' 드롭다운 — 기준값 1개(numCheckThreshold) 대신 2개(numCheckConfig)를 받는다
   /** 숫자 확인 값이 '이상' 보기인가 — 참이면 사진 첨부 영역을 보여준다 */
   numCheckImageRequired: boolean;
@@ -183,6 +186,7 @@ const StepMap: React.FC<StepMapProps> = ({
   mapInfoLocked,
   interAutoLocked,
   numCheckActive,
+  numCheckExcluded = false,
   numCheckImageRequired,
   numCheckConfig,
   numCheckEmptySlots,
@@ -195,6 +199,10 @@ const StepMap: React.FC<StepMapProps> = ({
   const { t } = useTranslation();
   // claude 수정 (2026-11-30): 숫자 확인 칸만 따로 잠근다 — J/O PP 판정 변화로 다시 입력해야 하면 MAP 정보 잠금 중에도 연다
   const numCheckLocked = mapInfoLocked && !numCheckUnlocked;
+  // claude 수정 (2026-12-26): '해당 없음' 안내 — 제외 분류의 조합법이면 그 이유를 보여준다
+  const numCheckInactiveHint = numCheckExcluded
+    ? t('request.num_check_excluded_hint', { process: detail.process_selection })
+    : t('request.num_check_locked_hint', { keyword: NUM_CHECK_PP_KEYWORD.toUpperCase() });
 
   // 예외 구역 '변경 없음'일 때 적용되는 기본값(일반 300 / C가문 500) — map_type 과 무관하다.
   // CLONE/EXISTING 도 입력칸만 잠길 뿐 이 기본값 자체는 그대로 표시된다.
@@ -781,7 +789,7 @@ const StepMap: React.FC<StepMapProps> = ({
                 over: formatNumCheckValue(t, numCheckOptionValue(numCheckConfig.image_threshold, NUM_CHECK_OVER)),
                 min: NUM_CHECK_MIN_IMAGES,
               })
-              : t('request.num_check_locked_hint', { keyword: NUM_CHECK_PP_KEYWORD.toUpperCase() })}
+              : numCheckInactiveHint}
           </span>
           {mapInfoLocked && numCheckUnlocked && (
             <span style={NUM_CHECK_ACTIVE_HINT_STYLE}>🔓 {t('request.num_check_reopened_notice')}</span>
