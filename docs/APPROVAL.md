@@ -3224,7 +3224,7 @@ Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 
 | 검증 항목 | 합의 | 반려 | 보류(R 확인 요청) | 대기(다음 주기) |
 |---|---|---|---|---|
-| `check_num_check_aaa4` — '숫자 확인 값' ↔ AAA4 | `num_check` 가 `해당 있음`이 아님(해당 없음·도입 전 문서) / `'<N> 이상'` 이고 AAA4 ≥ N / `'<N> 이하'` 이고 AAA4 ≤ N | 위 비교 불만족. N 은 문서 저장값(현재 `.env` 기준값 아님) | — | AAA4 비어 있음·NULL·숫자 아님 / 값 미선택·저장값 형식이 `'<N> 이상\|이하'` 가 아님 |
+| `check_num_check_aaa4` — '숫자 확인 값' ↔ AAA4 | `num_check` 가 `해당 있음`이 아님(해당 없음·도입 전 문서·제외 분류 `NUM_CHECK_EXCLUDED_NANO` 문서) / `'<N> 이상'` 이고 AAA4 ≥ N / `'<N> 이하'` 이고 AAA4 ≤ N | 위 비교 불만족. N 은 문서 저장값(현재 `.env` 기준값 아님) | — | AAA4 비어 있음·NULL·숫자 아님 / 값 미선택·저장값 형식이 `'<N> 이상\|이하'` 가 아님 |
 | `check_map_options_aaa5` — Map Option ↔ AAA5 (2026-11-13) | 문서에서 적용된 Map Option 번호 집합 = AAA5 번호 집합(**완전 일치**) | — | 위가 다름(문서가 더 많아도·더 적어도). **AAA5 가 비어 있으면 옵션 없음**(빈 집합) — 문서에 옵션이 있으면 보류 | 없음(항상 판정) |
 | `check_clone_aaa6` — MAP 목적 CLONE ↔ AAA6 (2026-11-13) | MAP 목적(`map_type`)이 `CLONE` 이 아님 / `CLONE` 이고 AAA6 에 값이 있음 | — | `CLONE` 인데 AAA6 이 비어 있음(NULL·공백·`nan`) | 없음(항상 판정) |
 
