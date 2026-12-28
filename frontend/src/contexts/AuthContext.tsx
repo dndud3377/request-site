@@ -20,11 +20,13 @@ export function broadcastLogoutToOtherTabs(): void {
 
 // ===== Role label i18n keys =====
 
+// claude 수정 (2026-12-28): TE_Q 추가
 export const ROLE_LABEL: Record<UserRole, string> = {
   PL:     'common.role_label_PL',
   PL_GL:  'common.role_label_PL_GL',
   TE_R:   'common.role_label_TE_R',
   TE_P:   'common.role_label_TE_P',
+  TE_Q:   'common.role_label_TE_Q',
   TE_J:   'common.role_label_TE_J',
   TE_O:   'common.role_label_TE_O',
   TE_E:   'common.role_label_TE_E',
@@ -34,6 +36,7 @@ export const ROLE_LABEL: Record<UserRole, string> = {
 
 // ===== Mock Users (dev 유저 전환용) =====
 
+// claude 수정 (2026-12-28): TE_Q 개발용 계정 추가(create_users 와 같은 이름)
 export const MOCK_USERS: MockUser[] = [
   { id: 1,  username: 'pl_user',  name: '김의뢰', role: 'PL',     department: '마케팅팀',             email: 'pl.user@company.com' },
   { id: 2,  username: 'agent_r1', name: '이검토', role: 'TE_R',   department: ROLE_LABEL['TE_R'],     email: 'agent.r1@company.com' },
@@ -42,6 +45,9 @@ export const MOCK_USERS: MockUser[] = [
   { id: 15, username: 'agent_p1', name: '원이',  role: 'TE_P',   department: ROLE_LABEL['TE_P'],     email: 'agent.p1@company.com' },
   { id: 16, username: 'agent_p2', name: '미나미', role: 'TE_P',   department: ROLE_LABEL['TE_P'],     email: 'agent.p2@company.com' },
   { id: 17, username: 'agent_p3', name: '제나',  role: 'TE_P',   department: ROLE_LABEL['TE_P'],     email: 'agent.p3@company.com' },
+  { id: 23, username: 'agent_q1', name: '카리나', role: 'TE_Q',   department: ROLE_LABEL['TE_Q'],     email: 'agent.q1@company.com' },
+  { id: 24, username: 'agent_q2', name: '윈터',  role: 'TE_Q',   department: ROLE_LABEL['TE_Q'],     email: 'agent.q2@company.com' },
+  { id: 25, username: 'agent_q3', name: '닝닝',  role: 'TE_Q',   department: ROLE_LABEL['TE_Q'],     email: 'agent.q3@company.com' },
   { id: 3,  username: 'agent_j1', name: '박제이', role: 'TE_J',   department: ROLE_LABEL['TE_J'],     email: 'agent.j1@company.com' },
   { id: 9,  username: 'agent_j2', name: '김J',   role: 'TE_J',   department: ROLE_LABEL['TE_J'],     email: 'agent.j2@company.com' },
   { id: 10, username: 'agent_j3', name: '이J',   role: 'TE_J',   department: ROLE_LABEL['TE_J'],     email: 'agent.j3@company.com' },
