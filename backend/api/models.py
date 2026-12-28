@@ -212,6 +212,9 @@ class RequestDocument(models.Model):
     # 상신 계열 액션 시점의 마스터 DB 값을 여기 스냅샷으로 캡처해 저장값 대용으로 쓴다
     # (`layer_drift.capture_extra_layer_snapshot`/`reset_document_drift` 참고).
     extra_layer_snapshot = models.TextField(blank=True, verbose_name='XXXXXX 레이어 상신 시점 스냅샷(JSON)')
+    # claude 수정 (2026-12-28): XXXXXX '정규' 탭 — J-ayer 행과 XXXXXX 행의 매칭(P팀 선택값 + P 단계 완료 시 확정 결과). 형식은 extra_match.py.
+    # null=True: blue/green 배포 중 이 컬럼을 모르는 이전 코드의 INSERT 가 깨지지 않게 한다(docs/DEPLOY.md §5). 읽을 때 None 은 {} 로 본다.
+    extra_layer_match = models.JSONField(default=dict, null=True, blank=True, verbose_name='XXXXXX-J-ayer 매칭')
 
     class Meta:
         verbose_name = '의뢰서'
