@@ -28,10 +28,14 @@ class UserProfileManager(BaseUserManager):
 
 
 class UserProfile(AbstractBaseUser):
+    # claude 수정 (2026-12-28): TE_Q 권한 추가 — 권한은 TE_P 와 모두 같다(사용자 결정)
     ROLE_CHOICES = [
-        ('NONE', 'NONE'), ('PL', 'PL'), ('PL_GL', 'PL_GL'), ('TE_R', 'TE_R'), ('TE_P', 'TE_P'),
+        ('NONE', 'NONE'), ('PL', 'PL'), ('PL_GL', 'PL_GL'), ('TE_R', 'TE_R'), ('TE_P', 'TE_P'), ('TE_Q', 'TE_Q'),
         ('TE_J', 'TE_J'), ('TE_O', 'TE_O'), ('TE_E', 'TE_E'), ('MASTER', 'MASTER'),
     ]
+
+    # claude 수정 (2026-12-28): P팀 = TE_P + TE_Q. 같은 팀이고 검증 목적만 달라, 둘 다 P·Q 단계를 모두 처리한다
+    P_TEAM_ROLES = ('TE_P', 'TE_Q')
 
     # ===== 국내/해외 제품 담당자 =====
     # 'PL_GL'(해외 제품 담당자)은 PL 과 **권한은 동일**하고 조회 범위만 다르다 —
@@ -51,7 +55,7 @@ class UserProfile(AbstractBaseUser):
 
     # 라인별 메일 수신 설정(mail_lines)을 적용받는 역할. PL·NONE 은 설정 대상이 아니며
     # 라인과 무관하게 기존대로 메일을 받는다(권한 관리 화면에서도 칸을 그리지 않는다).
-    MAIL_LINE_FILTER_ROLES = ('TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER')
+    MAIL_LINE_FILTER_ROLES = ('TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER')
     loginid  = models.CharField(max_length=150, unique=True, verbose_name='로그인 ID')
     mail     = models.EmailField(blank=True, default='', verbose_name='이메일')
     username = models.CharField(max_length=150, blank=True, default='', verbose_name='표시 이름')
@@ -68,11 +72,11 @@ class UserProfile(AbstractBaseUser):
     mail_lines = models.ManyToManyField(
         'Line', blank=True, related_name='subscribers', verbose_name='메일 수신 라인'
     )
-    # claude 수정 (2026-11-20): VOC 메일 수신 여부 — MASTER 는 VOC 등록 알림, AGENT 팀원(TE_R/P/J/O/E)은
+    # claude 수정 (2026-11-20): VOC 메일 수신 여부 — MASTER 는 VOC 등록 알림, AGENT 팀원(TE_R/P/Q/J/O/E)은
     # 같은 팀원이 쓴 VOC 의 등록·답글 '팀 발송'에 적용된다(mailer._voc_team_emails). 본인이 답글을 단 VOC 의
     # 답글 알림은 이 값과 무관하게 받는다. 라인 설정(mail_lines)과 별개(권한 관리 '이메일 설정' 컬럼의 VOC 토글).
     receive_voc_mail = models.BooleanField(default=True, verbose_name='VOC 메일 수신')
-    # 의뢰서 상신·재상신 시 통보처와 동일한 메일(notify_submitted)을 받을지 여부. TE_P 만
+    # 의뢰서 상신·재상신 시 통보처와 동일한 메일(notify_submitted)을 받을지 여부. TE_P·TE_Q 만
     # 의미가 있으며, 전체 받기/라인 설정(mail_lines)과 별개로 켜고 끈다(권한 관리 '이메일
     # 설정' 컬럼의 '상신 받기' 토글, 2026-08 신설). 신규 opt-in 기능이라 기본값은 False.
     receive_submit_mail = models.BooleanField(default=False, verbose_name='상신 메일 수신')
@@ -256,7 +260,7 @@ class RequestDocument(models.Model):
         """요청 목적이 'MAP 삭제' 인지 여부.
 
         이 의뢰서는 MAP 의 삭제 이유만 담으므로 결재 경로가 다르다 —
-        PL 합의 직후 2구역(P·J·O)을 병렬로 만들고, 셋 다 합의하면 3구역(R)을 연다.
+        PL 합의 직후 2구역(P·J·O, P 가 끝나면 Q)을 병렬로 만들고, 모두 합의하면 3구역(R)을 연다.
         R 합의로 최종 승인된다. E(MASK)와 후결자(RA)는 생성하지 않는다
         (고정 후결자도 붙지 않는 유일한 경로).
         """
@@ -425,7 +429,7 @@ class RequestDocument(models.Model):
     def is_r_skipped(self, round=None):
         """지정(또는 현재) 회차에서 2구역(R)이 생략된 채 3구역으로 바로 진행됐는지 여부.
 
-        R(+RV) step이 없는데 3구역(P/J/O/E/RA/PA) step은 있으면 생략된 것으로 본다
+        R(+RV) step이 없는데 3구역(P/Q/J/O/E/RA/PA) step은 있으면 생략된 것으로 본다
         (`RequestDocumentViewSet._should_skip_r_stage` 조건 성립 시의 결과 — 결재
         경로 탭·메일 카드에서 R을 '대기'가 아니라 '해당없음'으로 표시하기 위한 판정).
         """
@@ -433,8 +437,8 @@ class RequestDocument(models.Model):
             round = self.approval_steps.aggregate(models.Max('round'))['round__max'] or 1
         steps = self.approval_steps.filter(round=round)
         has_r = steps.filter(agent__in=('R', 'RV')).exists()
-        # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 3구역 단계로 본다
-        has_zone3 = steps.filter(agent__in=('P', 'J', 'O', 'E', 'RA', 'PA')).exists()
+        # claude 수정 (2026-12-28): Q 단계 추가 — P 다음에 열리는 3구역 단계
+        has_zone3 = steps.filter(agent__in=('P', 'Q', 'J', 'O', 'E', 'RA', 'PA')).exists()
         return (not has_r) and has_zone3
 
     # claude 수정 (2026-11-04): O 재합의 생략(Case U) 판정 — 비교 구간 정의와 회차 판정 추가
@@ -612,6 +616,24 @@ class RequestDocument(models.Model):
         steps = self.approval_steps.filter(round=round)
         return steps.filter(agent='P').exists() and not steps.filter(agent='J').exists()
 
+    # claude 수정 (2026-12-28): Q 단계 신설 — Q 도입 전에 P 가 끝난 회차 판정(그 회차는 Q 없이 진행한다, 사용자 결정)
+    def is_q_skipped(self, round=None):
+        """지정(또는 현재) 회차가 Q 없이 진행하는 회차인가.
+
+        Q step 은 P 단계(담당자 + 지정된 검토자 PV 전원)가 끝나는 합의와 **같은 트랜잭션**에서 만들어진다.
+        그래서 P 단계가 끝났는데 Q step 이 없으면 Q 도입 전에 P 가 끝난 회차다. P 가 아직 끝나지 않은
+        회차(= Q 가 앞으로 열릴 회차)와 P 자체가 없는 경로(Only MAP)는 False 다.
+        """
+        if round is None:
+            round = self.approval_steps.aggregate(models.Max('round'))['round__max'] or 1
+        steps = list(self.approval_steps.filter(
+            round=round, agent__in=('P', 'PV', 'Q'),
+        ).values_list('agent', 'action'))
+        agents = {agent for agent, _ in steps}
+        if 'P' not in agents or 'Q' in agents:
+            return False
+        return all(action == 'approved' for _, action in steps)
+
     # 중단 요청 메일 수신 범위·MAP 정보 잠금 판정에 쓰는 "구역(zone)" — CLAUDE.md "용어 정리" 표와
     # 같다. 구역은 순서대로 진행되며(2구역이 없는 경로는 건너뛴다), 같은 구역 안은 병렬이다.
     PAUSE_ZONE_1_AGENTS = ('PL', 'SA')
@@ -621,20 +643,22 @@ class RequestDocument(models.Model):
     def pause_zones(self):
         """이 문서의 결재 경로에서 구역별 agent 집합을 순서대로 반환한다.
 
-        'MAP 삭제'는 R이 2구역이 아니라 3구역(단독) 소속이다 — 2구역(P·J·O 병렬)이
+        'MAP 삭제'는 R이 2구역이 아니라 3구역(단독) 소속이다 — 2구역(P→Q·J·O 병렬)이
         모두 합의된 뒤에야 R이 열린다. 'ADI CD 변경'은 R 자체가 없어 2구역이 없다
-        (P·J만 병렬). 나머지(일반·Only MAP)는 R이 2구역이다.
+        (P→Q·J만 병렬). 나머지(일반·Only MAP)는 R이 2구역이다.
+
+        claude 수정 (2026-12-28): Q(+검토자 QV)는 P 와 같은 구역이다. 구역 안에서 P(+PV)가 끝난 뒤에 열린다.
         """
         if self.is_map_delete_edit():
-            return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'J', 'O'), ('R', 'RV')]
+            return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'Q', 'QV', 'J', 'O'), ('R', 'RV')]
         if self.is_adi_cd_change():
-            return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'J')]
+            return [self.PAUSE_ZONE_1_AGENTS, ('P', 'PV', 'Q', 'QV', 'J')]
         # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA, 고정)와 제품 후결자(PA, 추가)를 3구역에 함께 둔다
         if self.is_only_map():
             return [self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS, ('RA', 'PA')]
         return [
             self.PAUSE_ZONE_1_AGENTS, self.PAUSE_ZONE_2_AGENTS,
-            ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'),
+            ('P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV', 'RA', 'PA'),
         ]
 
     # claude 수정 (2026-12-10): 포피바라 결재 경로 미리보기 — 작성 중 내용으로 구역별 실제 생성될 단계를 계산한다
@@ -644,7 +668,7 @@ class RequestDocument(models.Model):
         `pause_zones()` 의 구역 순서를 그대로 따르고, 상신 시 단계 생성 규칙 중 **문서 내용만으로
         판정되는 것**만 반영한다 — SA(`requires_sales_agreer`), R·RS 생략(`skip_r_stage`),
         J 생략(`skip_j_stage`), E(`has_ppid_plel`), RA(고정 후결자 설정), PA(지정 후결자 수 또는
-        `requires_post_approver`). 검토자 변형(RV·PV·EV)은 지정할 때만 생기므로 빼고,
+        `requires_post_approver`). 검토자 변형(RV·PV·QV·EV)은 지정할 때만 생기므로 빼고,
         마스터 DB 대조가 필요한 J/O '자동 미진행' 생략·재상신 회차 생략은 반영하지 않는다.
 
         post_approver_count: 작성자가 지정한 제품 후결자(PA) 수.
@@ -658,6 +682,7 @@ class RequestDocument(models.Model):
             'R': not self.skip_r_stage(),
             'RS': not self.skip_r_stage(),
             'P': True,
+            'Q': True,
             'J': not self.skip_j_stage(),
             'O': True,
             'E': self.has_ppid_plel(),
@@ -1149,6 +1174,9 @@ class ApprovalStep(models.Model):
         ('RV', '검토자'),           # RFG 검토자(담당자 다음, 선택)
         ('P', '{{agent_P}}'),
         ('PV', '검토자'),           # P 검토자(담당자가 지정, 다중 가능)
+        # claude 수정 (2026-12-28): Q 단계 추가 — P 단계(담당자+검토자)가 끝난 뒤 열린다. 기한 없음(사용자 결정)
+        ('Q', '{{agent_Q}}'),
+        ('QV', '검토자'),           # Q 검토자(담당자가 지정, 다중 가능)
         ('J', '{{agent_J}}'),
         ('O', '{{agent_O}}'),
         ('E', '{{agent_E}}'),
@@ -1544,13 +1572,13 @@ class VOC(models.Model):
         ('completed', '완료'),
     ]
 
-    # claude 수정 (2026-11-20): VOC 팀 필터 — 작성자 팀(역할)으로 나눠 보는 탭 구성. 이 6개 외 역할
+    # claude 수정 (2026-11-20): VOC 팀 필터 — 작성자 팀(역할)으로 나눠 보는 탭 구성. 이 7개 외 역할
     # (MASTER·NONE·PL_GL)과 빈 값은 '기타'(TEAM_FILTER_ETC)로 묶는다(VOCViewSet.get_queryset).
-    TEAM_FILTER_ROLES = ('PL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E')
+    TEAM_FILTER_ROLES = ('PL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E')
     TEAM_FILTER_ETC = 'etc'
     # claude 수정 (2026-11-20): 작성자 팀원 전원에게 등록·답글 메일을 보내는 팀(mailer._voc_team_emails).
     # 이 외 역할(PL·PL_GL·MASTER·NONE)이 쓴 VOC 는 팀 발송이 없다.
-    TEAM_MAIL_ROLES = ('TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E')
+    TEAM_MAIL_ROLES = ('TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E')
 
     title = models.CharField(max_length=200, verbose_name='제목')
     # claude 수정 (2026-11-20): 유형 선택 폐지 — 화면·API·메일에서 쓰지 않는다. 기존 값 보존을 위해 컬럼만 남긴다.
@@ -1607,7 +1635,7 @@ class VocComment(models.Model):
         return f"[{self.voc_id}] {self.author_name}: {self.content[:30]}"
 
 
-# claude 수정 (2026-11-23): VOC @멘션 — 본문·답글에서 태그된 팀(AGENT R/P/J/O/E)·사용자를 VOC 에 누적한다.
+# claude 수정 (2026-11-23): VOC @멘션 — 본문·답글에서 태그된 팀(AGENT R/P/Q/J/O/E)·사용자를 VOC 에 누적한다.
 class VocMention(models.Model):
     """VOC 본문·답글의 @멘션으로 태그된 팀 또는 사용자 1건.
 
@@ -1615,8 +1643,8 @@ class VocMention(models.Model):
     태그된 팀의 탭·태그된 사용자의 '내 VOC' 에도 보인다(VOCViewSet.get_queryset).
     팀 태그면 team 에 역할 코드, 사용자 태그면 user 에 계정을 둔다(둘 중 하나만).
     """
-    # 태그할 수 있는 팀 — AGENT 5팀. 제품 담당자·관리자는 태그 대상이 아니다(2026-11-23 사용자 결정).
-    TEAM_ROLES = ('TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E')
+    # 태그할 수 있는 팀 — AGENT 6팀. 제품 담당자·관리자는 태그 대상이 아니다(2026-11-23 사용자 결정).
+    TEAM_ROLES = ('TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E')
 
     voc = models.ForeignKey(VOC, on_delete=models.CASCADE, related_name='mentions', verbose_name='VOC')
     team = models.CharField(max_length=10, blank=True, default='', verbose_name='태그된 팀(역할 코드)')
