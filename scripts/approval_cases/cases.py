@@ -821,6 +821,7 @@ def pe14(ctx):
 
 _STAGE = {
     'P': lambda ctx, doc_id: F.complete_p(ctx, doc_id),
+    'Q': lambda ctx, doc_id: F.complete_q(ctx, doc_id),
     'J': lambda ctx, doc_id: F.complete_j(ctx, doc_id),
     'O': lambda ctx, doc_id: F.complete_o(ctx, doc_id),
     'E': lambda ctx, doc_id: F.complete_e(ctx, doc_id),
@@ -833,11 +834,12 @@ def _finish_in_order(ctx, doc_id, order):
         _STAGE[name](ctx, doc_id)
 
 
-# claude 수정 (2026-12-07): MAP 목적(map_type) 인자 추가 — 'Overlay만 변경' 단독은 EXISTING 일 때만 R 이 빠진다
+# claude 수정 (2026-12-28): P 다음에 Q 를 거친다(Q 는 P 뒤에만 올 수 있다)
+# MAP 목적(map_type) 인자는 2026-12-07 추가 — 'Overlay만 변경' 단독은 EXISTING 일 때만 R 이 빠진다
 def _full_route_case(ctx, last, plel=True, other_purpose=(), map_type=P.MAP_TYPE_NEW):
     """병렬 단계를 last 를 마지막으로 두고 전부 합의 → approved 인지 확인."""
     ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
-    stages = ['P', 'J', 'O', 'RA']
+    stages = ['P', 'Q', 'J', 'O', 'RA']
     if plel:
         ctx.need(TE_E=2)
         stages.append('E')
@@ -870,9 +872,10 @@ def f04(ctx):
     return _full_route_case(ctx, 'RA')
 
 
-@case('F-05', 'F', 'RT-1: P 가 마지막 합의 → approved (J 분리 이후 핵심 회귀)')
+# claude 수정 (2026-12-28): P 는 더 이상 마지막이 될 수 없다(P 뒤에 Q) — 마지막을 Q 로 바꿨다
+@case('F-05', 'F', 'RT-1: Q 가 마지막 합의 → approved (P→Q 분리 이후 핵심 회귀)')
 def f05(ctx):
-    return _full_route_case(ctx, 'P')
+    return _full_route_case(ctx, 'Q')
 
 
 @case('F-06', 'F', 'P 미완료인데 J·O·E·RA 완료 → approved 아님')
@@ -888,7 +891,7 @@ def f06(ctx):
 def f07(ctx):
     ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     doc_id, author, pls = F.to_parallel(ctx, plel=False)
-    _finish_in_order(ctx, doc_id, ['J', 'P', 'O', 'RA'])
+    _finish_in_order(ctx, doc_id, ['J', 'P', 'Q', 'O', 'RA'])
     F.expect_doc_status(author, doc_id, 'approved')
     return f'doc={doc_id}'
 
@@ -923,8 +926,9 @@ def f10(ctx):
     return f'doc={doc_id}'
 
 
-# claude 수정 (2026-10-15): R 분리 후 'P 가 마지막'은 만들 수 없다(R 이 항상 마지막) — P 가 2구역의 마지막일 때 R 이 열리는지로 교체
-@case('F-11', 'F', "'MAP 삭제': P 가 2구역 마지막 → R 생성 → R 합의로 approved")
+# claude 수정 (2026-10-15): R 분리 후 'P 가 마지막'은 만들 수 없다(R 이 항상 마지막) — P(→Q) 가 2구역의 마지막일 때 R 이 열리는지로 교체
+# claude 수정 (2026-12-28): P 만 끝나면 R 이 열리지 않고, Q 까지 끝나야 열린다
+@case('F-11', 'F', "'MAP 삭제': P→Q 가 2구역 마지막 → R 생성 → R 합의로 approved")
 def f11(ctx):
     ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     doc_id, author, pls = F.submitted_doc(ctx, request_purpose=P.MAP_DELETE_EDIT_PURPOSE)
@@ -933,6 +937,8 @@ def f11(ctx):
     F.complete_o(ctx, doc_id)
     F.expect_no_step(F.fetch(author, doc_id), 'R', '(P 가 남았는데 R 이 열렸다)')
     F.complete_p(ctx, doc_id)
+    F.expect_no_step(F.fetch(author, doc_id), 'R', '(Q 가 남았는데 R 이 열렸다)')
+    F.complete_q(ctx, doc_id)
     F.expect_steps(F.fetch(author, doc_id), 'R', count=1, action='pending')
     F.expect_doc_status(author, doc_id, 'under_review', '(R 이 남았는데 승인됐다)')
     F.assign_step(ctx.actor('TE_R', 0), doc_id, 'R', ctx.user('TE_R', 0))
@@ -947,6 +953,7 @@ def f12(ctx):
     doc_id, author, pls = F.submitted_doc(ctx, request_purpose=P.MAP_DELETE_EDIT_PURPOSE)
     F.pass_pl_stage(ctx, doc_id, pls)
     F.complete_p(ctx, doc_id)
+    F.complete_q(ctx, doc_id)
     F.complete_j(ctx, doc_id)
     F.complete_o(ctx, doc_id)
     F.expect_doc_status(author, doc_id, 'under_review', '(R 이 남았는데 승인됐다)')
@@ -956,7 +963,7 @@ def f12(ctx):
     return f'doc={doc_id}'
 
 
-# claude 수정 (2026-10-15): R 분리 후엔 PV 가 남으면 2구역이 끝나지 않아 R 자체가 생기지 않는다 — 그 상태를 확인하고, PV 합의 후 R 이 열리는지까지 본다
+# claude 수정 (2026-10-15): R 분리 후엔 PV 가 남으면 2구역이 끝나지 않아 R 자체가 생기지 않는다 — 그 상태를 확인하고, PV·Q 합의 후 R 이 열리는지까지 본다(2026-12-28 Q 추가)
 @case('F-13', 'F', "'MAP 삭제': P 검토자 미합의면 R 미생성·승인 안 됨")
 def f13(ctx):
     ctx.need(PL=2, TE_P=2, TE_J=1, TE_O=1)
@@ -970,6 +977,8 @@ def f13(ctx):
     F.expect_no_step(F.fetch(author, doc_id), 'R', '(PV 가 남았는데 R 이 열렸다)')
     F.expect_doc_status(author, doc_id, 'under_review', '(PV 가 남았는데 승인됐다)')
     F.approve_step(ctx.actor('TE_P', 1), doc_id, 'PV')
+    F.expect_no_step(F.fetch(author, doc_id), 'R', '(Q 가 남았는데 R 이 열렸다)')
+    F.complete_q(ctx, doc_id)
     F.expect_steps(F.fetch(author, doc_id), 'R', count=1, action='pending')
     return f'doc={doc_id}'
 
@@ -986,7 +995,7 @@ def f14(ctx):
     if not ra_steps or not pa_steps:
         raise CaseSkip(f'R 후결자 {len(ra_steps)}명·제품 후결자 {len(pa_steps)}명이라 "일부만 합의" 상황을 만들 수 없다 '
                        '(고정 후결자 설정 확인 필요).')
-    _finish_in_order(ctx, doc_id, ['P', 'J', 'O'])
+    _finish_in_order(ctx, doc_id, ['P', 'Q', 'J', 'O'])
     F.approve_step(F._actor_for_loginid(ctx, ra_steps[0]['assignee_loginid']), doc_id, 'RA')
     F.expect_doc_status(author, doc_id, 'under_review', '(제품 후결자가 남았는데 승인됐다)')
     return f'doc={doc_id} RA={len(ra_steps)}명 PA={len(pa_steps)}명'
@@ -995,6 +1004,120 @@ def f14(ctx):
 @case('F-15', 'F', '승인 시 approved/notify_approved 메일 발송')
 def f15(ctx):
     _skip_mail('승인 메일 수신자')
+
+
+# ============================================================ Q. P 다음 Q 단계
+
+# claude 수정 (2026-12-28): 그룹 Q 신설 — P(+PV)가 끝나면 Q(+QV)가 열린다. TE_P·TE_Q 는 P·Q 를 모두 처리할 수 있다
+@case('Q-01', 'Q', 'P 합의 → Q 생성(대기중·기한 없음), 그 전에는 Q 없음')
+def q01(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.expect_no_step(F.fetch(author, doc_id), 'Q', '(P 가 남았는데 Q 가 열렸다)')
+    F.complete_p(ctx, doc_id)
+    q_step = F.expect_steps(F.fetch(author, doc_id), 'Q', count=1, action='pending')[0]
+    if q_step.get('assignee_loginid') or q_step.get('due_date'):
+        raise CaseFailure(f'Q 는 담당자·기한 없이 열려야 한다: {q_step}')
+    return f'doc={doc_id}'
+
+
+@case('Q-02', 'Q', 'P 검토자(PV)가 남으면 Q 미생성, PV 전원 합의 후 생성')
+def q02(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=2)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.claim_step(ctx.actor('TE_P', 0), doc_id, 'P')
+    F.approve_step(ctx.actor('TE_P', 0), doc_id, 'P',
+                   reviewer_loginids=[ctx.user('TE_P', 1)['loginid']])
+    F.expect_no_step(F.fetch(author, doc_id), 'Q', '(PV 가 남았는데 Q 가 열렸다)')
+    F.approve_step(ctx.actor('TE_P', 1), doc_id, 'PV')
+    F.expect_steps(F.fetch(author, doc_id), 'Q', count=1, action='pending')
+    return f'doc={doc_id}'
+
+
+@case('Q-03', 'Q', 'TE_Q 가 P 를, TE_P 가 Q 를 합의(서로의 단계 처리 가능)')
+def q03(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_Q=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    for role, agent in (('TE_Q', 'P'), ('TE_P', 'Q')):
+        F.claim_step(ctx.actor(role, 0), doc_id, agent)
+        F.approve_step(ctx.actor(role, 0), doc_id, agent)
+        F.expect_steps(F.fetch(author, doc_id), agent, count=1, action='approved')
+    return f'doc={doc_id}'
+
+
+@case('Q-04', 'Q', '같은 사람이 P 와 Q 를 모두 합의 가능')
+def q04(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    for agent in ('P', 'Q'):
+        F.claim_step(ctx.actor('TE_P', 0), doc_id, agent)
+        F.approve_step(ctx.actor('TE_P', 0), doc_id, agent)
+    F.expect_steps(F.fetch(author, doc_id), 'Q', count=1, action='approved')
+    return f'doc={doc_id}'
+
+
+@case('Q-05', 'Q', 'Q(또는 QV)가 남으면 승인 안 됨 → QV 합의로 approved')
+def q05(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_Q=1, TE_J=1, TE_O=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    _finish_in_order(ctx, doc_id, ['P', 'J', 'O', 'RA'])
+    F.expect_doc_status(author, doc_id, 'under_review', '(Q 가 남았는데 승인됐다)')
+    F.claim_step(ctx.actor('TE_Q', 0), doc_id, 'Q')
+    # Q 검토자로 TE_P 를 지정할 수 있다(같은 팀)
+    F.approve_step(ctx.actor('TE_Q', 0), doc_id, 'Q',
+                   reviewer_loginids=[ctx.user('TE_P', 0)['loginid']])
+    F.expect_doc_status(author, doc_id, 'under_review', '(QV 가 남았는데 승인됐다)')
+    F.approve_step(ctx.actor('TE_P', 0), doc_id, 'QV')
+    F.expect_doc_status(author, doc_id, 'approved')
+    return f'doc={doc_id}'
+
+
+@case('Q-06', 'Q', 'Q 반려 → rejected → 무변경 재상신 → R 없이 P 부터 다시, Q 는 P 완료 후')
+def q06(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_Q=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.complete_p(ctx, doc_id)
+    F.claim_step(ctx.actor('TE_Q', 0), doc_id, 'Q')
+    F.reject_step(ctx.actor('TE_Q', 0), doc_id, 'Q')
+    F.expect_doc_status(author, doc_id, 'rejected')
+    F.resubmit(author, doc_id, [p['loginid'] for p in pls])
+    F.pass_pl_stage(ctx, doc_id, pls)
+    doc = F.fetch(author, doc_id)
+    F.expect_no_step(doc, 'R', '(Q 반려도 P 반려처럼 R 을 생략해야 한다)')
+    F.expect_steps(doc, 'P', count=1, action='pending')
+    F.expect_no_step(doc, 'Q', '(재상신 회차도 P 가 끝나야 Q 가 열린다)')
+    F.complete_p(ctx, doc_id)
+    F.expect_steps(F.fetch(author, doc_id), 'Q', count=1, action='pending')
+    return f'doc={doc_id}'
+
+
+@case('Q-07', 'Q', 'P 가 끝나기 전 Q 선점·합의 → 400, 다른 팀의 Q 선점 → 403')
+def q07(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_Q=1, TE_J=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.claim_step(ctx.actor('TE_Q', 0), doc_id, 'Q', expect=(400, 404))
+    F.approve_step(ctx.actor('TE_Q', 0), doc_id, 'Q', expect=(400, 404))
+    F.complete_p(ctx, doc_id)
+    F.claim_step(ctx.actor('TE_J', 0), doc_id, 'Q', expect=403)
+    return f'doc={doc_id}'
+
+
+@case('Q-08', 'Q', 'Q 검토중에 중단 → 합의한 P 와 Q 가 확인 대상 → 재개 후 Q 검토중 유지')
+def q08(ctx):
+    ctx.need(PL=2, TE_R=1, TE_P=1, TE_Q=1)
+    doc_id, author, pls = F.to_parallel(ctx)
+    F.complete_p(ctx, doc_id)
+    F.claim_step(ctx.actor('TE_Q', 0), doc_id, 'Q')
+    F.request_pause(author, doc_id)
+    targets = _confirm_all_targets(ctx, doc_id, author, 'pause')
+    if not {'P', 'Q'} <= set(targets):
+        raise CaseFailure(f'확인 대상에 P·Q 가 모두 있어야 한다: {targets}')
+    F.expect_doc_status(author, doc_id, 'pause')
+    F.resume(author, doc_id)
+    q_step = F.expect_steps(F.expect_doc_status(author, doc_id, 'under_review'), 'Q', count=1, action='pending')[0]
+    if q_step.get('assignee_loginid') != ctx.user('TE_Q', 0)['loginid']:
+        raise CaseFailure(f'재개 후 Q 는 같은 담당자 검토중이어야 한다: {q_step}')
+    return f'doc={doc_id} 대상={targets}'
 
 
 # ============================================================ X. 반려·재상신
@@ -1161,6 +1284,7 @@ def x10(ctx):
     F.expect_no_step(doc, 'O', '(O 재합의 생략 대상인데 O 가 생성됐다)')
     F.expect_steps(doc, 'P', count=1, action='pending')
     F.complete_p(ctx, doc_id)
+    F.complete_q(ctx, doc_id)
     F.complete_j(ctx, doc_id)
     F.complete_ra(ctx, doc_id)
     F.expect_doc_status(author, doc_id, 'approved', '(O 없이 나머지 합의로 승인돼야 한다)')
@@ -1213,7 +1337,7 @@ def x13(ctx):
     return f'doc={doc_id} agents={F.agents_in_round(doc)}'
 
 
-@case('X-14', 'X', "'MAP 삭제': O 합의 후 P 반려 → 무변경 재상신 → P·J 만 생성, 완료 시 R 생성")
+@case('X-14', 'X', "'MAP 삭제': O 합의 후 P 반려 → 무변경 재상신 → P·J 만 생성, P→Q·J 완료 시 R 생성")
 def x14(ctx):
     ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     doc_id, author, pls = F.submitted_doc(ctx, request_purpose=P.MAP_DELETE_EDIT_PURPOSE)
@@ -1226,9 +1350,10 @@ def x14(ctx):
     doc = F.fetch(author, doc_id)
     F.expect_no_step(doc, 'O', '(MAP 삭제도 O 재합의 생략 대상)')
     F.complete_p(ctx, doc_id)
+    F.complete_q(ctx, doc_id)
     F.complete_j(ctx, doc_id)
     F.expect_steps(F.fetch(author, doc_id), 'R', count=1, action='pending',
-                   note='(O 생략 회차도 P·J 완료 시 R 이 열려야 한다)')
+                   note='(O 생략 회차도 P→Q·J 완료 시 R 이 열려야 한다)')
     return f'doc={doc_id}'
 
 
@@ -1512,8 +1637,9 @@ def _team_actor(ctx, agent, doc):
     step = next((s for s in F.steps(doc, agent=agent, action='pending')), None)
     if step and step.get('assignee_loginid'):
         return F._actor_for_loginid(ctx, step['assignee_loginid'])
-    # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)는 PL 계정
+    # claude 수정 (2026-12-28): Q·QV 추가. 제품 후결자(PA)는 PL 계정
     role = {'R': 'TE_R', 'RV': 'TE_R', 'RA': 'TE_R', 'PA': 'PL', 'P': 'TE_P', 'PV': 'TE_P',
+            'Q': 'TE_Q', 'QV': 'TE_Q',
             'J': 'TE_J', 'O': 'TE_O', 'E': 'TE_E', 'EV': 'TE_E', 'PL': 'PL', 'SA': 'PL'}.get(agent)
     if not role or not ctx.master.users_by_role.get(role):
         return None
@@ -1917,7 +2043,7 @@ def a03(ctx):
     return f'doc={doc_id} 후결자={len(ra_steps)}명'
 
 
-@case('A-04', 'A', 'J/O/E/P 는 팀 공동 합의(assignee 필터 없음)')
+@case('A-04', 'A', 'J/O/E/P/Q 는 팀 공동 합의(assignee 필터 없음)')
 def a04(ctx):
     ctx.need(PL=2, TE_R=1, TE_O=2)
     doc_id, author, pls = F.to_parallel(ctx)
@@ -2000,6 +2126,7 @@ def n01(ctx):
     ctx.need(PL=2, TE_R=1, TE_P=1, TE_J=1, TE_O=1)
     doc_id, author, pls = F.to_parallel(ctx, plel=False)
     F.complete_p(ctx, doc_id)
+    F.complete_q(ctx, doc_id)
     F.complete_ra(ctx, doc_id)
     F.claim_step(ctx.actor('TE_J', 0), doc_id, 'J')
     F.claim_step(ctx.actor('TE_O', 0), doc_id, 'O')
@@ -2088,10 +2215,13 @@ def _v_to_parallel(ctx, combo, author=None, **kw):
 
 
 def _complete_remaining(ctx, doc_id, author):
-    """현재 회차에 남은 P·J·O·E·RA·PA 를 모두 합의시킨다(생성되지 않은 단계는 건너뛴다)."""
+    """현재 회차에 남은 P·Q·J·O·E·RA·PA 를 모두 합의시킨다(생성되지 않은 단계는 건너뛴다)."""
     doc = F.fetch(author, doc_id)
     if F.steps(doc, agent='P', action='pending'):
         F.complete_p(ctx, doc_id)
+    # Q 는 P 가 끝나는 순간 생기므로 다시 조회해서 본다.
+    if F.steps(F.fetch(author, doc_id), agent='Q', action='pending'):
+        F.complete_q(ctx, doc_id)
     if F.steps(doc, agent='J', action='pending'):
         F.complete_j(ctx, doc_id)
     if F.steps(doc, agent='O', action='pending'):
@@ -2197,7 +2327,7 @@ def v07(ctx):
 
 
 # claude 수정 (2026-12-17): O 의 Case V 폐지 — 'Overlay만 변경' 단독도 O 를 만든다(사용자 결정)
-@case('V-08', 'V', "'Overlay만 변경' + O 표 전부 키워드 행 → R·J 미생성, O 생성, P·O 합의로 approved")
+@case('V-08', 'V', "'Overlay만 변경' + O 표 전부 키워드 행 → R·J 미생성, O 생성, P→Q·O 합의로 approved")
 def v08(ctx):
     ctx.need(PL=2, TE_P=1, TE_O=1)
     _need_np(ctx)
