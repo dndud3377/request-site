@@ -1591,7 +1591,7 @@
       "steps": {
         "route": {
           "title": "결재 경로",
-          "description": "이 시스템의 최종 결재 경로입니다. 제품담당자가 상신하면 검토(PL)와 영업/기술지원 합의자(지정한 경우)가 병렬로 진행되고, RFG 합의 이후 경로1(PHPSI → QQQ)·경로2(JOB)·경로3(OVL)·경로4(MASK)·후결자가 모두 병렬로 진행되어 전원 합의해야 완료됩니다. (MASK는 plel 존재 시, Only MAP 의뢰는 RFG까지, MAP 삭제 의뢰는 검토 직후 PHPSI → QQQ·RFG·JOB·OVL 병렬)"
+          "description": "이 시스템의 최종 결재 경로입니다. 제품담당자가 상신하면 검토(PL)와 영업/기술지원 합의자(지정한 경우)가 병렬로 진행되고, RFG 합의 이후 경로1(PHPSI → QQQ)·경로2(JOB)·경로3(OVL)·경로4(MASK)·후결자가 모두 병렬로 진행되어 전원 합의해야 완료됩니다. (MASK는 plel 존재 시, Only MAP 의뢰는 RFG까지, MAP 삭제 의뢰는 검토 직후 PHPSI → QQQ·JOB·OVL 병렬, 모두 합의하면 마지막으로 RFG)"
         },
         "request": {
           "title": "요청서 작성",
