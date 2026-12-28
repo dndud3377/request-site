@@ -16,10 +16,12 @@ interface StatusOption   { value: VocStatus;   labelKey: string; }
 
 // claude 수정 (2026-11-20): 유형·페이지 선택 폐지 → 작성자 팀 필터 탭. 관리자·미지정·해외 제품 담당자는 '기타'(etc)로 묶는다
 // (서버 VOCViewSet ?team= 와 같은 규칙).
+// claude 수정 (2026-12-28): AGENT Q팀(TE_Q) 탭 추가
 const TEAMS: TeamOption[] = [
   { value: 'PL',   labelKey: ROLE_LABEL.PL },
   { value: 'TE_R', labelKey: ROLE_LABEL.TE_R },
   { value: 'TE_P', labelKey: ROLE_LABEL.TE_P },
+  { value: 'TE_Q', labelKey: ROLE_LABEL.TE_Q },
   { value: 'TE_J', labelKey: ROLE_LABEL.TE_J },
   { value: 'TE_O', labelKey: ROLE_LABEL.TE_O },
   { value: 'TE_E', labelKey: ROLE_LABEL.TE_E },
