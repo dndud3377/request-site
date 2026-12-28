@@ -37,7 +37,8 @@ export const SYSTEM_R_AGENT = 'RS';
 // 모달에서 '바로 삭제/중단된다'고 미리 알리기 위해 서버와 같은 규칙으로 대상 존재 여부를 판정한다.
 // claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 각각의 팀·확인 대상으로 본다
 /** 철회·중단 확인 대상 판정에 쓰는 2·3구역 팀 agent — 백엔드 `_ZONE_MAIN_AGENTS` 와 같다 */
-const ZONE_MAIN_AGENTS: AgentType[] = ['R', 'P', 'J', 'O', 'E', 'RA', 'PA'];
+// claude 수정 (2026-12-28): Q(P 다음 단계) 추가
+const ZONE_MAIN_AGENTS: AgentType[] = ['R', 'P', 'Q', 'J', 'O', 'E', 'RA', 'PA'];
 /** 후결자(R 후결자·제품 후결자) — 자동 지정이어도 항상 확인 대상(2026-11-22 사용자 결정) */
 const POST_APPROVER_AGENTS: AgentType[] = ['RA', 'PA'];
 /** 3구역 병렬 단계 진입 판정에 쓰는 agent(일반·Only MAP) */
@@ -64,7 +65,7 @@ const ZONE_1_AGENTS: AgentType[] = ['PL', 'SA'];
  * - 철회(백엔드 `_involved_pending_steps`): 현재 회차 pending 단계(System R 제외) 중
  *   담당자가 있거나 후결자(RA·PA)이거나, 같은 팀이 이전 회차에 관여한 단계
  * - 철회는 추가로(백엔드 `_in_progress_withdraw_target_steps`, 2026-11-22 — 이 문서에 한 번이라도 관여한 팀 전부):
- *   최신 회차 PL·SA 중 담당자 있는 단계, 2·3구역 팀(R·P·J·O·E·RA·PA) 중 어느 회차든 관여한 단계
+ *   최신 회차 PL·SA 중 담당자 있는 단계, 2·3구역 팀(R·P·Q·J·O·E·RA·PA) 중 어느 회차든 관여한 단계
  * 화면 안내용 판정이며, 실제 처리는 서버가 최종 판단한다.
  */
 export const hasInvolvedConfirmTarget = (steps: ApprovalStepFrontend[], forWithdraw: boolean): boolean => {
@@ -217,17 +218,18 @@ export const getDocSubmittedDate = (doc: RequestDocument): string =>
  * 단계 라벨. 검토자·후결자도 '검토자'/'후결자' 가 아니라 **그 단계의 이름**으로 표기한다(2026-08).
  * - `RV`(R단계 검토자) → `RFG` — 담당자든 검토자든 같은 R 단계다.
  * - `RA`(고정 후결자, RFG 팀) → `R 후결자` / `PA`(작성자가 지정한 PL) → `제품 후결자`
- * PV/EV 는 병렬 그리드에서만 나타나고 거기서 이미 담당 단계명을 유지하므로 여기 오지 않는다.
+ * PV/QV/EV 는 병렬 그리드에서만 나타나고 거기서 이미 담당 단계명을 유지하므로 여기 오지 않는다.
  */
 const stageLabel = (agent: string, t: TFunction): string => {
-  if (agent === 'PV' || agent === 'EV') return t('approval.stage_reviewer' as any);
+  if (agent === 'PV' || agent === 'QV' || agent === 'EV') return t('approval.stage_reviewer' as any);
   if (agent === 'RV') return t('approval.agent_R' as any);
   if (agent === 'RA') return t('approval.stage_post_fixed' as any);
   if (agent === 'PA') return t('approval.stage_post_extra' as any);
   return t(`approval.agent_${agent}` as any);
 };
 
-// TE_O/TE_E/TE_P는 담당자 지정 불필요(검토중 방식) — 나머지 단계에서 담당자 미지정 시 'unassigned' 반환
+// claude 수정 (2026-12-28): Q 단계도 P 와 같은 검토중 방식이라 미지정으로 보지 않는다
+// O/E/P/Q 는 담당자 지정 불필요(검토중 방식) — 나머지 단계에서 담당자 미지정 시 'unassigned' 반환
 export const getDisplayStatus = (doc: RequestDocument): string => {
   if (doc.status !== 'under_review') return doc.status;
   const steps = doc.approval_steps ?? [];
@@ -235,9 +237,21 @@ export const getDisplayStatus = (doc: RequestDocument): string => {
   const pending = steps.filter((s) => (s.round ?? 1) === maxRound && s.action === 'pending');
   // claude 수정 (2026-11-13): System R(RS)은 담당자가 없는 시스템 단계라 '미지정' 판정에서 뺀다
   const needsAssignment = pending.some(
-    (s) => s.agent !== 'O' && s.agent !== 'E' && s.agent !== 'P' && s.agent !== SYSTEM_R_AGENT && !s.assignee_loginid
+    (s) => s.agent !== 'O' && s.agent !== 'E' && s.agent !== 'P' && s.agent !== 'Q' && s.agent !== SYSTEM_R_AGENT && !s.assignee_loginid
   );
   return needsAssignment ? 'unassigned' : 'under_review';
+};
+
+// claude 수정 (2026-12-28): Q 도입 전에 P 가 끝난 회차 판정(백엔드 RequestDocument.is_q_skipped 와 같은 규칙)
+/**
+ * Q 없이 진행하는 회차인가. Q 는 P 단계(담당자 + 검토자 전원)가 끝나는 합의와 함께 생기므로,
+ * P 단계가 끝났는데 Q 가 없으면 Q 도입 전에 P 가 끝난 회차다. `roundSteps` 는 한 회차의 단계 목록이다.
+ */
+export const isQSkippedRound = (roundSteps: ApprovalStepFrontend[]): boolean => {
+  const pSteps = roundSteps.filter((s) => s.agent === 'P' || s.agent === 'PV');
+  return pSteps.some((s) => s.agent === 'P')
+    && !roundSteps.some((s) => s.agent === 'Q')
+    && pSteps.every((s) => s.action === 'approved');
 };
 
 export const getCurrentRound = (doc: RequestDocument): number =>
@@ -308,7 +322,7 @@ export const getFinalCompletionDate = (doc: RequestDocument): string => {
   const path2Dates = [jStep?.due_date, oStep?.due_date, eStep?.due_date].filter(Boolean) as string[];
   const path2End = path2Dates.length > 0 ? path2Dates.reduce((a, b) => (a > b ? a : b)) : null;
 
-  // path1: P.due.
+  // path1: P.due. Q 는 기한이 없어 후보에 넣지 않는다.
   const path1End: string | null = pStep?.due_date ?? null;
 
   // path3: 후결자(RA·PA) 최대 due
@@ -325,14 +339,15 @@ export const getFinalCompletionDate = (doc: RequestDocument): string => {
  * '현재 단계' 칸 안에 3행 2열 고정 그리드를 그린다.
  *
  *   1열                     2열
- *   R 후결자(RA)            PHPSI(P)
+ *   R 후결자(RA)            PHPSI(P) → QQQ(Q)
  *   JOB(J)                  OVL(O)
  *   MASK(E)                 제품 후결자(PA)
  *
+ * claude 수정 (2026-12-28): Q 는 칸을 따로 두지 않고 P 칸에 이어서 `PHPSI → QQQ` 한 줄로 보여준다(StageCell.next).
  * 6칸은 항상 같은 자리에 있고, 이 문서의 결재 경로에 없는 단계는 '해당없음'으로 남는다.
  * (예전에는 존재하는 경로만 행으로 만들어서, 비대상 단계와 이미 끝난 단계가 화면에서 사라졌다.)
  *
- * 'MAP 삭제'는 이 그리드를 2구역(P·J·O)에만 쓴다 — R은 이 그리드의 구성원이 아니라
+ * 'MAP 삭제'는 이 그리드를 2구역(P→Q·J·O)에만 쓴다 — R은 이 그리드의 구성원이 아니라
  * 2구역 완료 후에만 열리는 3구역 단독 관문이라, `getDocTableRows`가 R 이 생성되는
  * 순간 그리드 대신 단독 행(pathKey: 'single')으로 전환해 보여준다(끝난 2구역은 더 이상
  * 표시하지 않는다 — 일반 경로가 R 완료 후 R 을 더 이상 보여주지 않는 것과 대칭).
@@ -342,8 +357,8 @@ export const getFinalCompletionDate = (doc: RequestDocument): string => {
 export type StageCellState = 'na' | 'wait' | 'review' | 'done' | 'pause';
 
 /** 그리드 칸 슬롯. GRID_SLOT_ORDER 의 순서가 곧 화면 배치(행 우선, 2열)다. */
-// claude 수정 (2026-11-13): 2구역 그리드 칸(R·RS) 추가
-export type StageCellSlot = 'P' | 'RA_FIXED' | 'J' | 'E' | 'O' | 'RA_EXTRA' | 'PL' | 'SA' | 'R' | 'RS';
+// claude 수정 (2026-12-28): P 칸에 이어 붙는 Q 추가(칸 순서 GRID_SLOT_ORDER 에는 없다). R·RS 는 2구역 그리드 칸
+export type StageCellSlot = 'P' | 'Q' | 'RA_FIXED' | 'J' | 'E' | 'O' | 'RA_EXTRA' | 'PL' | 'SA' | 'R' | 'RS';
 
 const GRID_SLOT_ORDER: StageCellSlot[] = ['RA_FIXED', 'P', 'J', 'O', 'E', 'RA_EXTRA'];
 
@@ -356,6 +371,8 @@ export interface StageCell {
   state: StageCellState;
   /** 중단 '요청중'(확정 전) 대상 단계면 true — 해당 칸에만 칩을 붙인다 */
   pauseRequested?: boolean;
+  /** 같은 줄에 `→` 로 이어 보여줄 다음 단계. P 칸(→ Q)에만 있다 */
+  next?: StageCell;
 }
 
 export interface DocTableRow {
@@ -412,7 +429,7 @@ interface CellSpec {
   label: string;
   /** 담당자 단계들 (없으면 이 문서의 경로에 없는 단계 = 해당없음) */
   main: ApprovalStepFrontend[];
-  /** 검토자 단계들 (PV/EV/RV) */
+  /** 검토자 단계들 (PV/QV/EV/RV) */
   reviewers?: ApprovalStepFrontend[];
   /** 이름을 표시하는 단계인가 — J·O 는 진행 중 이름을 노출하지 않는다(기존 비대칭 규칙 유지) */
   showName: boolean;
@@ -490,6 +507,10 @@ const buildParallelGrid = (
       slot: 'P', label: t('approval.agent_P' as any),
       main: of('P'), reviewers: of('PV'), showName: true,
     },
+    Q: {
+      slot: 'Q', label: t('approval.agent_Q' as any),
+      main: of('Q'), reviewers: of('QV'), showName: true,
+    },
     // R 후결자는 .env 로 지정하는 RFG 팀 1명이다(라벨 `R 후결자`, 2026-12-01 통일).
     // MAP 삭제는 후결자를 아예 만들지 않아 fixedRaSteps 가 항상 비어 자연히 해당없음이 된다.
     RA_FIXED: {
@@ -509,7 +530,15 @@ const buildParallelGrid = (
     },
   };
 
-  return GRID_SLOT_ORDER.map(slot => buildCell(specs[slot as Exclude<StageCellSlot, 'PL' | 'SA' | 'R' | 'RS'>], pauseTargetIds));
+  // claude 수정 (2026-12-28): P 칸에 Q 를 이어 붙인다 — P 가 진행 중이라 아직 열리지 않은 Q 는 '대기중',
+  // P 가 없는 경로(Only MAP)와 Q 도입 전에 P 가 끝난 회차의 Q 는 '해당없음'이다.
+  const qCell: StageCell = specs.Q.main.length === 0 && specs.P.main.length > 0 && !isQSkippedRound(currentSteps)
+    ? { slot: 'Q', label: specs.Q.label, state: 'wait' }
+    : buildCell(specs.Q, pauseTargetIds);
+  return GRID_SLOT_ORDER.map(slot => {
+    const cell = buildCell(specs[slot as Exclude<StageCellSlot, 'PL' | 'SA' | 'R' | 'RS'>], pauseTargetIds);
+    return slot === 'P' ? { ...cell, next: qCell } : cell;
+  });
 };
 
 /**
@@ -552,9 +581,13 @@ const buildRStageGrid = (
   return R_STAGE_SLOT_ORDER.map(slot => buildCell(specs[slot as 'R' | 'RS'], pauseTargetIds));
 };
 
+// claude 수정 (2026-12-28): P 칸에 이어진 Q 도 함께 PAUSE 로 덮는다
 /** 중단 확정(pause) 문서: 6칸을 전부 PAUSE 뱃지로 덮고 이름은 표시하지 않는다. */
 const toPausedGrid = (cells: StageCell[]): StageCell[] =>
-  cells.map(({ slot, label }) => ({ slot, label, state: 'pause' as const }));
+  cells.map(({ slot, label, next }) => ({
+    slot, label, state: 'pause' as const,
+    ...(next ? { next: { slot: next.slot, label: next.label, state: 'pause' as const } } : {}),
+  }));
 
 // claude 수정 (2026-12-01): 후결자 분리 — 고정/추가 판정을 loginid 비교 대신 agent(RA/PA)로 한다
 export const getDocTableRows = (doc: RequestDocument, t: TFunction): DocTableRow[] => {
@@ -741,18 +774,19 @@ export const hasActivePendingStep = (
 };
 
 /**
- * 결재현황 단계별 필터 탭(agent_PL/R/P/J/O/E)이 하나의 "단계"로 봐야 하는 agent 묶음.
- * R/P/E 는 담당자 합의 후 검토자(RV/PV/EV)만 남아도 화면상 같은 단계로 표시되므로
+ * 결재현황 단계별 필터 탭(agent_PL/R/P/Q/J/O/E)이 하나의 "단계"로 봐야 하는 agent 묶음.
+ * R/P/Q/E 는 담당자 합의 후 검토자(RV/PV/QV/EV)만 남아도 화면상 같은 단계로 표시되므로
  * (stageLabel 참고 — RV 도 라벨은 그대로 'RFG') 필터도 담당자 pending 뿐 아니라
  * 검토자 pending 도 같은 단계로 인식해야 한다. J/O 는 검토자 agent 자체가 없다.
  * PL(1구역)은 PL 검토와 영업/기술지원 합의자(SA)가 병렬이라 둘 중 하나라도 pending 이면 같은 단계다.
  * R(2구역)은 System R(RS)이 R 단계 검증의 일부라 R·RV·RS 중 하나라도 pending 이면 같은 단계다.
  */
-// claude 수정 (2026-11-16): RS 가 R 단계 검증의 일부라 RFG 탭(agent_R)·건수·정렬·다운로드 팀 R 필터에 함께 잡히도록 R 묶음에 추가
+// claude 수정 (2026-12-28): Q(+QV) 탭 추가. RS 는 R 단계 검증의 일부라 RFG 탭(agent_R)·건수·정렬·다운로드 팀 R 필터에 함께 잡힌다(2026-11-16)
 export const STAGE_AGENT_GROUPS: Partial<Record<string, AgentType[]>> = {
   PL: ['PL', 'SA'],
   R: ['R', 'RV', SYSTEM_R_AGENT],
   P: ['P', 'PV'],
+  Q: ['Q', 'QV'],
   J: ['J'],
   O: ['O'],
   E: ['E', 'EV'],
