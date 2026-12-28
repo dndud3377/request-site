@@ -1438,6 +1438,7 @@
     "select_user_error": "사용자를 1명 이상 선택해주세요.",
     "no_users_for_assignment": "추가 가능한 사용자가 없습니다.",
     "add_partial_success": "{{succeeded}}명 추가 성공, {{failed}}명 실패.",
+    "add_fail_reason": "{{name}}: {{reason}}",
     "role_PL": "PL",
     "role_PL_GL": "PL_GL",
     "role_TE_R": "TE_R",
