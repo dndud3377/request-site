@@ -62,7 +62,7 @@ VOC 는 **결재가 아니다.** 문의글을 올리면 누구나 답글을 달�
 
 | 필드 | 의미 |
 |------|------|
-| `team` | 태그된 팀 역할 코드(`TE_R`/`TE_P`/`TE_J`/`TE_O`/`TE_E` — `VocMention.TEAM_ROLES`). 사용자 태그면 빈 값 |
+| `team` | 태그된 팀 역할 코드(`TE_R`/`TE_P`/`TE_Q`/`TE_J`/`TE_O`/`TE_E` — `VocMention.TEAM_ROLES`). 사용자 태그면 빈 값 |
 | `user` | 태그된 사용자 FK. 팀 태그면 `null` |
 | `created_at` | 태그일시 |
 
@@ -98,7 +98,7 @@ VOC 는 **결재가 아니다.** 문의글을 올리면 누구나 답글을 달�
 | 파라미터 | 의미 |
 |---------|------|
 | `mine=true` | 로그인 사용자가 등록한 VOC + **@멘션으로 나를 직접 태그한 VOC**(2026-11-23). 팀 태그만으로는 들어가지 않는다. **사용자 id 를 보내지 않는다**(§3.1) |
-| `team` | 작성자 팀 필터(`submitter_role`). `PL`/`TE_R`/`TE_P`/`TE_J`/`TE_O`/`TE_E` 는 그 팀이 쓴 VOC + **그 팀이 @멘션으로 태그된 VOC**(2026-11-23), `etc` 는 작성자 팀이 그 외 전부(관리자·미지정·해외 제품 담당자·빈 값). 알 수 없는 값은 빈 목록. 기준 목록은 `VOC.TEAM_FILTER_ROLES` (2026-11-20, 유형 필터 `category` 대체) |
+| `team` | 작성자 팀 필터(`submitter_role`). `PL`/`TE_R`/`TE_P`/`TE_Q`(2026-12-28)/`TE_J`/`TE_O`/`TE_E` 는 그 팀이 쓴 VOC + **그 팀이 @멘션으로 태그된 VOC**(2026-11-23), `etc` 는 작성자 팀이 그 외 전부(관리자·미지정·해외 제품 담당자·빈 값). 알 수 없는 값은 빈 목록. 기준 목록은 `VOC.TEAM_FILTER_ROLES` (2026-11-20, 유형 필터 `category` 대체) |
 | `status` | 상태 필터 |
 | `search` | `title` / `submitter_name` / `content` 검색 |
 

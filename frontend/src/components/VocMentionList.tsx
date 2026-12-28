@@ -9,11 +9,13 @@ import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion
 import { usersAPI } from '../api/client';
 import { UserRole, UserWithRole, VocMentionItem } from '../types';
 
-// 태그할 수 있는 팀 — AGENT 5팀(백엔드 VocMention.TEAM_ROLES 와 같은 목록·순서). 제품 담당자·관리자는 제외.
+// claude 수정 (2026-12-28): AGENT Q팀(TE_Q) 추가
+// 태그할 수 있는 팀 — AGENT 6팀(백엔드 VocMention.TEAM_ROLES 와 같은 목록·순서). 제품 담당자·관리자는 제외.
 // 라벨은 권한 라벨(common.role_label_*)을 그대로 쓴다.
 const VOC_MENTION_TEAMS = [
   { role: 'TE_R', labelKey: 'common.role_label_TE_R' },
   { role: 'TE_P', labelKey: 'common.role_label_TE_P' },
+  { role: 'TE_Q', labelKey: 'common.role_label_TE_Q' },
   { role: 'TE_J', labelKey: 'common.role_label_TE_J' },
   { role: 'TE_O', labelKey: 'common.role_label_TE_O' },
   { role: 'TE_E', labelKey: 'common.role_label_TE_E' },

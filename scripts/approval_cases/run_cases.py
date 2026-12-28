@@ -39,7 +39,7 @@ def parse_args(argv=None):
     p.add_argument('--base-url', default='http://localhost:10011',
                    help='개발 서버 주소 (기본: http://localhost:10011)')
     p.add_argument('--case', action='append', default=[], help='실행할 케이스 ID (여러 번 지정 가능)')
-    p.add_argument('--group', action='append', default=[], help='실행할 그룹 (S/L/R/C/PE/F/X/M/W/A/N)')
+    p.add_argument('--group', action='append', default=[], help='실행할 그룹 (S/L/R/C/PE/F/Q/X/M/W/A/N/V)')
     p.add_argument('--list', action='store_true', help='케이스 목록만 출력')
     p.add_argument('--scan-limit', type=int, default=8, help='마스터 데이터 탐색 폭 (기본 8)')
     p.add_argument('--bootstrap', default='', help='마스터 데이터 조회에 쓸 로그인 ID(운영형 인증 환경용)')

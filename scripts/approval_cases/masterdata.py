@@ -14,15 +14,17 @@ from .client import as_list
 VALIDATION_KEYWORD = 'plel'  # backend RequestDocument.VALIDATION_KEYWORD 와 같은 값
 
 # 개발용 계정의 메일 도메인. `python manage.py create_users` 로 만드는 시드 계정
-# (pl_user*, agent_r*, agent_p*, agent_j*, agent_o*, agent_e*, master)이 전부 이 도메인이다.
+# (pl_user*, agent_r*, agent_p*, agent_q*, agent_j*, agent_o*, agent_e*, master)이 전부 이 도메인이다.
 # 러너는 **이 도메인 계정만** 골라 상신·결재한다 — 실사용자 계정으로 문서를 만들지 않기 위해서다.
 DEV_MAIL_DOMAIN = '@company.com'
 
+# claude 수정 (2026-12-28): Q 단계 담당 TE_Q 추가
 # 역할 → 이 역할이 필요한 이유(부족할 때 SKIP 사유로 출력)
 REQUIRED_ROLES = {
     'PL': '의뢰서 작성·상신, 지정 PL, 영업/기술지원 합의자, 추가 후결자',
     'TE_R': 'R(RFG) 담당자·검토자(RV), 고정 후결자',
     'TE_P': 'P(PHPSI) 담당자·검토자(PV)',
+    'TE_Q': 'Q(QQQ) 담당자·검토자(QV) — P 가 끝난 뒤 진행',
     'TE_J': 'J(JOB) 담당자',
     'TE_O': 'O(OVL) 담당자',
     'TE_E': 'E(MASK) 담당자·검토자(EV)',

@@ -23,11 +23,11 @@
 | 용어 | 뜻 |
 |---|---|
 | **제품담당자** | `UserProfile.role == 'PL'`. 의뢰서를 **작성·상신**하고, 결재선에서는 `PL`(검토)·`SA`(영업/기술지원 합의자)·`PA`(제품 후결자, 2026-12-01 전엔 `RA`)로 참여한다. 상신 모달의 동료 PL·후결자·통보처 후보는 모두 PL 만 노출된다. |
-| **TE_\*** | 검토·합의를 맡는 실무 팀. `TE_R`→`R`/`RV`/`RA`(고정), `TE_P`→`P`/`PV`, `TE_J`→`J`, `TE_O`→`O`, `TE_E`→`E`/`EV`. (`models.py:28`, `models.py:260`) |
+| **TE_\*** | 검토·합의를 맡는 실무 팀. `TE_R`→`R`/`RV`/`RA`(고정), `TE_P`·`TE_Q`→`P`/`PV`/`Q`/`QV`(같은 팀, 2026-12-28), `TE_J`→`J`, `TE_O`→`O`, `TE_E`→`E`/`EV`. (`models.py:28`, `models.py:260`) |
 | **MASTER** | 모든 단계를 대신 처리할 수 있는 관리자. 모든 권한 케이스의 예외 축이다. |
 | **단계(step)** | `ApprovalStep` 1행 = 결재선 1칸이자 이력. `round`(회차)로 재상신을 구분하고 화면은 항상 `max(round)`만 본다. |
-| **claim(검토중)** | `J·O·E·P` 는 지정이 아니라 팀원이 스스로 선점한다(`views.py:202` `_CLAIM_AGENTS`). |
-| **검토자** | `RV`(R) / `PV`(P) / `EV`(E). 담당자 합의 **후에만** 처리 가능(순차 가드). |
+| **claim(검토중)** | `J·O·E·P·Q` 는 지정이 아니라 팀원이 스스로 선점한다(`views.py:202` `_CLAIM_AGENTS`). |
+| **검토자** | `RV`(R) / `PV`(P) / `QV`(Q) / `EV`(E). 담당자 합의 **후에만** 처리 가능(순차 가드). |
 
 **결재 진행의 대전제** — 결재 액션(`approve_step`/`reject_step`/`assign_step`/`claim_step`)은
 `status == 'under_review'` 인 문서에서만 가능하다. `pause`, 철회 요청 확인 대기, 이미 종료된 문서
@@ -51,13 +51,17 @@
 | A10 | 추가 후결자 필수 | C가문(`only_prodc=Yes`) 또는 `연구소 제품` | `models.py:177` `requires_post_approver()` | 상신 시 1명 이상 필수 |
 | A11 | 진행 중 이벤트 | 없음 / 중단(pause) / 철회 요청 | Case M / Case J | 결재 **동결** 또는 문서 삭제 |
 | A12 | 종단 트리거 | 마지막 합의 단계가 무엇인가 | `views.py:961~1001`, `933~944` | 트리거 누락 시 문서 **영구 정지** |
-| A13 | 반려 주체 | PL / SA / R·RV / P·PV / J / O / E·EV / RA | `reject_step`, `peer_reject`, `sales_reject` | 모두 동일하게 즉시 `rejected`(2026-09부터 E·EV 예외 없음) |
+| A13 | 반려 주체 | PL / SA / R·RV / P·PV / Q·QV / J / O / E·EV / RA | `reject_step`, `peer_reject`, `sales_reject` | 모두 동일하게 즉시 `rejected`(2026-09부터 E·EV 예외 없음) |
 
 ---
 
 ## 2. 경우의 수 전수 열거
 
 ### 2.1 결재선 골격 6종
+
+> **(2026-12-28) Q 단계**: 아래 결재선의 `P(+PV)` 는 `P(+PV) → Q(+QV)` 로 읽는다. Q 는 P 단계가 끝나는 합의에서 생기고
+> 종단 조건에도 들어간다. 배포 전에 P 가 끝난 회차만 Q 없이 진행한다(`docs/APPROVAL.md` 'QQQ(Q) 단계').
+> 그래서 새 문서에서는 P 가 마지막 합의자가 되지 않고 그 자리를 Q/QV 가 대신한다(종단 순열 개수는 같다). 러너 §3.13 그룹 Q.
 
 | ID | 조건 | 결재선 | 종단 조건 |
 |---|---|---|---|
@@ -107,18 +111,18 @@
 
 | 골격 | 병렬 구성원 | 마지막이 될 수 있는 단계 | 경우 수 | 러너 |
 |---|---|---|---|---|
-| RT-1 | P(+PV)·J·O·E(+EV)·RA | P / PV / J / O / E·EV / RA | 5 | F-01~F-05 |
-| RT-2 | P·J·O·RA | P / J / O / RA | 4 | F-09, F-07 |
-| RT-3 | P·O·E·RA | P / O / E / RA | 4 | F-08 |
-| RT-4 | P·O·RA | P / O / RA | 3 | F-08(E 제외형) |
+| RT-1 | P(+PV)→Q(+QV)·J·O·E(+EV)·RA | Q / QV / J / O / E·EV / RA | 5 | F-01~F-05 |
+| RT-2 | P→Q·J·O·RA | Q / J / O / RA | 4 | F-09, F-07 |
+| RT-3 | P→Q·O·E·RA | Q / O / E / RA | 4 | F-08 |
+| RT-4 | P→Q·O·RA | Q / O / RA | 3 | F-08(E 제외형) |
 | RT-5 | RA | RA | 1 | F-10 |
-| RT-6 | P·J·O → R | R(+RV) — 2구역 P·J·O 중 마지막 합의는 R 생성 트리거일 뿐 최종 승인이 아니다 | 1 | F-12 (F-11: P 가 2구역 마지막 → R 생성 → 승인) |
+| RT-6 | P→Q·J·O → R | R(+RV) — 2구역 P→Q·J·O 중 마지막 합의는 R 생성 트리거일 뿐 최종 승인이 아니다 | 1 | F-12 (F-11: Q 가 2구역 마지막 → R 생성 → 승인) |
 | | | **합계** | **18** | |
 
 **미완료 상태에서 승인되면 안 되는 조합**(음성 케이스): 각 골격마다 "한 단계만 남겨 두고 전부 합의"
 → `under_review` 유지여야 한다. 러너 F-06(P 미완료)·PE-03(PV 미완료)·F-13(MAP 삭제 PV 미완료 → R 미생성)·F-14(RA 일부).
 
-### 2.4 반려 지점 열거 — 8가지 + 예외 1
+### 2.4 반려 지점 열거 — 9가지 + 예외 1
 
 | 반려 주체 | API | 결과 | 러너 |
 |---|---|---|---|
@@ -126,6 +130,7 @@
 | SA | `sales-reject/` | 즉시 `rejected` | L-08 |
 | R / RV | `reject-step/` | 즉시 `rejected` | X-01 계열 |
 | P / PV | 〃 | 즉시 `rejected` | PE-07 |
+| Q / QV (2026-12-28) | 〃 | 즉시 `rejected` | Q-06 |
 | J | 〃 | 즉시 `rejected` | X-01 계열 |
 | O | 〃 | 즉시 `rejected` | X-01 |
 | RA | 〃 | 즉시 `rejected` | — |
@@ -159,15 +164,15 @@
 ```
 상신 조합 24 (§2.2)
  + 종단 순열 18 (§2.3)
- + 반려 지점 9 (§2.4)
+ + 반려 지점 10 (§2.4)
  + 진행 중 이벤트 9 (§2.5)
  + 권한·인가·동시성 분기 (§3.10, §3.11)
-→ 동작이 갈리는 지점으로 압축한 실행 케이스 164건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신, 2026-12-17 X-18 추가)
+→ 동작이 갈리는 지점으로 압축한 실행 케이스 172건 (§3 — 2026-11-16 그룹 V 9건 추가, 2026-12-07 러너 `--list` 와 대조해 갱신, 2026-12-17 X-18 추가, 2026-12-28 그룹 Q 8건 추가)
 ```
 
 ---
 
-## 3. 검증 케이스 164건 (러너 케이스 ID 와 1:1)
+## 3. 검증 케이스 172건 (러너 케이스 ID 와 1:1)
 
 각 케이스는 `python3 -m scripts.approval_cases.run_cases --case <ID>` 로 **개별 실행**된다.
 표의 "기대 결과"가 러너의 판정 기준이고, "근거"는 코드 대조 지점이다.
@@ -285,15 +290,15 @@
 | F-02 | RT-1 | O | approved | 〃 |
 | F-03 | RT-1 | E(EV) | approved | 〃 |
 | F-04 | RT-1 | RA | approved | 〃 |
-| F-05 | RT-1 | **P** | approved (J 분리 이후 회귀 지점) | `views.py:961~968` |
+| F-05 | RT-1 | **Q** (2026-12-28 전엔 P) | approved (P→Q 분리 이후 회귀 지점) | `views.py:961~968` |
 | F-06 | RT-1 | P 미완료 | **approved 아님** | `views.py:995` |
 | F-07 | RT-2 | J→P 순 | 순서 무관 진행 | 〃 |
 | F-08 | RT-3/4 (MAP 목적 EXISTING) | O | approved(`j_approved` 고정) | `views.py:987` |
 | F-09 | RT-2 | J | approved(`e_ok = not e_exists`) | `views.py:997` |
 | F-10 | RT-5 | RA | approved(**RA 0개면 판정 자체가 False**) | `views.py:980` |
-| F-11 | RT-6 | P(2구역 마지막) | R 생성 → R 합의 시 approved | `views.py:2518` `_map_delete_edit_zone2_complete`, `2534` `_create_map_delete_edit_r_stage` |
+| F-11 | RT-6 | P→Q(2구역 마지막) | R 생성 → R 합의 시 approved | `views.py:2518` `_map_delete_edit_zone2_complete`, `2534` `_create_map_delete_edit_r_stage` |
 | F-12 | RT-6 | R | approved | 〃 |
-| F-13 | RT-6 | PV 미합의 | R 미생성·approved 아님(PV 합의 후 R 생성) | `views.py:2518` |
+| F-13 | RT-6 | PV 미합의 | R 미생성·approved 아님(PV 합의 → Q 합의 후 R 생성) | `views.py:2518` |
 | F-14 | R 후결자 + 제품 후결자 (2026-12-01) | R 후결자(RA)만 합의, 제품 후결자(PA) 미합의 | approved 아님 | `approve_step` 최종 판정(RA+PA) |
 | F-15 | 승인 시 | approved·notify_approved 메일 | `views.py:1005` |
 | F-16 | `Overlay만 변경` 단독 + MAP 목적 NEW (2026-12-07) | O | R 합의 후 J 없이 approved | `models.py` `skip_r_stage()` |
@@ -315,7 +320,7 @@
 | X-11 | O 본인 반려 → 무변경 재상신 | O 재생성(대기) | Case U |
 | X-12 | O 합의 후 P 반려 → Oayer 변경 재상신 | O 재생성(대기) | Case U |
 | X-13 | O 합의 후 **고정 후결자** 반려 → 무변경 재상신 | R 재생성(Case T) + **O 미생성**(Case U) — 두 규칙이 다르다 | Case T·U |
-| X-14 | 'MAP 삭제': O 합의 후 P 반려 → 무변경 재상신 | 2구역 P·J 만 생성, P·J 완료 시 R 생성 | Case U |
+| X-14 | 'MAP 삭제': O 합의 후 P 반려 → 무변경 재상신 | 2구역 P·J 만 생성, P→Q·J 완료 시 R 생성 | Case U |
 | X-15 | O 합의 후 반려 → 편집 저장으로 Partial Shot 변경 → 재상신 (2026-11-30 변경) | 편집 **200**, 재상신 2회차에 O **다시 생성**(Case U 비교에 Partial Shot 포함) | REQUEST.md 2026-11-30 |
 | X-16 | 3구역 O 합의 → 진행 중 Partial Shot 변경 버튼 (2026-11-30 변경) | **200**, `o_reset=true`, O **대기중(담당자 없음)** | APPROVAL.md Case U |
 | X-17 | O 생략 회차 → 진행 중 Partial Shot 변경 버튼 (2026-11-30) | **200**, `o_reset=true`, 그 회차에 O 단계 **새로 생성(대기중)** | APPROVAL.md Case U |
@@ -406,7 +411,7 @@ ST 'X'·'미진행'으로 만든다 — 키워드를 켜도 기존 139건의 전
 | V-05 | J 표 일부만 키워드 행 | 그 행만 X·미진행 저장, J 생성 | 키워드 행·아닌 행 혼재 | 〃 |
 | V-06 | 키워드 행 미적용 상신(일반 사용자) | 400 '자동 미진행' | 키워드 행 1개 이상 | `_validate_np_keyword_rows` |
 | V-07 | MASTER 가 키워드 행 미적용 상신 | 200, J 생성 | J 에 키워드 행 | 〃 (MASTER 예외) |
-| V-08 | 'Overlay만 변경'(MAP 목적 EXISTING) + O 표 전부 키워드 행 | R·J 미생성, **O 생성**(2026-12-17), P·O 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
+| V-08 | 'Overlay만 변경'(MAP 목적 EXISTING) + O 표 전부 키워드 행 | R·J 미생성, **O 생성**(2026-12-17), P→Q·O 합의로 approved | O 행 전부 키워드 | `_advance_to_parallel` |
 | V-09 | 'MAP 삭제' + J/O 0행 | P·J·O 생성(대상 아님) | 기본 조합 | `_create_map_delete_edit_parallel` |
 
 - **실행 기록(2026-11-16, 로컬 sqlite 개발 서버 — 시드 조합 5개, 키워드 J SD=`DUMMYSD` / O PP=`OVDUM`)**: 전체
@@ -414,6 +419,24 @@ ST 'X'·'미진행'으로 만든다 — 키워드를 켜도 기존 139건의 전
   같은 서버에서 **수정 전 러너**로 F 그룹을 돌리면 `PASS 6 / FAIL 8` — 키워드 행이 ST O 로 상신돼 400 이 났다(발견 (a) 재현).
   발견 (b)(O 마스터 0건 조합이 기존 케이스에 잡힘)는 이 시드에서는 O 행 있는 조합이 먼저 잡혀 재현되지 않았다(코드 대조로 판단).
   **실제 개발 DB(MySQL)에서는 아직 돌리지 않았다.**
+
+### 3.13 그룹 Q — QQQ(Q) 단계 8건 (2026-12-28)
+
+| ID | 케이스 | 기대 결과 | 근거 |
+|---|---|---|---|
+| Q-01 | P 합의 | Q 생성(대기중·담당자 없음·기한 없음), 그 전에는 Q 없음 | `views._create_q_stage` |
+| Q-02 | P 검토자(PV) 남음 | Q 미생성 → PV 전원 합의 후 생성 | `views._finishes_p_stage` |
+| Q-03 | TE_Q 가 P, TE_P 가 Q 합의 | 둘 다 허용 | `UserProfile.P_TEAM_ROLES` |
+| Q-04 | 같은 사람이 P·Q 합의 | 허용 | 〃 |
+| Q-05 | Q 또는 QV 미완료 | approved 아님 → QV 합의로 approved | `approve_step` 최종 판정 |
+| Q-06 | Q 반려 → 무변경 재상신 | `rejected` → 새 회차 R 없이 P 부터, Q 는 P 완료 후 | Case T |
+| Q-07 | P 완료 전 Q 선점·합의 / 다른 팀의 Q 선점 | 400·404 / 403 | `claim_step` |
+| Q-08 | Q 검토중에 중단 → 재개 | P·Q 가 확인 대상, 재개 후 Q 검토중 유지 | Case M |
+
+- **실행 기록(2026-12-28, 로컬 sqlite 개발 서버)**: 전체 `PASS 162 / FAIL 0 / SKIP 10 / ERROR 0 (총 172건)` — 그룹별로 나눠 DB 사본에서 실행,
+  그룹 V 는 자동 미진행 키워드와 맞는 시드 조합을 넣고 실행. SKIP 은 §4-4 의 구조적 SKIP 10건이다.
+  **실제 개발 DB(MySQL)에서는 아직 돌리지 않았다.**
+
 ## 4. 개발환경에서 실행하기 (러너)
 
 ### 4-0. 실행 방식 — **개발용 사이트의 Django REST API 직접 호출**
@@ -443,14 +466,14 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 3. **`@company.com` 개발용 계정으로만 상신·결재한다.**
    - 시드 생성: `docker compose -p request-dev -f docker-compose.dev.yml run --rm --no-deps backend-blue python manage.py create_users`
      (`scripts/deploy/deploy.sh dev` 가 배포마다 실행한다. 2026-12-04 무중단 배포로 컨테이너 이름이 바뀌어 위 명령으로 갱신)
-     → `pl_user`~`pl_user6`(PL), `agent_r1~3`, `agent_p1~3`, `agent_j1~3`, `agent_o1~3`,
+     → `pl_user`~`pl_user6`(PL), `agent_r1~3`, `agent_p1~3`, `agent_q1~3`(2026-12-28), `agent_j1~3`, `agent_o1~3`,
      `agent_e1~3`, `master` — **전부 `@company.com`**.
    - 러너는 `GET /api/users/?role=<역할>` 결과에서 **메일이 `@company.com` 으로 끝나는 계정만**
      골라 쓴다(실사용자 계정으로 의뢰서·결재 이력이 남지 않게 하기 위해서다).
      의뢰서의 `requester_email`·`requester_department` 도 그 계정의 실제 값이 들어간다.
    - 도메인이 다르면 `--mail-domain '@other.com'`, 필터를 끄려면 `--allow-any-account`
      (권장하지 않음 — 실사용자 이름으로 문서가 남는다).
-4. 역할 계정 권장 인원: `PL` 3+, `TE_R` 2, `TE_P` 3, `TE_J` 2, `TE_O` 2, **`TE_E` 3**, `MASTER` 1.
+4. 역할 계정 권장 인원: `PL` 3+, `TE_R` 2, `TE_P` 3, `TE_Q` 1, `TE_J` 2, `TE_O` 2, **`TE_E` 3**, `MASTER` 1.
    부족하면 해당 케이스가 사유와 함께 `SKIP` 된다.
 5. 메일은 서버 설정을 그대로 따른다(`MAIL_REDIRECT_TO` 가 설정돼 있으면 전부 그 주소로 간다).
    개발 DB 는 운영 복사본이라 실사용자 주소가 있으므로 dev 는 `MAIL_REDIRECT_TO` 가 비면 **기동하지 않는다**(2026-10-27).
@@ -458,7 +481,7 @@ GET  /api/documents/{id}/            ← 결과 검증(status·approval_steps)
 
 ### 4-2. 실행
 ```bash
-python3 -m scripts.approval_cases.run_cases --list                  # 164건 목록
+python3 -m scripts.approval_cases.run_cases --list                  # 172건 목록
 python3 -m scripts.approval_cases.run_cases                         # 전체
 python3 -m scripts.approval_cases.run_cases --group F --group PE    # 그룹만
 python3 -m scripts.approval_cases.run_cases --case F-05 --case X-09 # 개별
@@ -566,7 +589,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 ## 7. 검증 시 빠지기 쉬운 함정
 
 1. **회차(round)를 안 본다** — 모든 판정은 `max(round)` 기준(`views.py:305`).
-2. **트리거와 조건은 다르다** — 최종 승인은 `agent in ('P','PV','J','O','E','EV','RA','PA')` 합의에서만
+2. **트리거와 조건은 다르다** — 최종 승인은 `agent in ('P','PV','Q','QV','J','O','E','EV','RA','PA')` 합의에서만
    판정된다. `R`·`RV` 는 병렬 전환만 하고, `MAP 삭제` 는 **별도 분기**(`views.py:933`)로 판정한다.
 3. **"없으면 통과" 규칙** — SA 없음 / E 없음 / RA 없음 / 검토자 없음 / J 없음(skip)은 전부 통과.
    단 **`Only MAP` 의 후결자(RA+PA)만은 `len(ra_steps) > 0` 을 요구**한다(`views.py:982`). 이 비대칭을 뭉뚱그리지 말 것.
@@ -605,7 +628,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 ## 9. 보고 형식
 
-### 9-1. 케이스 결과표(164행)
+### 9-1. 케이스 결과표(172행)
 러너의 `--report` 출력을 그대로 붙이고, SKIP 은 사유까지 남긴다.
 
 | ID | 판정 | 근거(실행 출력) | 비고 |
@@ -635,7 +658,7 @@ cd backend && PYTHONPATH=$SP/stubs DJANGO_SETTINGS_MODULE=test_settings \
 
 1. `CLAUDE.md` → `docs/APPROVAL.md` → 이 문서 순으로 읽는다.
 2. §5 로 백엔드 전체 테스트를 돌려 기준선을 잡는다.
-3. §4 러너로 **164건을 전부** 실행하고 `--report` 로 결과를 남긴다.
+3. §4 러너로 **172건을 전부** 실행하고 `--report` 로 결과를 남긴다.
 4. FAIL·SKIP 은 §9 형식으로 보고한다. **SKIP 을 통과로 바꿔 적지 않는다.**
 5. §6 수동 시나리오로 화면 표시를 확인한다(러너가 만든 문서를 그대로 쓴다).
 6. **버그를 발견해도 고치지 않는다.** §9-2 로 보고하고 사용자의 결정을 기다린다.

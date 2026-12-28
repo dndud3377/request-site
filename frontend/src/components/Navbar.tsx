@@ -20,6 +20,8 @@ const ROLE_PERMISSIONS: Record<string, string[]> = {
   PL_GL: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
   TE_R: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
   TE_P: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
+  // claude 수정 (2026-12-28): TE_Q — TE_P 와 같은 페이지
+  TE_Q: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
   TE_J: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
   TE_O: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
   TE_E: ['/', '/request', '/approval', '/change-status', '/history', '/voc', '/guide', '/permissions', '/address-book'],
@@ -39,7 +41,7 @@ const NAV_LINKS: NavLink[] = [
 ];
 
 // dev 모드 유저 드롭다운에서 역할 표시 순서
-const ROLE_ORDER = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER'] as const;
+const ROLE_ORDER = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER'] as const;
 
 export default function Navbar(): React.ReactElement {
   const { t, i18n } = useTranslation();

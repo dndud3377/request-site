@@ -117,6 +117,8 @@ X-API-Key: <EXTERNAL_API_KEY 값>
 
 `approval_steps` 각 항목은 담당자(`assignee_loginid`/`assignee_name`/`assignee_mail`)와 함께 **실제 처리자**(`acted_by_loginid`/`acted_by_name`/`acted_by_mail`, 2026-11-12 추가)를 담는다. 처리자는 합의·반려를 실제로 누른 사람으로, MASTER·같은 팀원이 대신 처리하면 담당자와 다르다. 이 필드 이전에 처리된 단계와 2026-11-20 이전의 시스템 자동 반려는 처리자가 `null`/빈 값이며 그때는 담당자가 처리자다. 2026-11-20 부터 마스터 DB 변경 감지 자동 반려 단계는 `acted_by_name='변경 감지'`, `acted_by_loginid`/`acted_by_mail` 은 `null` 이다(`docs/APPROVAL.md` '마스터 DB 변경 감지 자동 반려').
 
+**(2026-12-28) `approval_steps` 의 `agent` 에 `Q`(QQQ)·`QV`(Q 검토자)가 추가됐다.** P 단계가 끝난 뒤 생기며 `due_date` 는 `null` 이다. 응답 구조는 그대로이고, `p_approved` 필터는 종전대로 **P 단계 기준**이다(Q 완료 여부와 무관).
+
 `extra_layer_match`(2026-12-28 추가)는 **XXXXXX 중 실제로 필요한 행**이다. P팀이 J-ayer 행과 1:1 로 짝지은 결과만 담는다(`docs/APPROVAL.md` "XXXXXX '정규' 매칭").
 
 | 필드 | 뜻 |

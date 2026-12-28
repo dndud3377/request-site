@@ -15,7 +15,7 @@ docker compose -f docker-compose.dev.yml up -d
 docker ps --format "{{.Names}}"     # <backend>/<frontend> 컨테이너명 확인
 ```
 - 접속: http://localhost:10011
-- 역할별 계정 준비(개발용 로그인): PL / TE_R / TE_P / TE_J / TE_O / TE_E / MASTER
+- 역할별 계정 준비(개발용 로그인): PL / TE_R / TE_P / TE_Q / TE_J / TE_O / TE_E / MASTER
   (결재 흐름·동시성 검증에 필요)
 
 ---

@@ -410,8 +410,9 @@ const approveStep = async (
     `/documents/${docId}/approve-step/`,
     {
       agent, comment: comment ?? '', approver_name: approverName ?? '',
-      // P/E 담당자 합의 시 검토자(PV/EV, 다중)를 함께 지정 — 별도 API 없이 한 번에 처리
-      ...((agent === 'P' || agent === 'E') && reviewerLoginids?.length ? { reviewer_loginids: reviewerLoginids } : {}),
+      // claude 수정 (2026-12-28): Q 단계도 합의와 함께 검토자(QV)를 지정한다
+      // P/Q/E 담당자 합의 시 검토자(PV/QV/EV, 다중)를 함께 지정 — 별도 API 없이 한 번에 처리
+      ...((agent === 'P' || agent === 'Q' || agent === 'E') && reviewerLoginids?.length ? { reviewer_loginids: reviewerLoginids } : {}),
       ...(stepId === undefined ? {} : { step_id: stepId }),
     }
   );

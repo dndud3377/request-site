@@ -82,6 +82,7 @@ docker ps --format "{{.Names}}"        # backend/frontend 컨테이너명 확인
 | PL_GL (해외 제품 담당자, 2026-09) | `pl_gl1~5` | **GL-A**(작성자), **GL-B**(지정 PL), **GL-C**(2번째 지정 PL) |
 | TE_R (RFG) | `agent_r1~r3` | **R-1**, **R-2**(검토자 RV용) |
 | TE_P | `agent_p1~p3` | **P-1**, **P-2**(검토자 PV용) |
+| TE_Q (2026-12-28, P팀 — P·Q 단계 모두 처리) | `agent_q1~q3` | **Q-1**, **Q-2**(검토자 QV용) |
 | TE_J | `agent_j1~j3` | **J-1** |
 | TE_O | `agent_o1~o3` | **O-1** |
 | TE_E | `agent_e1~e3` | **E-1** |

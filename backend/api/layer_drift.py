@@ -64,14 +64,15 @@ AUTO_REJECT_ACTOR_NAME = '변경 감지'
 
 # 이 단계들이 현재 회차에서 전부 합의(approved)했으면 자동 반려하지 않고 배지만 띄운다.
 # 문서에 없는 단계(예: ADI CD 변경의 O)는 비교 대상에서 빠진다.
-PJO_AGENTS = ('P', 'PV', 'J', 'O')
+# claude 수정 (2026-12-28): Q 단계 추가 — P 가 끝나면 Q 가 바로 만들어지므로 Q 까지 합의돼야 자동 반려가 멈춘다(사용자 결정)
+PJO_AGENTS = ('P', 'PV', 'Q', 'QV', 'J', 'O')
 
 # 3구역(CLAUDE.md "용어 정리") 단계 — 현재 회차에 이 중 하나라도 생성돼 있으면 3구역에 진입한 것이다.
-# 단계는 구역이 열릴 때 만들어지므로 존재 여부로 판정한다. 'MAP 삭제'의 R/RV 는 P·J·O 와 함께
+# 단계는 구역이 열릴 때 만들어지므로 존재 여부로 판정한다. 'MAP 삭제'의 R/RV 는 P·Q·J·O 와 함께
 # 열리므로 여기 넣지 않아도 판정이 같다(일반 경로의 R/RV 는 2구역이라 넣으면 안 된다).
 # 1·2구역 문서는 변경이 감지돼도 자동 반려하지 않고 배지만 띄운다.
-# claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 3구역 단계
-ZONE3_AGENTS = ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
+# claude 수정 (2026-12-28): Q 단계 추가 — P 다음에 열리는 3구역 단계
+ZONE3_AGENTS = ('P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
 
 # 요청 기준(new_or_copy)이 이 값인 J/O-layer 행은 변경 감지 비교에서 뺀다(배지·자동 반려 모두 없음).
 DRIFT_EXCLUDED_NEW_OR_COPY = ('layer삭제', '미진행')
@@ -449,7 +450,7 @@ def _auto_reject_comment(changes):
 
 
 def is_pjo_agreed(document):
-    """현재 회차의 P(PV 포함)·J·O 단계가 하나 이상 있고 전부 합의(approved)했는지.
+    """현재 회차의 P(PV 포함)·Q(QV 포함)·J·O 단계가 하나 이상 있고 전부 합의(approved)했는지.
 
     합의가 끝난 문서는 마스터 DB 변경이 감지돼도 자동 반려하지 않고 '변경 감지' 배지만 띄운다.
     E/EV·RA·PA·R/RV 단계는 보지 않는다.
@@ -488,7 +489,7 @@ def auto_reject_document(document_id, changes):
     건너뛰는 경우: 저장된 감지값이 더 이상 이 변경이 아님(그 사이 재상신으로 초기화됨) ·
     이미 상태가 바뀜(under_review/pause 아님) · 철회 확인 대기 중(결재 동결 —
     철회가 취소되면 cancel_withdraw 가 다시 판정한다) · 3구역 미진입(1·2구역 — 배지만 띄운다 —
-    `is_in_zone3`) · P·J·O 합의 완료(배지만 띄운다 — `is_pjo_agreed`) · 대기 단계가 없음.
+    `is_in_zone3`) · P·Q·J·O 합의 완료(배지만 띄운다 — `is_pjo_agreed`) · 대기 단계가 없음.
     """
     with transaction.atomic():
         document = RequestDocument.objects.select_for_update().get(pk=document_id)

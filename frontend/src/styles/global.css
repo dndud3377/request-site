@@ -755,6 +755,8 @@ tr.row-auto-change-flash {
 
 .stage-cell-name { font-size: 0.82rem; font-weight: 500; color: var(--text-primary); }
 .stage-cell-name.muted { color: var(--text-disabled); }
+/* claude 수정 (2026-12-28): 한 칸에 이어진 두 단계(PHPSI → QQQ) 사이 화살표 */
+.stage-cell-arrow { color: var(--text-muted); }
 
 /* ===== Validation System 대상/비대상 =====
    문서 상태 badge(.badge-*)와 같은 관용구 — 반투명 배경 + 동색 진한 글씨.

@@ -14,7 +14,8 @@ import { downloadWorkbook, getNowString } from './detailExport';
  */
 
 /** 다운로드 창의 팀 필터 — 상단 단계별 탭(agent_R 등)과 같은 판정(hasActiveStageStep)을 쓴다. */
-export const EXPORT_TEAMS = ['R', 'P', 'J', 'O', 'E'] as const;
+// claude 수정 (2026-12-28): Q 단계 추가
+export const EXPORT_TEAMS = ['R', 'P', 'Q', 'J', 'O', 'E'] as const;
 export type ExportTeam = typeof EXPORT_TEAMS[number];
 
 /** 임시저장은 결재에 올라가지 않은 문서라 다운로드 대상에서 항상 뺀다. */
@@ -33,7 +34,7 @@ const CATEGORY_COL = COLUMN_WIDTHS.length;
 /**
  * 다운로드 대상 문서를 고른다.
  * - 임시저장 제외
- * - 라인/팀을 '전체 선택'했으면 그 조건은 걸지 않는다 — 라인 값이 비어 있거나 R·P·J·O·E 어느
+ * - 라인/팀을 '전체 선택'했으면 그 조건은 걸지 않는다 — 라인 값이 비어 있거나 R·P·Q·J·O·E 어느
  *   단계에도 있지 않은 문서(1구역 PL/SA 진행 중·반려·중단 등)도 기본 다운로드에 빠지지 않게 하려는 것.
  * - 일부만 골랐으면 선택한 라인에 속하고, 선택한 팀 중 하나가 현재 진행 중인 문서만 남긴다.
  */
@@ -80,7 +81,8 @@ export const splitStageColumns = (doc: RequestDocument, t: TFunction): StageColu
   const row = getDocTableRows(base, t)[0];
   const chip = (on?: boolean) => (on ? ` ⏸ ${t('approval.pause_requested_chip')}` : '');
   if (row.cells) {
-    row.cells.forEach((c) => {
+    // claude 수정 (2026-12-28): P 칸에 이어진 Q(`next`)도 단계 하나로 펼쳐 상태별 칸에 나눠 담는다
+    row.cells.flatMap((c) => (c.next ? [c, c.next] : [c])).forEach((c) => {
       // claude 수정 (2026-11-13): 2구역 그리드(R ∥ System R)의 R 완료 칸은 위에서 이미 넣었으므로 한 번만 적는다
       if (rDone && c.slot === R_AGENT && c.state === 'done') return;
       const text = `${c.label}${c.name ? `(${c.name})` : ''}${chip(c.pauseRequested)}`;

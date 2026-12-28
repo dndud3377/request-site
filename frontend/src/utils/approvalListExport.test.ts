@@ -74,6 +74,15 @@ describe('splitStageColumns', () => {
     expect(cols.done.join()).toContain('approval.agent_O');
   });
 
+  // claude 수정 (2026-12-28): P 칸에 이어진 Q 도 단계 하나로 나눠 담는다
+  it('P 가 끝나고 Q 가 진행 중이면 P 는 완료, Q 는 검토중 칸에 담는다', () => {
+    const cols = splitStageColumns(withSteps('under_review', [
+      { agent: 'R', action: 'approved' }, { agent: 'P', action: 'approved' },
+      { agent: 'Q', assignee_name: '카리나', assignee_loginid: 'q' },
+    ]), t);
+    expect(cols).toEqual({ waiting: [], reviewing: ['approval.agent_Q(카리나)'], done: ['approval.agent_R', 'approval.agent_P'] });
+  });
+
   it('R 단계: 미지정이면 대기중, 지정되면 검토중 — 아직 완료 칸은 비어 있다', () => {
     const waiting = splitStageColumns(withSteps('under_review', [{ agent: 'PL', action: 'approved' }, { agent: 'R' }]), t);
     expect(waiting).toEqual({ waiting: ['approval.agent_R'], reviewing: [], done: [] });

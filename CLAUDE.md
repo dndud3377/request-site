@@ -10,19 +10,21 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 
 - **1구역**: `PL`(검토) + `SA`(영업·기술지원 합의자) — 병렬
 - **2구역**: `R`(RFG) / `RV`(검토자) + `RS`(System R — MAP 정보 시스템 검증, 2026-11-13) — 병렬
-- **3구역**: `P`(PHPSI)/`PV`, `J`(JOB), `O`(OVL), `E`(MASK)/`EV`, `RA`(R 후결자 — 고정, RFG 팀) + `PA`(제품 후결자 — 작성자가 지정한 PL, 2026-12-01 분리) — 병렬
+- **3구역**: `P`(PHPSI)/`PV` → `Q`(QQQ)/`QV`(2026-12-28), `J`(JOB), `O`(OVL), `E`(MASK)/`EV`, `RA`(R 후결자 — 고정, RFG 팀) + `PA`(제품 후결자 — 작성자가 지정한 PL, 2026-12-01 분리) — 병렬(`Q` 만 `P`+`PV` 가 끝난 뒤 이어서 열린다)
 
 문서 유형(`request_purpose`)마다 구역 구성이 다르다 — 상세는 `docs/APPROVAL.md` §2 참조:
 
 | 문서 유형 | 1구역 | 2구역 | 3구역 |
 |---|---|---|---|
-| 일반 | PL+SA | R/RV + RS | P/PV, J, O, E/EV, RA, PA |
+| 일반 | PL+SA | R/RV + RS | P/PV → Q/QV, J, O, E/EV, RA, PA |
 | Only MAP | PL+SA | R/RV + RS | RA + PA만 |
-| MAP 삭제 | PL | P/PV, J, O | R/RV (2구역 전원 합의 후 단독) |
-| ADI CD 변경 | PL | P/PV, J | (없음) |
-| 일반 + 기타 목적 'Overlay만 변경' 단독 + MAP 목적 EXISTING | PL+SA | (없음 — R 생성 안 함, 2026-10-19 / 2026-12-07 EXISTING 만) | P/PV, O, E/EV, RA, PA (J 없음) |
-| 일반 + 기타 목적 'Overlay만 변경' 단독 + MAP 목적 NEW·CLONE | PL+SA | R/RV + RS (새 MAP 이라 R 합의 필요, 2026-12-07) | P/PV, O, E/EV, RA, PA (J 없음) |
+| MAP 삭제 | PL | P/PV → Q/QV, J, O | R/RV (2구역 전원 합의 후 단독) |
+| ADI CD 변경 | PL | P/PV → Q/QV, J | (없음) |
+| 일반 + 기타 목적 'Overlay만 변경' 단독 + MAP 목적 EXISTING | PL+SA | (없음 — R 생성 안 함, 2026-10-19 / 2026-12-07 EXISTING 만) | P/PV → Q/QV, O, E/EV, RA, PA (J 없음) |
+| 일반 + 기타 목적 'Overlay만 변경' 단독 + MAP 목적 NEW·CLONE | PL+SA | R/RV + RS (새 MAP 이라 R 합의 필요, 2026-12-07) | P/PV → Q/QV, O, E/EV, RA, PA (J 없음) |
 
+- `Q` 는 `P`(+`PV`)가 모두 합의되면 생긴다. `TE_P`·`TE_Q` 는 같은 팀이라 두 역할 모두 `P`·`Q` 단계를 처리한다. 기한은 없다.
+  Q 도입 전에 P 가 끝난 회차는 Q 없이 진행한다(`docs/APPROVAL.md` 'QQQ(Q) 단계').
 - 구역 번호는 코드의 `RequestDocument.pause_zones()`(`backend/api/models.py`) 정의를 따른다.
 - `SA` 는 예외 구역이 '변경 있음'이고 값이 기본값(일반 300 / C가문 500)과 다를 때만 생긴다.
   MAP 삭제·ADI CD 변경은 화면에 예외 구역 입력이 없어 SA 가 생기지 않는다(백엔드는 문서 유형으로 막지 않는다).
@@ -150,7 +152,7 @@ React + Django 기반 웹 애플리케이션. 아래 규칙을 **반드시** 모
 
    ```bash
    # 개발환경(AUTH_MODE=dev)이 떠 있어야 한다. 실제 DB 마스터 데이터로 상신한다.
-   python3 -m scripts.approval_cases.run_cases --list              # 케이스 164건 목록
+   python3 -m scripts.approval_cases.run_cases --list              # 케이스 172건 목록
    python3 -m scripts.approval_cases.run_cases                     # 전체 실행
    python3 -m scripts.approval_cases.run_cases --group F --group X # 바꾼 영역만
    python3 -m scripts.approval_cases.run_cases --report /tmp/approval_cases.md
@@ -376,10 +378,10 @@ request-site/
 │   ├── locales/ (ko.json, en.json)
 │   └── types/
 ├── docs/                       # 기능별 참조 문서
-│   ├── LOGIN.md / REQUEST.md / APPROVAL.md
+│   ├── REQUEST.md / APPROVAL.md
 │   ├── DEPLOY.md               # 무중단(blue/green) 배포·롤백·마이그레이션 호환 원칙
 │   ├── APPROVAL_CASES_VALIDATION.md  # 결재 경우의 수 전수 목록 + 검증 지시
-│   ├── HISTORY.md / VOC.md / PERMISSION.md
+│   ├── HISTORY.md / VOC.md
 │   └── NOTICE.md
 ├── scripts/approval_cases/     # 결재 경우의 수 개발환경 러너(HTTP, 실제 DB 값)
 ├── scripts/deploy/             # 무중단 배포·롤백 스크립트 (deploy.sh / rollback.sh / lib.sh)

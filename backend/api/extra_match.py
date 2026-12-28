@@ -20,6 +20,8 @@ import json
 from django.conf import settings
 from django.utils import timezone
 
+from .models import UserProfile
+
 # 행 상태 — 프론트 types/index.ts ExtraMatchStatus 와 같아야 한다
 STATUS_AUTO = 'auto'
 STATUS_DONE = 'done'
@@ -39,7 +41,8 @@ ROW_KEY_SEPARATOR = '\x1f'
 
 P_AGENT = 'P'
 PV_AGENT = 'PV'
-TEAM_ROLE = 'TE_P'
+# claude 수정 (2026-12-28): TE_Q 도 같은 P팀이라 매칭을 고칠 수 있다(확정·잠금 시점은 P 단계 완료 그대로)
+TEAM_ROLES = UserProfile.P_TEAM_ROLES
 # 확정 결과를 인정하는 문서 상태 — 반려·임시저장 문서는 미확정으로 본다
 CONFIRMED_STATUSES = ('under_review', 'pause', 'approved')
 
@@ -200,7 +203,7 @@ def can_edit(user, document):
     MASTER 는 P 단계가 열린 뒤면 결재 완료 문서도 고칠 수 있다. 반려·중단 문서는 아무도 고칠 수 없다.
     """
     role = getattr(user, 'role', '')
-    if role not in (TEAM_ROLE, 'MASTER') or document.status not in ('under_review', 'approved'):
+    if role not in (*TEAM_ROLES, 'MASTER') or document.status not in ('under_review', 'approved'):
         return False
     steps = _p_stage_steps(document)
     if not any(s.agent == P_AGENT for s in steps):

@@ -1,6 +1,6 @@
 # 결재 경우의 수 케이스 러너 (개발환경 전용)
 
-`docs/APPROVAL_CASES_VALIDATION.md` 에 열거한 **164개 케이스를 개발환경에서 실제로 실행**한다.
+`docs/APPROVAL_CASES_VALIDATION.md` 에 열거한 **172개 케이스를 개발환경에서 실제로 실행**한다.
 
 - **개발용 사이트의 Django REST API 를 직접 호출**해 케이스마다 의뢰서를 **실제로 상신**하고
   결재를 끝까지 진행한다. 화면 조작이나 모의 객체 없이
@@ -28,6 +28,7 @@
    | `PL` | `pl_user` ~ `pl_user6` (6명) | `pl.user@company.com` |
    | `TE_R` | `agent_r1~r3` | `agent.r1@company.com` … |
    | `TE_P` | `agent_p1~p3` | `agent.p1@company.com` … |
+   | `TE_Q` | `agent_q1~q3` | `agent.q1@company.com` … |
    | `TE_J` | `agent_j1~j3` | `agent.j1@company.com` … |
    | `TE_O` | `agent_o1~o3` | `agent.o1@company.com` … |
    | `TE_E` | `agent_e1~e3` | `agent.e1@company.com` … |
@@ -46,6 +47,7 @@
    | `PL` | 3명 이상 | 작성자 / 지정 PL / SA·추가 후결자 |
    | `TE_R` | 2명 | R 담당자 + 검토자(RV), 고정 후결자 |
    | `TE_P` | 3명 | P 담당자 + 검토자(PV) 2명 |
+   | `TE_Q` | 1명 | Q 담당자(P 가 끝난 뒤 진행) — 최종 승인까지 가는 모든 케이스 |
    | `TE_J` | 2명 | J 담당자 + 선점 경쟁(C-02) |
    | `TE_O` | 2명 | O 담당자 + 팀 공동 합의(A-04) |
    | `TE_E` | 3명 | E 담당자 + 검토자(EV) 2명 — **E 는 검토자 필수라 최소 2명** |
@@ -140,7 +142,7 @@ GET /api/form-options/ovl-layer/         → O-layer 행
 | 파일 | 역할 |
 |---|---|
 | `run_cases.py` | CLI 진입점 · 결과 표/보고서 출력 |
-| `cases.py` | 케이스 164건 정의(문서의 ID 와 1:1) |
+| `cases.py` | 케이스 172건 정의(문서의 ID 와 1:1) |
 | `flows.py` | 상신·합의·반려·중단·철회 조작 + 검증 헬퍼 |
 | `payload.py` | 화면과 같은 모양의 의뢰서 payload 빌더 |
 | `masterdata.py` | 실제 DB 마스터 데이터·역할 계정 탐색 |
