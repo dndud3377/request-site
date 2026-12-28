@@ -39,7 +39,7 @@
 
 | 필드 | 의미 |
 |------|------|
-| `agent` | `PL`(검토) / `SA`(영업·기술지원 합의자, 2026-08) / `R` / `RV`(검토자) / `RS`(System R, 2026-11-13) / `P` / `PV`(검토자, 2026-07) / `J` / `O` / `E` / `EV`(검토자, 2026-07) / `RA`(R 후결자 — 고정 후결자) / `PA`(제품 후결자 — 작성자가 지정한 후결자, 2026-12-01 분리, 아래 **Case N-2**) |
+| `agent` | `PL`(검토) / `SA`(영업·기술지원 합의자, 2026-08) / `R` / `RV`(검토자) / `RS`(System R, 2026-11-13) / `P` / `PV`(검토자, 2026-07) / `Q`(QQQ — P 단계 완료 후, 2026-12-28) / `QV`(Q 검토자) / `J` / `O` / `E` / `EV`(검토자, 2026-07) / `RA`(R 후결자 — 고정 후결자) / `PA`(제품 후결자 — 작성자가 지정한 후결자, 2026-12-01 분리, 아래 **Case N-2**) |
 | `action` | `pending`(대기) / `approved`(합의) / `rejected`(반려) / `skip`(건너뜀, EV 전용) |
 | `assignee` / `assignee_name` | 담당자 |
 | `round` | **상신 회차**(재상신 시 +1). 화면은 항상 max(round)만 표시 |
@@ -76,7 +76,7 @@
 | 역할 | 국내 의뢰서 | 해외 의뢰서 |
 |------|------|------|
 | `PL`(국내 제품 담당자) | ✅ | ✅ |
-| `TE_R`/`TE_P`/`TE_J`/`TE_O`/`TE_E` | ✅ | ✅ |
+| `TE_R`/`TE_P`/`TE_Q`/`TE_J`/`TE_O`/`TE_E` | ✅ | ✅ |
 | `MASTER` | ✅ | ✅ |
 | **`PL_GL`(해외 제품 담당자)** | ❌ | ✅ |
 
@@ -123,6 +123,10 @@
 ---
 
 ## 2. 결재 흐름 전체 (case별)
+
+> **(2026-12-28) QQQ(Q) 단계**: P 가 있는 모든 경로에서 `P(→PV)` 가 끝나면 이어서 **`Q(→QV)`** 가 열린다.
+> 아래 그림과 설명의 `P[…,+검토자PV]` 는 `P(→PV) → Q(→QV)` 로, "P·J·O 합의 완료"·"P·J 합의 완료"는
+> `P→Q` 까지 끝난 것으로 읽는다. 상세는 맨 아래 **"QQQ(Q) 단계 (2026-12-28)"** 절.
 
 ```
 draft ──(상신)──▶ PL 검토 ──(합의)──▶ R ──(합의)──▶ ┌─ P[검토중,+검토자PV] ─────────────────┐
@@ -314,18 +318,19 @@ P는 검토자가 없으면 담당자 합의만으로 완료되지만,
   검증 전부 통과해야 생성 → 담당자 단계 approved 저장). 화면에서는 "검토자 검색 칸에서 골라 '합의' 버튼"
   으로 나타난다(R의 담당자 지정 화면에서 검토자를 함께 고르는 것과 동일한 패턴).
 - 동작: P(담당자) `approved` → 지정된 검토자(PV)가 있으면 **검토자 전원 합의까지** 기다렸다가,
-  담당자+검토자 **전원 합의 완료 시점**에 P 단계가 완료된다. 완료 시 TE_O·TE_J 에 완료 통보
+  담당자+검토자 **전원 합의 완료 시점**에 P 단계가 완료된다. **(2026-12-28)** 이때 같은 트랜잭션에서 Q 단계를 만든다. 완료 시 TE_O·TE_J 에 완료 통보
   (`notify_p_completed`)만 보낸다(`_notify_after_p_review`).
 - ✅ **(2026-08) J 생성 책임 이동**: 예전에는 이 시점에 J(due: P 합의일 포함 4영업일)를 생성했으나,
   J 가 병렬 단계로 분리되면서 생성은 `_advance_to_parallel`(R 합의 시점)로 옮겼다. 그래서 이 함수는
   `_advance_after_p_review` → **`_notify_after_p_review`** 로 개명했고 통보만 남았다.
 - ✅ **(2026-08) P 완료가 최종 승인 조건**: P(+PV) 완료는 이제 `approve_step` 최종 판정의
   독립 조건(`p_ok`)이며, P/PV 합의 자체가 판정을 트리거한다(P 가 마지막일 수 있으므로).
+  **(2026-12-28)** P 뒤에 Q 가 열리므로 P 가 마지막이 되는 것은 Q 없이 진행하는 회차(`is_q_skipped`)뿐이고, Q/QV 합의도 판정을 트리거한다.
 - PV(검토자)는 **담당자(P) 합의 후에만** 처리 가능(순차 진행, R단계 RV와 동일한 가드).
 - 어느 쪽(담당자 또는 검토자 중 누구든)이 반려해도 즉시 `status → rejected`.
 
 ### Case G — P / J / O / E 최종 합의 (`approve_step` agent in P/PV/J/O/E/EV/RA, `views.py:509`)
-- 동작: **P(담당자+PV 전원)**·J·O·(E 있으면 **E 담당자 + EV 전원**)·(RA 있으면 RA 전원)가 **모두**
+- 동작: **P(담당자+PV 전원)**·**Q(담당자+QV 전원, 2026-12-28)**·J·O·(E 있으면 **E 담당자 + EV 전원**)·(RA 있으면 RA 전원)가 **모두**
   `approved`일 때만 `status → approved`. 그 전엔 `under_review` 유지.
 - ✅ **(2026-08) J 를 뺀 문서(`skip_j_stage()`)는 `j_approved` 를 참으로 둔다** — J step 이 없으면
   기본 판정(`len(j_steps) > 0`)이 영원히 거짓이라 문서가 `under_review` 에 영구 정지한다.
@@ -951,7 +956,7 @@ RFG(R) 단계를 **담당자(1명) → 검토자(0~1명) → 후결자(병렬)**
 | R 후결자 | `RA` | 고정 후결자 1명(`settings.POST_APPROVER_LOGINID`, RFG 팀) | `R 후결자` / `R Post-approver` |
 | 제품 후결자 | `PA` | 작성자가 상신 시·진행 중 지정한 PL(`detail.post_approvers`) | `제품 후결자` / `Product Post-approver` |
 
-- **구역**: 둘 다 3구역 병렬(`pause_zones()` — 일반 `(P, PV, J, O, E, EV, RA, PA)`, Only MAP `(RA, PA)`). MAP 삭제·ADI CD 변경에는 둘 다 없다.
+- **구역**: 둘 다 3구역 병렬(`pause_zones()` — 일반 `(P, PV, Q, QV, J, O, E, EV, RA, PA)`, Only MAP `(RA, PA)`). MAP 삭제·ADI CD 변경에는 둘 다 없다.
 - **생성**(`_advance_to_parallel`): 2구역 완료 시 `mailer.post_approver_users` 순서대로 만들고 agent 는 `mailer.post_approver_agent(user)` —
   고정 loginid 면 `RA`, 그 외 `PA`. 기한은 둘 다 R 합의일 +6영업일.
 - **최종 승인**: 기존 'RA 전원' 조건이 'RA + PA 전원'으로 바뀌었다(Only MAP 종단도 RA + PA 전원).
@@ -992,10 +997,10 @@ MAP 정보만 수정/삭제하는 의뢰서 전용 경로. 판정: `RequestDocum
   `_create_map_delete_edit_parallel`): **P·J·O 를 한 번에 병렬**(`is_parallel=True`, 공통 기한
   6영업일)로 만든다. **R은 이 시점엔 아직 생성하지 않는다.** E(MASK)와 후결자(RA)도 만들지
   않는다 — 이 경로가 유일하게 **고정 후결자조차 붙지 않는** 문서 유형이다.
-  결재선 상수 `mailer.ROUTE_AGENTS_MAP_DELETE_EDIT = ('SA','P','PV','J','O','R','RV')`
+  결재선 상수 `mailer.ROUTE_AGENTS_MAP_DELETE_EDIT = ('SA','P','PV','Q','QV','J','O','R','RV')`
   (`mailer.route_agents_for(document)` 로 세 경로가 공통 판정).
 - **2구역 완료 시 3구역(R) 생성**(`approve_step` → `_map_delete_edit_zone2_complete` →
-  `_create_map_delete_edit_r_stage`): P(+PV)·J·O **셋 다** 합의를 마치는 순간(순서 무관)
+  `_create_map_delete_edit_r_stage`): P(+PV)→Q(+QV)·J·O **모두** 합의를 마치는 순간(순서 무관)
   R pending step 을 만든다(기한 6영업일, 도착 메일 발송). 이미 R 이 있으면 중복 생성하지
   않는다(동시 합의 경쟁 방지).
 - **검토자(PV/RV)는 그대로**: P/R 각각 담당자 합의 시 지정된 검토자까지 전원 합의해야 그 단계가
@@ -1228,11 +1233,11 @@ Backbone 을 아예 작성하지 않고 STEP1 의 ADI CD 변경전/변경후 표
 - **검토자(PV)는 그대로**: P 담당자 합의 시 지정된 검토자까지 전원 합의해야 그 단계가 끝난다
   (`_stage_reviewers_complete`, 기존 로직 재사용). J 는 기존과 동일하게 검토중(claim) 방식이며
   검토자 개념이 없다(일반 경로와 동일).
-- **최종 승인 판정**(`approve_step`, `_adi_cd_all_approved`): P·J **두 단계 모두** 완료(P 는
+- **최종 승인 판정**(`approve_step`, `_adi_cd_all_approved`): P·Q·J **모두** 완료(P·Q 는
   담당자+검토자, J 는 담당자)일 때만 `approved`. 일반 경로의 최종 판정은 `O` 합의 존재를
   전제하므로(`o_approved`), **이 경로 전용으로 판정 분기를 따로 추가**했다 — 없으면 P·J 가
   다 끝나도 O 를 기다리며 `under_review` 에 멈춘다.
-- **결재 경로 카드**: `mailer.ROUTE_AGENTS_ADI_CD = ('SA', 'P', 'PV', 'J')` (Case O 의
+- **결재 경로 카드**: `mailer.ROUTE_AGENTS_ADI_CD = ('SA', 'P', 'PV', 'Q', 'QV', 'J')` (Case O 의
   `ROUTE_AGENTS_MAP_DELETE_EDIT` 와 같은 패턴 — `mailer.route_agents_for(document)` 판정에
   분기 추가). 없으면 일반 경로 기본값으로 떨어져 R·O·E·RA 가 "예정"으로 잘못 표시된다.
 - **기타 목적과는 무관**: 요청 목적이 'ADI CD 변경'이면 기타 목적 선택 자체가 잠긴다
@@ -1737,6 +1742,7 @@ CC 적용 여부 제외, 2026-11-27)·Partial Shot·TBV/TLV(2026-11-30)**가 그
   2026-12-18부터 서버에서 `exclude_status=approved` 로 빼고 받는다, §3.1.4),
   **임시저장(draft)도 뺀** 전체. 화면의 검색·상단 탭·목적/MAP 목적/요청일/범주 컬럼 필터는 **적용하지 않는다**.
 - **필터(창 안)**: 라인(`OPTION_LINE`) · 팀(R·P·J·O·E) 체크박스, 기본 **전체 선택**. 둘을 조합한다(AND).
+  - **(2026-12-28)** 팀에 QQQ(Q=Q+QV)를 추가했다(PHPSI 다음).
   - 팀 판정은 상단 단계별 탭(`agent_*`)과 같은 `hasActiveStageStep` — 그 팀(검토자 포함, R=R+RV,
     P=P+PV, E=E+EV)의 단계가 **현재 회차에서 pending** 인 문서. 여러 팀을 고르면 OR.
   - ⚠️ **전체 선택이면 그 조건은 걸지 않는다**(`filterDocsForExport`). 라인 값이 비었거나, R·P·J·O·E
@@ -1801,7 +1807,7 @@ MySQL·운영 데이터로는 측정하지 못했다. 실제 개선 폭은 운�
 
 ### 3.2 필터 탭 (`applyClientFilter`, 클라이언트 측)
 - (2026-12-18) 탭을 바꿔도 서버에 다시 요청하지 않는다 — 이미 받은 `allDocs` 를 다시 거른다(§3.1.4).
-- 전체 / 내 차례(my) / **PM(agent_PL)** / agent별(R·P·J·O·E) / **중단/철회(pause_withdraw)** / 임시저장(draft) / 반려(rejected).
+- 전체 / 내 차례(my) / **PM(agent_PL)** / agent별(R·P·Q·J·O·E, Q=`agent_Q` 'QQQ' 는 2026-12-28) / **중단/철회(pause_withdraw)** / 임시저장(draft) / 반려(rejected).
 - ✅ **(2026-10) PM 탭(`agent_PL`)**: 1구역(PL 검토 + 영업/기술지원 합의자 SA)이 진행 중인 문서만 보여준다.
   `STAGE_AGENT_GROUPS.PL = ['PL','SA']` 라 PL·SA 중 하나라도 현재 회차 pending 이면 잡히고, 둘 다 합의하고
   R 단계로 넘어가면 빠진다. 다른 단계 탭과 같은 `hasActiveStageStep` 경로라 탭 카운트·정렬
@@ -1823,7 +1829,7 @@ MySQL·운영 데이터로는 측정하지 못했다. 실제 개선 폭은 운�
   검토자 step만 `pending`이면 `agent === 'R'` 매칭이 실패해 화면엔 분명 "RFG(R단계)"로 보이는
   문서가 `agent_R` 탭·탭 카운트에서 빠졌다(`agent_E`는 2026-08부터 검토자 지정이 필수라 사실상
   상시 발생). J/O는 대응하는 검토자 agent가 없어 원래부터 문제없음. `utils/approvalTable.ts`에
-  `STAGE_AGENT_GROUPS`(`R:[R,RV]`/`P:[P,PV]`/`J:[J]`/`O:[O]`/`E:[E,EV]`)와 이를 쓰는
+  `STAGE_AGENT_GROUPS`(`R:[R,RV]`/`P:[P,PV]`/`Q:[Q,QV]`(2026-12-28)/`J:[J]`/`O:[O]`/`E:[E,EV]`)와 이를 쓰는
   `hasActiveStageStep`/`getStagePendingEnteredAt`를 추가해, 필터·탭 카운트·단계별 필터 활성 시
   정렬(§3.2.1)이 모두 담당자·검토자를 같은 단계로 인식하도록 통일했다(`ApprovalPage.tsx`의
   `applyClientFilter`/`getTabCount`/`sortedDocs`). 테스트: `approvalTable.test.ts`
@@ -1896,6 +1902,8 @@ JOB[뱃지]           OVL[뱃지]
 MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 지정한 후결자
 ```
 
+- ✅ **(2026-12-28) QQQ(Q)는 칸을 따로 두지 않는다**(사용자 결정) — 6칸은 그대로이고 PHPSI 칸 한 줄에
+  `PHPSI[뱃지] → QQQ[뱃지]` 로 이어서 보인다(`StageCell.next`). P 가 끝나기 전 Q 는 `대기중`, Q 없이 진행하는 회차는 `해당없음`이다.
 - ✅ **(2026-09)** 칸 순서를 `GRID_SLOT_ORDER = ['RA_FIXED', 'P', 'J', 'O', 'E', 'RA_EXTRA']`로
   변경했다(1행: RFG 후결/PHPSI, 2행: JOB/OVL, 3행: MASK/추가후결자). 예전 순서는 `['P', 'RA_FIXED', 'J', 'E', 'O', 'RA_EXTRA']`(1행: PHPSI/RFG 후결, 2행: JOB/MASK, 3행: OVL/추가후결자)였다.
 - ✅ **(2026-09) 단계명이 뱃지 왼쪽**에 온다("PHPSI 대기중"). 예전에는 뱃지가 왼쪽이었다("대기중 PHPSI").
@@ -1907,7 +1915,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
   이 시점엔 해당 문서의 단계가 모두 생성돼 있다).
   - plel 없는 문서 → MASK 가 `해당없음`
   - 추가 후결자 미지정 → 추가후결자가 `해당없음`
-  - Only MAP → PHPSI·JOB·OVL·MASK 가 모두 `해당없음`(후결자만 진행)
+  - Only MAP → PHPSI·QQQ·JOB·OVL·MASK 가 모두 `해당없음`(후결자만 진행)
   - MAP 삭제 → MASK·추가후결자가 `해당없음`
 - **고정/추가 후결자 분리**는 목록 응답의 `post_approver_fixed_loginid` 로 한다
   (RA step 의 `assignee_loginid` 와 비교). 설정이 비어 있으면 전부 추가 후결자로 본다.
@@ -1983,7 +1991,7 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 
 | 액션 | 버튼 노출 조건(프론트) | 호출 API |
 |------|----------------------|----------|
-| 합의 / 반려 (R·RV·P·PV·J·O·E·EV·RA) | `canUserAgree`가 참 | `approveStep` / `rejectStep` |
+| 합의 / 반려 (R·RV·P·PV·Q·QV·J·O·E·EV·RA) | `canUserAgree`가 참 | `approveStep` / `rejectStep` |
 | **MASTER 대신 합의 / 반려 (2026-11-11)** | MASTER(투어 제외)가 [합의]/[반려] 클릭 → **'대신 합의할 팀 선택' / '대신 반려할 팀 선택' 창**. 후보 = 현재 회차 대기 단계 전부(PL·SA 포함, RV/PV/EV 는 담당자 합의 후 — `getMasterActCandidates`). 한 팀 선택(팀 이름·담당자·구역·회차) + 같은 창의 코멘트(합의 이유/반려 사유, 선택). P·E 를 고르면 창 안에서 검토자 지정(E 는 기존 검토자 없으면 필수 — 하단 검토자 UI 는 MASTER 에게 숨김). 고른 단계의 API(PL→peer, SA→sales, 그 외→step)를 `step_id` 와 함께 호출, 토스트 `{팀} ({담당자}) 대신 합의/반려했습니다`. **예전엔 첫 대기 단계 하나에 고정**돼 다른 팀을 대신하려면 앞 단계부터 처리해야 했고, 서버도 다중 PL·SA·PV·EV·RA 에서 첫 단계를 골랐다. 서버의 `step_id` 는 기존 조회 조건(현재 회차·대기·agent, 일반 사용자는 본인 담당)에 id 조건만 더하므로 권한 규칙은 그대로다. i18n `approval.master_act_*`, 테스트 `MasterActOnBehalfStepIdTest` 8건. **처리자 표시(2026-11-12)**: 대신 처리한 단계는 결재 경로 탭·메일에 **처리한 MASTER 이름**이 담당자 자리에 나온다(`acted_by`, 위 Case K '실제 처리자' 참고). 2026-11-11 의 코멘트 앞 `[MASTER … 대신 처리]` 표시는 제거 | `openMasterAct` → `handleConfirmAction`(`masterPick`) |
 | PL 합의 / 반려 / **수정 후 상신** | PL 검토 단계 + 본인 | `peerApprove` / `peerReject` / `/request`로 이동(peerSubmit) |
 | 담당자 지정 (R) | `canUserAssign`가 참 | `assignStep` |
@@ -2071,7 +2079,7 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 | 후결자 제거 (2026-07) | `remove-post-approver/` | `loginid` |
 | MASK 검토자(EV) 추가 (2026-09) | `add-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, E 담당자 합의 후 |
 | MASK 검토자(EV) 제거 (2026-09) | `remove-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, pending인 EV만, 최소 1명 유지 |
-| XXXXXX '정규' 매칭 저장 (2026-12-28) | `extra-match/` | `picks`(`{J-ayer 행 key: XXXXXX 행 key 또는 ''}` — 바꾼 행만, `''`=대상 없음) — P 최종 합의 전 TE_P 누구나, 그 뒤 MASTER 만 |
+| XXXXXX '정규' 매칭 저장 (2026-12-28) | `extra-match/` | `picks`(`{J-ayer 행 key: XXXXXX 행 key 또는 ''}` — 바꾼 행만, `''`=대상 없음) — P 최종 합의 전 TE_P·TE_Q 누구나, 그 뒤 MASTER 만 |
 | Validation System 변경 (2026-08) | `validation-system/` | `value`(`'YES'`/`'NO'`) — 상신자 본인 또는 MASTER, `under_review`/`pause` 에서만, E 단계 완료 전까지. 메일 없음(2026-09) |
 | Partial Shot 변경 (2026-09, 2026-11-30 잠금 폐지) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. O 합의 이력 잠금(2026-11-05)은 폐지. `under_review` 에서 이번 회차 **합의한 O** 가 있으면 O 를 대기중으로 되돌리고 O팀 도착 메일(`stage_arrival`), 응답 `{message, o_reset: true}`. 그 외 메일 없음 |
 | 이력 바로 등록 (MASTER 전용) | `direct-approve/` | `submitted_at`, `approved_at` — 결재선을 만들지 않고 `draft → approved` |
@@ -3166,10 +3174,10 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 | `under_review` (3구역 진입) | 자동 반려 |
 | `pause`(중단, 3구역 진입) | 자동 반려 + 확정된 중단 요청(`confirmed`)도 `cancelled` 로 닫음 |
 | 철회 확인 대기 중(`WithdrawRequest.state='requested'`) | **배지만** 표시(결재 동결). `cancel-withdraw` 가 호출되면 그 자리에서 바로 재판정해 같은 변경이 직전 주기에도 감지돼 있었다면 즉시 반려. `reject-withdraw`(철회 거부)로 풀린 경우는 다음 스케줄러 주기에 판정 |
-| 현재 회차의 P(`PV` 포함)·J·O 단계가 전부 합의(`approved`) (2026-10-02) | **배지만** 표시, 자동 반려하지 않음(상태 무관). 문서에 없는 단계는 제외하고 E/EV·R/RV·RA 는 보지 않음 |
+| 현재 회차의 P(`PV` 포함)·Q(`QV` 포함, 2026-12-28)·J·O 단계가 전부 합의(`approved`) (2026-10-02) | **배지만** 표시, 자동 반려하지 않음(상태 무관). 문서에 없는 단계는 제외하고 E/EV·R/RV·RA 는 보지 않음 |
 | `submitted` / `approved` / `rejected` / `draft` | 대상 아님 |
 
-- **3구역 진입 판정** (2026-10-04, `layer_drift.is_in_zone3`): 현재 회차에 3구역 단계(`P`/`PV`/`J`/`O`/`E`/`EV`/`RA`/`PA` — `PA` 는 2026-12-01 후결자 분리로 추가)가
+- **3구역 진입 판정** (2026-10-04, `layer_drift.is_in_zone3`): 현재 회차에 3구역 단계(`P`/`PV`/`Q`/`QV`/`J`/`O`/`E`/`EV`/`RA`/`PA` — `PA` 는 2026-12-01 후결자 분리로 추가)가
   하나라도 생성돼 있으면 진입. 문서 유형별 진입 시점 — 일반: R(+RV) 합의 후 / R 생략 재상신: PL 합의 직후 /
   ADI CD 변경: PL·SA 합의 직후(P·J, XXXXXX 만 비교).
 - **Only MAP · MAP 삭제는 변경 감지 대상이 아니다** (2026-09, `compute_document_layer_drift` 가 빈 diff 반환) —
@@ -3217,7 +3225,7 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 ### 경로
 
 ```
-일반      : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ P/PV ∥ J ∥ O ∥ E/EV ∥ RA
+일반      : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ P/PV→Q/QV ∥ J ∥ O ∥ E/EV ∥ RA
 Only MAP  : PL(+SA) ─▶ [ R(→RV) ∥ System R ] ─▶ RA
 ```
 
@@ -3509,8 +3517,8 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
 - 저장하지 않은 선택이 있으면 화면이 합의를 막는다(P·PV 모두).
 
 ### 수정 권한 (`extra_match.can_edit`)
-- P 단계가 열린 뒤 ~ P 최종 합의 전: **TE_P 누구나**(담당자가 합의한 뒤 검토자도). 고쳐도 담당자 합의는 유지된다.
-- P 최종 합의 뒤: **MASTER 만**. 반려·중단(`pause`) 문서와 철회·중단 요청 확인 대기 중인 문서는 고칠 수 없다.
+- P 단계가 열린 뒤 ~ P 최종 합의 전: **TE_P·TE_Q 누구나**(담당자가 합의한 뒤 검토자도). 고쳐도 담당자 합의는 유지된다.
+- P 최종 합의 뒤: **MASTER 만**(Q 단계가 남아 있어도 확정·잠금은 P 가 끝날 때다 — 2026-12-28 사용자 결정). 반려·중단(`pause`) 문서와 철회·중단 요청 확인 대기 중인 문서는 고칠 수 없다.
 - 이력 조회 화면은 조회 전용이다. API 는 MASTER 의 완료 문서 수정을 허용하지만 화면은 없다.
 
 ### 확정·재상신
@@ -3540,3 +3548,52 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
 4. (지정된 검토자) '정규'에서 값을 고르고 저장 전 [합의] → '저장하지 않은 매칭' 안내 → [저장] → [합의] 성공이면 정상.
 5. (P 최종 합의 뒤 TE_P) 드롭다운이 없고 '고칠 수 없습니다'가 보이면 정상. MASTER 는 드롭다운이 보인다.
 6. 반려 → 한 Layer 의 J-ayer PP 만 바꿔 재상신 → 3구역 도달: 그 Layer 만 `P 확인 필요`·`내용 변경`이고 나머지는 `P 확정`이면 정상.
+
+---
+
+## QQQ(Q) 단계 (2026-12-28)
+
+의도: `TE_P` 와 `TE_Q` 는 사실상 같은 팀이지만 **P 검증과 Q 검증의 목적이 달라** 결재 단계를 나눈다.
+
+### 규칙
+| 항목 | 규칙 |
+|---|---|
+| 순서 | `P → PV(선택) → Q → QV(선택)`. Q step 은 P 단계(담당자 + 지정된 검토자 전원)가 끝나는 합의와 **같은 트랜잭션**에서 만든다(`_create_q_stage`) |
+| 다른 단계와의 관계 | 같은 구역의 J·O·E·후결자와는 병렬. MAP 삭제는 `P→Q`·J·O 가 모두 끝나야 R 이 열리고, ADI CD 변경은 `P→Q`·J 가 끝나면 승인된다. Only MAP 은 P·Q 가 없다 |
+| 담당 | **`TE_P`·`TE_Q` 가 P·PV·Q·QV 를 모두** 처리한다. 두 역할의 다른 권한도 전부 같다(`UserProfile.P_TEAM_ROLES`). 같은 사람이 P 와 Q 를 둘 다 합의할 수 있다 |
+| 방식 | P 와 동일 — [검토중] 선점, 합의할 때 검토자(QV) 다중 지정(선택), 검토자 전원 합의(AND). 검토자 후보는 TE_P·TE_Q |
+| 기한 | **없다**(`due_date=None`). 최종 완료예정일 계산에도 넣지 않는다 |
+| 반려 | P 반려와 같다 — 즉시 `rejected`, 재상신 때 R 생략(Case T)·O 생략(Case U)도 P 반려와 같은 조건. 새 회차는 P 부터 다시 |
+| 중단·철회 | P 와 Q 는 서로 다른 단계로 각각 확인 대상이 된다 |
+| 변경 감지 자동 반려 | P·Q·J·O 가 모두 합의돼야 멈춘다(`layer_drift.PJO_AGENTS`) |
+| P 완료 기준 유지 | XXXXXX '정규' 매칭 확정·잠금, JOB·OVL 에 가는 P 완료 통보, 외부 API `p_approved` 는 모두 **P 가 끝날 때** 그대로 |
+| 화면 이름 | `QQQ`(ko/en 같음). 메일의 단계 이름은 `Q` |
+
+### Q 없이 진행하는 회차 (배포 시점에 P 가 이미 끝난 의뢰서)
+- 배포 전에 P 단계가 끝난 회차에는 Q 를 만들지 않는다. 아직 끝나지 않은 회차는 Q 를 거친다(사용자 결정).
+- 판정: **P(+PV)가 전원 합의인데 Q step 이 없으면** Q 없이 진행하는 회차다. 백엔드 `RequestDocument.is_q_skipped(round)`,
+  프론트 `isQSkippedRound`. 별도 플래그·데이터 변환은 없다(마이그레이션 `0076` 은 선택지 변경뿐).
+- 반려 후 재상신하면 새 회차부터 Q 를 거친다.
+
+### 화면
+- **목록 '현재 단계'**: 6칸 그대로, PHPSI 칸 한 줄에 `PHPSI[뱃지] → QQQ[뱃지]`.
+- **필터 탭 'QQQ'**·**엑셀 '목록 다운로드'의 팀**: PHPSI 다음에 추가. Q(또는 QV)가 진행 중인 의뢰서.
+- **상세 '결재 경로' 탭**: PHPSI 다음 행. 열리기 전 `대기중`, Q 없이 진행하는 회차·Only MAP 은 `해당없음`.
+- **권한 관리**: `TE_Q` 탭(`TE_P` 옆, 상단 이름표는 `AGENT Q팀`). '상신 받기' 토글도 TE_P 와 같이 보인다.
+- 가이드 기능 키(`feature_key`)는 추가하지 않았다(사용자 결정).
+
+### 테스트
+백엔드 `api.tests.QStageTest`, 프론트 `utils/approvalTable.test.ts`·`utils/approvalListExport.test.ts`·`components/ApprovalFlow.test.tsx`·
+`components/StageGrid.test.tsx`·`components/PagedDetailView.qStageRoute.test.tsx`·`pages/ApprovalPage.qStage.test.tsx`, 러너 그룹 Q(Q-01~Q-08).
+
+### 수동 검증 (`http://localhost:10011`)
+준비: `create_users` 로 `agent_q1~q3`(TE_Q)을 만들고, 일반 의뢰서를 상신해 PL·RFG·System R 합의까지 진행한다.
+1. [`agent_p1`] 결재 현황 → 그 의뢰서의 '현재 단계': PHPSI 칸이 한 줄로 `PHPSI 대기중 → QQQ 대기중` 이면 정상. QQQ 가 별도 칸으로 나오면 실패.
+2. [`agent_p1`] 제목 클릭 → [검토중] → 검토자 없이 [합의]: PHPSI `완료`, QQQ `대기중`. 의뢰서는 아직 검토중이어야 한다.
+3. [`agent_q1`] 상단 'QQQ' 탭에 그 의뢰서가 보인다 → 상세 → [검토중] → 검토자로 `agent_p2` 를 고르고 [합의] → 목록 이름이 검토자로 바뀌면 정상.
+4. [`agent_p2`] [합의] → QQQ `완료`. JOB·OVL·MASK·후결자까지 끝나면 `결재완료`. QQQ 가 남았는데 `결재완료`가 되면 실패.
+5. [`agent_q1`] 새 의뢰서의 **PHPSI** 를 [검토중] → [합의] 할 수 있으면 정상(역할 교차).
+6. [`agent_q1`] QQQ 를 [검토중] → [반려] → `반려됨`. 작성자가 MAP·J-ayer 를 바꾸지 않고 재상신하면 RFG 없이 PHPSI 부터 다시 시작한다.
+7. [`agent_j1`] QQQ 가 열린 의뢰서에서 QQQ 의 [검토중]·[합의] 버튼이 보이지 않아야 한다.
+8. [`master`] 권한 관리 → `TE_Q` 탭 → 사용자 추가·메일 설정('상신 받기' 포함)이 `TE_P` 탭과 같으면 정상.
+9. 배포 전에 PHPSI 가 끝난 의뢰서: QQQ 가 `해당없음`이고 나머지가 끝나면 바로 `결재완료`. 계속 검토중에 멈추면 실패.
