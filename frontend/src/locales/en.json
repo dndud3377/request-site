@@ -1591,7 +1591,7 @@
       "steps": {
         "route": {
           "title": "Approval Route",
-          "description": "The final approval route of this system. Once the product owner submits, Review (PL) and the sales/tech-support agreers (when designated) run in parallel; after RFG agrees, Route 1 (PHPSI → QQQ), Route 2 (JOB), Route 3 (OVL), Route 4 (MASK) and the post-approver all run in parallel and every one of them must agree to complete. (MASK only when plel exists; MAP-only requests stop at RFG; MAP-deletion requests run PHPSI → QQQ·RFG·JOB·OVL in parallel right after review.)"
+          "description": "The final approval route of this system. Once the product owner submits, Review (PL) and the sales/tech-support agreers (when designated) run in parallel; after RFG agrees, Route 1 (PHPSI → QQQ), Route 2 (JOB), Route 3 (OVL), Route 4 (MASK) and the post-approver all run in parallel and every one of them must agree to complete. (MASK only when plel exists; MAP-only requests stop at RFG; MAP-deletion requests run PHPSI → QQQ·JOB·OVL in parallel right after review, and RFG comes last once they all agree.)"
         },
         "request": {
           "title": "Create a Request",
