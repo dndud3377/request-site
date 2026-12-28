@@ -2793,13 +2793,13 @@ direct-approve)는 그대로다.
   두 칸의 합의가 **모두** 끝나야 **승인**(`APPROVED`)되어 상신 검사에 쓰인다. 합의자는 사유를 적어 **반려**(`REJECTED`)할 수 있다.
   | 표 | 팀 칸(team) | P 칸(p) |
   |---|---|---|
-  | J-layer | TE_J | TE_P |
-  | O-layer | TE_O | TE_P |
+  | J-layer | TE_J | TE_P·TE_Q |
+  | O-layer | TE_O | TE_P·TE_Q |
   MASTER 는 두 칸 모두 채울 수 있다(혼자 합의하면 바로 승인). 신청자가 합의자 역할이면 자기 신청에도 합의할 수 있다.
 - **권한** (`CanManageLayerSdException` — 이름은 그대로, 의미 변경):
   - 조회·신청: 로그인한 누구나.
   - 합의: 위 표의 칸 역할만(다른 칸·다른 표는 403). 이미 찬 칸·대기 아닌 신청은 400.
-  - 반려: 그 표의 합의자(J: TE_J·TE_P·MASTER / O: TE_O·TE_P·MASTER). 사유 필수, 대기 아닌 신청은 400.
+  - 반려: 그 표의 합의자(J: TE_J·TE_P·TE_Q·MASTER / O: TE_O·TE_P·TE_Q·MASTER). 사유 필수, 대기 아닌 신청은 400.
   - 삭제: 그 표의 합의자는 상태와 무관하게 삭제. 신청자 본인은 **승인 전**(대기·반려) 신청만 삭제(= 신청 취소).
 - **상신 검사**: `layer_sd_check.exception_keys()` 와 작성 화면(`layerSdExceptionsAPI.list(table, 'APPROVED')`) 모두
   **승인된 예외만** 쓴다. 막혔을 때 안내 문구는 "홈 화면의 SD-Layer 예외에서 신청하세요(J·P / O·P 합의 후 적용)"로 바뀌었다.
@@ -2870,7 +2870,7 @@ direct-approve)는 그대로다.
 바로 아래 2026-10-07 항목의 '예외 관리 화면 이동' 내용을 다음과 같이 바꾼다(이 항목이 우선).
 
 - **버튼 위치**: `🧩 SD-Layer 예외` 버튼을 `의뢰서 작성하기 / 결재 현황 보기 / 전체 가이드` 버튼 줄 **옆이 아니라 아랫줄**
-  (별도 `.hero-actions` 줄, `HomePage.tsx`)에 둔다. 보이는 역할은 그대로 `SD_EXCEPTION_ROLES`(TE_J·TE_O·TE_P·MASTER).
+  (별도 `.hero-actions` 줄, `HomePage.tsx`)에 둔다. 보이는 역할은 그대로 `SD_EXCEPTION_ROLES`(TE_J·TE_O·TE_P·TE_Q·MASTER).
 - **탭**: 모달(`LayerSdExceptionModal.tsx`)은 역할과 관계없이 **J-layer / O-layer 두 탭을 늘 보여준다.**
   props 가 `tables` → `manageableTables`(등록·삭제 가능한 표)로 바뀌었고, 목록은 J·O 둘 다 불러온다.
   처음 열리는 탭은 관리 가능한 첫 표(TE_O → O, 나머지 → J).
@@ -2878,7 +2878,7 @@ direct-approve)는 그대로다.
   |---|---|---|
   | TE_J | 관리(추가·삭제) | 조회 전용 |
   | TE_O | 조회 전용 | 관리(추가·삭제) |
-  | TE_P·MASTER | 관리 | 관리 |
+  | TE_P·TE_Q(2026-12-28)·MASTER | 관리 | 관리 |
   조회 전용 탭은 '예외 추가' 입력 표와 '등록된 예외' 행의 삭제 버튼을 숨기고 안내 문구(`request.sd_layer_exc_readonly_hint`)를 보인다.
 - **서버 변경 없음**: 목록 조회는 원래 로그인한 누구나 가능하고, 등록·삭제 권한(`CanManageLayerSdException`)은 그대로다
   (MASTER 는 이전부터 J·O 둘 다 관리 가능).
@@ -2917,7 +2917,7 @@ direct-approve)는 그대로다.
   `sd_number` 를 보여준다.
 - **예외 관리 화면 이동**: 의뢰서 작성 STEP3·STEP4 툴바의 `SD-Layer 예외` 버튼·모달을 없애고 **홈 상단 버튼 줄**
   (`의뢰 시작 / 결재 현황 / 가이드` 옆)에 `🧩 SD-Layer 예외` 버튼을 둔다 — 관리 권한 역할(`SD_EXCEPTION_ROLES`)에게만 보인다.
-  모달(`components/LayerSdExceptionModal.tsx`)은 관리 가능한 표만 탭으로 보여준다(TE_J: J, TE_O: O, TE_P·MASTER: J·O 탭).
+  모달(`components/LayerSdExceptionModal.tsx`)은 관리 가능한 표만 탭으로 보여준다(TE_J: J, TE_O: O, TE_P·TE_Q·MASTER: J·O 탭).
   문서 맥락이 없으므로 '이 문서의 불일치 행' 영역은 없앴다. 작성 화면은 검증용 예외 목록 로드만 유지한다.
 - **엑셀 붙여넣기 + 일괄 등록**: 등록 입력이 여러 행 표(Process ID·SP·SD·Layer)가 됐다. 비고(tbvtlv) 좌표 표
   (`Step3.tsx` `handleTbvtlvCoordPaste`)와 같은 방식으로, 엑셀에서 복사한 여러 칸·여러 행을 아무 칸에 붙여넣으면
@@ -2952,7 +2952,7 @@ direct-approve)는 그대로다.
 - **요청**: J-layer/O-layer 행의 `col_sd`(SD)에서 맨 앞 숫자(예: `1000.123 월평동 지점` → `1000.123`)가
   같은 행의 `layerid`(Layer)와 다르면 상신이 안 되게 한다. 다만 무조건 막을 수는 없으므로 **예외**를
   등록해 통과시킬 수 있고, 예외는 J·P·O 팀이 관리한다 — J-layer 예외는 TE_J, O-layer 예외는 TE_O,
-  **TE_P 는 J·O 둘 다** (MASTER 도 둘 다, 기존 `LayerFilterSet` 권한과 같은 관례).
+  **TE_P·TE_Q 는 J·O 둘 다** (MASTER 도 둘 다, 기존 `LayerFilterSet` 권한과 같은 관례).
 - **비교 규칙** (프론트 `helpers.ts` `extractSdNumber`/`findLayerSdMismatches` ↔ 백엔드 `layer_sd_check.py`
   — **두 구현은 같은 규칙이어야 한다**):
   - SD 값 앞 공백을 무시하고 **맨 앞에서 시작하는** `\d+(\.\d+)*` 를 "SD 첫 숫자"로 본다.
@@ -2973,7 +2973,7 @@ direct-approve)는 그대로다.
 - **데이터**: 신규 모델 `LayerSdException`(`table`, `process_id`, `sp`, `sd_number`, `layerid`, `created_by`,
   `created_by_name`, `created_at`, 4개 값+table 유니크). 마이그레이션 `0052_layersdexception.py`.
 - **API**: `GET /api/layer-sd-exceptions/?table=J|O`(**로그인한 누구나 조회** — 요청자의 화면 검증이 같은 목록을 쓴다),
-  `POST`(등록 — J: TE_J·TE_P·MASTER, O: TE_O·TE_P·MASTER, 그 외 403), `DELETE /{id}/`(같은 권한). 수정(PATCH/PUT)은
+  `POST`(등록 — J: TE_J·TE_P·TE_Q·MASTER, O: TE_O·TE_P·TE_Q·MASTER, 그 외 403), `DELETE /{id}/`(같은 권한). 수정(PATCH/PUT)은
   없다(삭제 후 재등록). 중복 등록·숫자 형식이 아닌 `sd_number`·빈 `layerid` 는 400. 권한 클래스 `CanManageLayerSdException`.
 - **UI**: STEP3(J-layer)·STEP4(O-layer) 표 툴바(`+ 필터` 왼쪽)에 `SD-Layer 예외` 버튼 — **관리 권한이 있는 역할에게만** 보인다
   (`SD_EXCEPTION_ROLES`, 백엔드와 같은 값). 모달(`LayerSdExceptionModal.tsx`)에는 ① 이 문서의 불일치 행(`예외 등록` 한 번 클릭)
@@ -4308,7 +4308,7 @@ direct-approve)는 그대로다.
   경로의 판정이 `O` 존재를 전제해 그대로 두면 P·J가 다 끝나도 `under_review`에 멈춘다. E(MASK)·
   후결자(RA)는 별도 예외 처리 없이도 만들어지지 않는다(Jayer가 비어 있어 `has_ppid_plel()`이
   자연히 False, `other_purpose`가 비어 있어 `requires_post_approver()`도 자연히 False). 메일
-  '결재 경로' 카드용 `mailer.ROUTE_AGENTS_ADI_CD = ('SA','P','PV','J')`도 추가했다 — 없으면
+  '결재 경로' 카드용 `mailer.ROUTE_AGENTS_ADI_CD = ('SA','P','PV','Q','QV','J')`도 추가했다 — 없으면
   `route_agents_for()`가 일반 경로 기본값으로 떨어져 R·O·E·RA가 "예정"으로 잘못 표시된다.
   상세: `docs/APPROVAL.md` Case Q.
 - **상세보기**(`PagedDetailView.tsx`): `isAdiCdChange`(`detail.request_purpose` 기준) 파생값
@@ -7523,7 +7523,7 @@ O"/"초기화"가 걸러낼 대상이 하나도 남지 않는 자기모순이 �
 
 - **요청**: P·J·O 가 합의를 완료한 요청서는 마스터 DB 변경이 감지돼도 자동 반려하지 않고 '변경 감지'
   배지만 띄운다.
-- **규칙** (`layer_drift.is_pjo_agreed`): **현재 회차(최신 `round`)** 의 `P`·`PV`·`J`·`O` 단계가 **하나
+- **규칙** (`layer_drift.is_pjo_agreed`): **현재 회차(최신 `round`)** 의 `P`·`PV`·`Q`·`QV`(2026-12-28)·`J`·`O` 단계가 **하나
   이상 있고 전부 `approved`** 이면 합의 완료다. 문서에 없는 단계(예: ADI CD 변경의 O)는 비교에서 빠지고,
   `E`/`EV`/`R`/`RV`/`RA`/`PL`/`SA` 는 보지 않는다. 변경이 어느 레이어(J/O/XXXXXX)인지와 무관하게 같은
   기준을 쓴다. 이전 회차의 합의는 무시한다.
@@ -7588,13 +7588,13 @@ O"/"초기화"가 걸러낼 대상이 하나도 남지 않는 자기모순이 �
 - **요청**: 변경 감지로 인한 자동 반려는 3구역에서만 진행한다. 1구역·2구역에서는 '변경 감지' 배지만 뜨고,
   3구역에 들어가면 자동 반려된다.
 - **판정 — `layer_drift.is_in_zone3`**: **현재 회차(최신 `round`)** 에 3구역 단계(`ZONE3_AGENTS` =
-  `P`/`PV`/`J`/`O`/`E`/`EV`/`RA`)가 하나라도 생성돼 있으면 3구역 진입. 결재 단계는 구역이 열릴 때 생성되므로
+  `P`/`PV`/`Q`/`QV`/`J`/`O`/`E`/`EV`/`RA`)가 하나라도 생성돼 있으면 3구역 진입. 결재 단계는 구역이 열릴 때 생성되므로
   (`views._open_stage_after_pl` 등) 존재 여부로 판정한다. 'MAP 삭제'의 R/RV 는 3구역 소속이지만 P·J·O 와 함께
   열리므로 목록에 넣지 않아도 결과가 같다(일반 경로의 R/RV 는 2구역이라 넣으면 안 된다).
 
   | 문서 유형 | 1·2구역(배지만) | 3구역 진입 시점(자동 반려 대상) |
   |---|---|---|
-  | 일반 | PL·SA 검토 / R·RV 결재 중 | R(+RV) 합의 → P/PV·J·O·E/EV·RA 생성 |
+  | 일반 | PL·SA 검토 / R·RV 결재 중 | R(+RV) 합의 → P/PV·J·O·E/EV·RA 생성(Q 는 P 완료 후, 2026-12-28) |
   | 일반(R 생략 재상신) | PL·SA 검토 중 | PL 전원 합의 직후 |
   | ADI CD 변경 (XXXXXX 만 비교) | PL·SA 검토 중 | PL·SA 합의 → P·J 병렬 생성 |
   | Only MAP · MAP 삭제 | **변경 감지 대상 아님** — 모든 구역에서 배지·자동 반려 없음 | — |
