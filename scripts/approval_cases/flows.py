@@ -294,6 +294,16 @@ def complete_p(ctx, doc_id, reviewers=()):
         approve_step(ctx.actor('TE_P', i + 1), doc_id, 'PV')
 
 
+# claude 수정 (2026-12-28): Q 단계 추가 — P(+PV)가 끝나야 열린다
+def complete_q(ctx, doc_id, reviewers=()):
+    ctx.need(TE_Q=1)
+    claim_step(ctx.actor('TE_Q', 0), doc_id, 'Q')
+    approve_step(ctx.actor('TE_Q', 0), doc_id, 'Q',
+                 reviewer_loginids=[r['loginid'] for r in reviewers])
+    for i, _ in enumerate(reviewers):
+        approve_step(ctx.actor('TE_Q', i + 1), doc_id, 'QV')
+
+
 def complete_j(ctx, doc_id):
     claim_step(ctx.actor('TE_J', 0), doc_id, 'J')
     approve_step(ctx.actor('TE_J', 0), doc_id, 'J')
