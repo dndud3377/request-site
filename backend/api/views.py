@@ -305,12 +305,20 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     # 프론트의 canUserAgree / canUserAssign 은 UI 가드일 뿐이라 API 직접 호출 시
     # 우회되던 문제(APPROVAL.md §6-1)를 막기 위해 서버에서도 동일 규칙을 강제한다.
 
-    # 역할 → 담당 agent 매핑 (프론트 ROLE_TO_AGENT 와 동일)
-    _ROLE_TO_AGENT = {'TE_R': 'R', 'TE_P': 'P', 'TE_J': 'J', 'TE_O': 'O', 'TE_E': 'E'}
-    # 구역별 '팀'을 대표하는 agent(reviewer 변형 RV/PV/EV는 같은 팀이라 대표에서 제외).
+    # claude 수정 (2026-12-28): 역할 1개 → agent 여러 개로 변경 — TE_P·TE_Q 는 둘 다 P·Q 단계를 모두 처리한다(사용자 결정)
+    # 역할 → 담당 agent 목록 (프론트 ROLE_TO_AGENTS 와 동일)
+    _ROLE_TO_AGENTS = {
+        'TE_R': ('R',), 'TE_P': ('P', 'Q'), 'TE_Q': ('P', 'Q'), 'TE_J': ('J',), 'TE_O': ('O',), 'TE_E': ('E',),
+    }
+    # 구역별 '팀'을 대표하는 agent(reviewer 변형 RV/PV/QV/EV는 같은 팀이라 대표에서 제외).
     # 철회 시 "이전 회차 도달 구역" 확인 대상을 이 agent 단위로 묶는다(Case J 2026-09).
-    # claude 수정 (2026-12-01): 후결자 분리 — R 후결자(RA)와 제품 후결자(PA)를 서로 다른 팀으로 본다
-    _ZONE_MAIN_AGENTS = ('R', 'P', 'J', 'O', 'E', 'RA', 'PA')
+    # claude 수정 (2026-12-28): Q 추가 — 같은 P팀이라도 P 검증과 Q 검증은 목적이 달라 각각 확인받는다
+    _ZONE_MAIN_AGENTS = ('R', 'P', 'Q', 'J', 'O', 'E', 'RA', 'PA')
+
+    @classmethod
+    def _role_handles_agent(cls, role, agent):
+        """역할이 그 단계(agent)의 담당 팀인가."""
+        return agent in cls._ROLE_TO_AGENTS.get(role, ())
 
     def _blocked_progress_response(self, document):
         """결재를 진행할 수 없는 문서 상태면 400 Response, 진행 가능하면 None 을 반환한다.
@@ -351,19 +359,25 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return None
 
     # 검토중(claim) 방식으로 전환된 단계 — 담당자 지정 대신 담당 역할 누구나 스스로 선점한다.
-    _CLAIM_AGENTS = ('J', 'O', 'E', 'P')
+    # claude 수정 (2026-12-28): Q 단계 추가(P 와 같은 검토중 방식)
+    _CLAIM_AGENTS = ('J', 'O', 'E', 'P', 'Q')
 
-    # P/E 단계의 검토자 agent 코드 (담당자가 검토중 선점 후 지정, 다중 가능)
-    _REVIEW_AGENT_OF = {'P': 'PV', 'E': 'EV'}
+    # claude 수정 (2026-12-28): Q 검토자(QV) 추가, P·Q 검토자는 TE_P·TE_Q 누구나 지정 가능
+    # P/Q/E 단계의 검토자 agent 코드 (담당자가 검토중 선점 후 지정, 다중 가능)
+    _REVIEW_AGENT_OF = {'P': 'PV', 'Q': 'QV', 'E': 'EV'}
+    # 검토자 agent → 담당자 agent
+    _MAIN_AGENT_OF_REVIEWER = {'PV': 'P', 'QV': 'Q', 'EV': 'E'}
     # 검토자 agent → 지정 가능한 팀 역할
-    _REVIEW_TEAM_ROLE = {'PV': 'TE_P', 'EV': 'TE_E'}
+    _REVIEW_TEAM_ROLES = {'PV': User.P_TEAM_ROLES, 'QV': User.P_TEAM_ROLES, 'EV': ('TE_E',)}
+    # 지정된 담당자 본인의 단계만 처리하는 agent — 같은 agent 단계가 여러 개일 수 있다
+    _ASSIGNEE_ONLY_AGENTS = ('RA', 'PA', 'PV', 'QV', 'EV')
 
     def _can_act_on_step(self, user, step):
         """합의/반려 인가 (canUserAgree 동일).
 
         - MASTER: 항상 허용
-        - J/O/E/P(검토중): 누군가 검토중으로 선점(assignee 존재)하면 같은 팀(역할↔agent) 누구나 합의/반려
-        - 그 외(PL/R/RV/PV/EV/RA/PA): 해당 step 의 assignee 본인만 (지정으로 배정됨)
+        - J/O/E/P/Q(검토중): 누군가 검토중으로 선점(assignee 존재)하면 같은 팀(역할↔agent) 누구나 합의/반려
+        - 그 외(PL/R/RV/PV/QV/EV/RA/PA): 해당 step 의 assignee 본인만 (지정으로 배정됨)
         """
         role = getattr(user, 'role', '')
         if role == 'MASTER':
@@ -372,7 +386,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             # 아직 검토중 선점 전이면 불가(먼저 검토중 필요), 선점 후엔 같은 팀 누구나
             if not step.assignee_id:
                 return False
-            return self._ROLE_TO_AGENT.get(role) == step.agent
+            return self._role_handles_agent(role, step.agent)
         caller_loginid = getattr(user, 'loginid', '')
         return bool(caller_loginid and step.assignee and step.assignee.loginid == caller_loginid)
 
@@ -380,7 +394,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """담당자 지정(지정하기) 인가 (canUserAssign 동일 + MASTER 허용).
 
         - MASTER: 항상 허용
-        - PL 단계 / J·O·E·P(검토중 방식): 지정하기 개념 없음 → 불가
+        - PL 단계 / J·O·E·P·Q(검토중 방식): 지정하기 개념 없음 → 불가
         - R: 같은 팀(역할↔agent 일치) + 아직 미지정일 때만
         """
         role = getattr(user, 'role', '')
@@ -389,7 +403,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if step.agent == 'PL' or step.agent in self._CLAIM_AGENTS:
             return False
         return (
-            self._ROLE_TO_AGENT.get(role) == step.agent
+            self._role_handles_agent(role, step.agent)
             and not step.assignee_id
         )
 
@@ -397,8 +411,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """검토중(claim) 인가.
 
         - MASTER: claim 불필요(바로 합의 가능)하나 편의상 허용
-        - J/O/E/P: 같은 팀(역할↔agent 일치) + pending + 아직 미배정일 때만
-        - 그 외 단계(PL/R/RV/PV/EV/RA/PA): 검토중 방식 아님 → 불가
+        - J/O/E/P/Q: 같은 팀(역할↔agent 일치) + pending + 아직 미배정일 때만
+        - 그 외 단계(PL/R/RV/PV/QV/EV/RA/PA): 검토중 방식 아님 → 불가
         """
         if step.agent not in self._CLAIM_AGENTS:
             return False
@@ -407,7 +421,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         role = getattr(user, 'role', '')
         if role == 'MASTER':
             return True
-        return self._ROLE_TO_AGENT.get(role) == step.agent
+        return self._role_handles_agent(role, step.agent)
 
     def _can_unclaim_step(self, user, step):
         """검토중(claim) 취소 인가.
@@ -441,7 +455,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """중단 요청 '확인' 인가.
 
         - MASTER: 항상 허용
-        - 담당자(assignee)가 있는 단계: 그 담당자 본인만 (PL·R·지정된 PV/EV/RA/PA·검토중 선점된 J/O/E/P)
+        - 담당자(assignee)가 있는 단계: 그 담당자 본인만 (PL·R·지정된 PV/QV/EV/RA/PA·검토중 선점된 J/O/E/P/Q)
         - 담당자 미배정 단계: 같은 팀(역할↔agent 일치) 누구나
         """
         role = getattr(user, 'role', '')
@@ -452,7 +466,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             return False
         if step.assignee_id:
             return bool(step.assignee and step.assignee.loginid == caller_loginid)
-        return self._ROLE_TO_AGENT.get(role) == step.agent
+        return self._role_handles_agent(role, step.agent)
 
     def _active_pause_request(self, document):
         """문서의 활성(요청/확정) 중단 요청. 없으면 None."""
@@ -503,7 +517,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         - `step_id` 가 오면 그 단계를 확인한다(MASTER 가 '어느 팀 대신 확인할지' 고르는 경로).
           확인 대상이 아니거나 이미 확인됐으면 400, 확인 권한이 없으면 403.
         - `step_id` 없이 `agent` 만 오면 그 agent 의 미확인 대상 단계 중 확인할 수 있는 첫 단계.
-          이미 확인한 단계를 빼지 않으면 같은 agent 단계가 여럿(다중 PL·PV·EV·RA)일 때 같은
+          이미 확인한 단계를 빼지 않으면 같은 agent 단계가 여럿(다중 PL·PV·QV·EV·RA)일 때 같은
           단계만 반복 확인돼 확정되지 않는다(2026-11 버그).
         """
         confirmed = set(confirmed_ids or [])
@@ -943,7 +957,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
           **항상 R을 다시 거친다**(생략 대상 아님) — R 이 아직 이 내용을 승인한
           적이 없거나(R 반려), 최종 관문인 고정후결자가 반려했으므로 전체를 다시 확인해야 한다.
         - `PL`/`SA` 반려는 애초에 R을 만들기 전이라 생략 대상이 아니다(항상 정상 생성됨).
-        - `P`/`J`/`O`/`E`, 또는 `PA`(제품 후결자) 반려는 R 이 이미 그 내용을
+        - `P`/`Q`/`J`/`O`/`E`, 또는 `PA`(제품 후결자) 반려는 R 이 이미 그 내용을
           승인한 뒤라 — MAP 정보(`MAP_INFO_REVIEWED_FIELDS` — CC 적용 여부 제외)·Jayer 정보(`jayerRows`)·의뢰 상세
           line~process_id 구간(`DETAIL_LINE_TO_PROCESS_ID_FIELDS`)이 반려 시점과 지금
           재상신하려는 내용 사이에 **하나도 바뀌지 않았을 때만** R을 생략한다.
@@ -960,7 +974,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         agent = rejection.rejected_agent
         if agent in ('R', 'RA'):
             return False
-        if agent not in ('P', 'J', 'O', 'E', 'PA'):
+        # claude 수정 (2026-12-28): Q 반려는 P 반려와 같게 본다
+        if agent not in ('P', 'Q', 'J', 'O', 'E', 'PA'):
             # PL/SA 등 R 이전 단계 반려는 생략 대상이 아니다.
             return False
 
@@ -1395,7 +1410,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         (2026-11-23) 중단 요청은 더 이상 이 함수를 쓰지 않는다 — 중단은 담당자가 있는 단계만 본다(`request_pause`).
 
-        - 담당자가 있는 단계(검토중 P·J·O·E, 지정된 R, PL·SA, 검토자 RV·PV·EV)는 관여한 것으로 보고 포함한다.
+        - 담당자가 있는 단계(검토중 P·Q·J·O·E, 지정된 R, PL·SA, 검토자 RV·PV·QV·EV)는 관여한 것으로 보고 포함한다.
         - 후결자(R 후결자 RA·제품 후결자 PA)는 항상 포함한다(2026-11-22 사용자 결정 — 자동 지정이어도 확인 대상).
         - 담당자 없는 대기중 단계는 한 번도 관여하지 않았으므로 뺀다. 단 같은 팀(agent)이 **이전 회차**에서
           검토중·합의·반려한 적이 있으면 관여한 팀으로 보고 포함한다(지금 그 팀 누구나 확인 — `_can_confirm_pause`).
@@ -1421,9 +1436,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """진행 중 문서 철회 시 확인을 받아야 하는 단계 목록 — 이 문서에 한 번이라도 관여한 팀 전부.
 
         - 지금 진행 중인 단계: `_involved_pending_steps`(검토중·지정·RA, 이전 회차에 관여한 대기 팀) — 그 단계의
-          담당자(없으면 그 팀 누구나)가 확인한다. 검토자(RV·PV·EV)도 진행 중이면 여기 포함된다.
+          담당자(없으면 그 팀 누구나)가 확인한다. 검토자(RV·PV·QV·EV)도 진행 중이면 여기 포함된다.
         - 1구역(PL·SA): **최신 회차**에 지정된 PL·SA 단계 전부(이미 합의한 PL 포함, 반려 문서 철회와 같은 기준).
-        - 2·3구역(R·P·J·O·E·RA): 어느 회차든 한 번이라도 관여한 팀(`_extra_zone_target_steps`, 지금 구역보다 앞
+        - 2·3구역(R·P·Q·J·O·E·RA): 어느 회차든 한 번이라도 관여한 팀(`_extra_zone_target_steps`, 지금 구역보다 앞
           구역·같은 구역 포함). 이미 진행 중 단계로 들어간 팀(검토자는 소속 팀으로 환산)은 중복으로 넣지 않는다.
         - 아무도 잡지 않은 대기중 팀(어느 회차에서도 관여 안 함)과 System R 은 제외한다.
 
@@ -1452,7 +1467,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         - 1구역(PL·SA): 최신 회차의 단계 전부(담당자가 지정돼 있으면 관여로 본다 — 다중 PL 중
           아직 결정하지 않은 PL 도 포함, 2026-11 결정). 담당자 없는 대기 단계만 뺀다.
-        - 2·3구역(R·P·J·O·E·RA): `_extra_zone_target_steps` 와 같은 규칙 — 팀마다 관여했던 단계 중
+        - 2·3구역(R·P·Q·J·O·E·RA): `_extra_zone_target_steps` 와 같은 규칙 — 팀마다 관여했던 단계 중
           가장 최근 회차 1건을 대표로, 어느 회차에서도 관여하지 않은 팀만 제외(2026-11-22). 반려 문서에는
           '현재 구역'이 없으므로 1구역(인덱스 0)보다 깊은 구역 전부가 대상이다.
         """
@@ -1468,7 +1483,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     def _can_confirm_extra_zone(self, user, step):
         """'이전 회차 도달 구역' 철회 확인 인가 — 그 회차의 담당자 개인이 아니라 '지금 그 팀'.
 
-        MASTER는 항상. 팀 역할(_ROLE_TO_AGENT)이 있는 agent(R/P/J/O/E)는 같은 팀 누구나
+        MASTER는 항상. 팀 역할(_ROLE_TO_AGENTS)이 있는 agent(R/P/Q/J/O/E)는 같은 팀 누구나
         확인할 수 있다(이전에 그 단계를 처리했던 사람일 필요 없음). 후결자는 역할로 묶이는 팀이
         없으므로 그 대신 이 문서의 현재 후결자로 판정한다 — R 후결자(RA)는 고정 후결자 본인
         (`mailer.fixed_post_approver_users`), 제품 후결자(PA)는 이 문서의 현재 제품 후결자 전원
@@ -1477,7 +1492,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         role = getattr(user, 'role', '')
         if role == 'MASTER':
             return True
-        if self._ROLE_TO_AGENT.get(role) == step.agent:
+        if self._role_handles_agent(role, step.agent):
             return True
         caller_loginid = getattr(user, 'loginid', '')
         if not caller_loginid:
@@ -1811,7 +1826,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         comment = request.data.get('comment', '')
 
         # claude 수정 (2026-11-13): System R(RS) 추가 — 담당자가 없어 _can_act_on_step 상 MASTER 만 수동 합의할 수 있다
-        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
+        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # 동시 합의 lost-update 방지: 문서 행을 잠가 같은 문서의 상태전이를 직렬화한다.
@@ -1826,8 +1841,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         max_round = self._max_round(document)
 
         # 잠근 뒤 최신 커밋본을 읽기 위해 locking read 사용
-        # 후결자(RA·PA)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
-        # J/O/E/P(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 합의(인가는 _can_act_on_step).
+        # 후결자(RA·PA)/PV/QV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
+        # J/O/E/P/Q(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 합의(인가는 _can_act_on_step).
         # claude 수정 (2026-11-11): step_id 로 처리할 단계를 지정(MASTER 가 대신할 팀 선택). 없으면 기존과 동일
         step_id, err = self._step_id_param(request)
         if err:
@@ -1835,7 +1850,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         qs = ApprovalStep.objects.select_for_update().filter(
             document=document, agent=agent, action='pending', round=max_round
         )
-        if agent in ('RA', 'PA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
+        if agent in self._ASSIGNEE_ONLY_AGENTS and getattr(request.user, 'role', '') != 'MASTER':
             qs = qs.filter(assignee__loginid=getattr(request.user, 'loginid', ''))
         if step_id is not None:
             qs = qs.filter(id=step_id)
@@ -1852,9 +1867,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             if not r_step or r_step.action != 'approved':
                 return Response({'error': '담당자 합의가 먼저 필요합니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # PV/EV(검토자)는 담당자(P/E) 합의 후에만 처리 가능(순차 진행)
-        if agent in ('PV', 'EV'):
-            main_agent = 'P' if agent == 'PV' else 'E'
+        # claude 수정 (2026-12-28): Q 검토자(QV) 추가
+        # PV/QV/EV(검토자)는 담당자(P/Q/E) 합의 후에만 처리 가능(순차 진행)
+        main_agent = self._MAIN_AGENT_OF_REVIEWER.get(agent)
+        if main_agent:
             main_step = ApprovalStep.objects.filter(document=document, agent=main_agent, round=max_round).first()
             if not main_step or main_step.action != 'approved':
                 return Response({'error': '담당자 합의가 먼저 필요합니다.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -1898,13 +1914,13 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-        # P/E 담당자 합의 시 함께 지정된 검토자(PV/EV) 생성 — 별도 지정 API 없이
+        # P/Q/E 담당자 합의 시 함께 지정된 검토자(PV/QV/EV) 생성 — 별도 지정 API 없이
         # 이 합의 요청 한 번으로 담당자 합의 + 검토자 지정이 함께 처리된다.
         # 검증은 담당자 단계를 승인 저장하기 전에 마쳐(문제가 있으면 아무 것도 만들지 않음),
         # 실제 생성(+검토자 메일 발송)은 담당자 승인 저장 이후에 한다 — 그래야 검토자에게 가는
         # 메일의 결재 경로 카드가 담당자 상태를 '검토중'이 아닌 '합의'로 정확히 읽는다.
         reviewer_users = []
-        if agent in ('P', 'E'):
+        if agent in self._REVIEW_AGENT_OF:
             review_loginids = request.data.get('reviewer_loginids')
             if review_loginids:
                 caller_loginid = getattr(request.user, 'loginid', '')
@@ -1954,8 +1970,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         # 나머지를 자동 'skip' 처리하던 동작을 없앴다. 남은 검토자는 pending 상태로 남아
         # 각자 직접 합의해야 한다. 'skip' 값 자체는 그 이전(OR 시절) 문서의 이력으로만 남는다.
 
-        # 'MAP 삭제' 은 2구역(P·J·O)이 모두 병렬로 합의된 뒤에야 3구역(R)이 열리고, R 합의로
-        # 최종 승인된다. R/RV 합의는 곧바로 최종 판정으로, 그 외(P/PV/J/O) 합의는 2구역 완료
+        # claude 수정 (2026-12-28): P 단계(담당자+검토자)가 끝나면 Q 단계를 연다 — 아래 최종 판정·통보 메일보다 먼저 만들어야
+        # 'Q 도입 전 회차'(is_q_skipped)로 잘못 읽히지 않는다. 도착 메일은 P 완료 통보 뒤에 보낸다.
+        q_step = self._create_q_stage(document, current_round) if finishes_p_stage else None
+
+        # 'MAP 삭제' 은 2구역(P→Q·J·O)이 모두 병렬로 합의된 뒤에야 3구역(R)이 열리고, R 합의로
+        # 최종 승인된다. R/RV 합의는 곧바로 최종 판정으로, 그 외(P/PV/Q/QV/J/O) 합의는 2구역 완료
         # 여부만 확인해 R 단계 생성으로 이어진다.
         if document.is_map_delete_edit():
             if agent in ('R', 'RV'):
@@ -1968,10 +1988,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                         mailer.enqueue_stage_arrival(document, 'RV', rv_step, recipient_name=rv_step.assignee_name)
                 new_status = 'approved' if self._is_r_zone_complete(document, current_round) else 'under_review'
             else:
-                # P/PV/J/O — 2구역 단계. R은 아직 존재하지 않으므로 승인 판정은 대상이 아니다.
+                # P/PV/Q/QV/J/O — 2구역 단계. R은 아직 존재하지 않으므로 승인 판정은 대상이 아니다.
                 if agent == 'P' and self._stage_reviewers_complete(document, 'P', current_round):
                     # J 는 이미 병렬로 존재하므로 생성하지 않고, 완료 통보만 일반 경로와 동일하게 보낸다.
                     mailer.enqueue_notify_p_completed(document)
+                if q_step:
+                    mailer.enqueue_stage_arrival(document, 'Q', q_step)
                 if self._map_delete_edit_zone2_complete(document, current_round):
                     self._create_map_delete_edit_r_stage(document, current_round)
                 new_status = 'under_review'
@@ -1992,7 +2014,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             # 검토자·System R 합의 → 2구역(R·RV·RS)이 모두 끝났으면 병렬 단계로 전환
             new_status = self._advance_if_r_zone_complete(document, step, current_round)
 
-        elif agent in ('P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
+        elif agent in ('P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             # (2026-08) J 가 P 뒤 순차 단계에서 병렬 단계로 분리되면서 P 도 마지막 합의자가 될 수
             # 있게 됐다. 그래서 P/PV 합의도 이 최종 판정 분기를 타야 한다 — 예전처럼 P 를 판정에서
             # 제외하면 P 가 마지막일 때 아무도 판정을 돌리지 않아 문서가 under_review 에 영구 정지한다.
@@ -2000,9 +2022,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 # P 담당자 + 지정된 검토자(PV) 전원 합의가 끝나면 완료 통보만 보낸다.
                 # (J 는 R 합의 시점에 이미 병렬로 생성돼 있어 여기서 만들지 않는다)
                 self._notify_after_p_review(document, current_round)
+                if q_step:
+                    mailer.enqueue_stage_arrival(document, 'Q', q_step)
 
-            # P + J + O + [E, 검토자(EV) 포함] + 후결자(R 후결자 RA·제품 후결자 PA) 모두 합의 시 최종 승인.
-            # (Only MAP 은 P/O/E/J 없이 후결자만 종단 경로)
+            # P + Q + J + O + [E, 검토자(EV) 포함] + 후결자(R 후결자 RA·제품 후결자 PA) 모두 합의 시 최종 승인.
+            # (Only MAP 은 P/Q/O/E/J 없이 후결자만 종단 경로)
             j_steps = list(ApprovalStep.objects.select_for_update().filter(document=document, agent='J', round=current_round))
             o_step = ApprovalStep.objects.select_for_update().filter(document=document, agent='O', round=current_round).order_by('-id').first()
             e_exists = ApprovalStep.objects.select_for_update().filter(document=document, agent='E', round=current_round).exists()
@@ -2018,7 +2042,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 # Only MAP: 후결자(RA·PA)만 종단 경로 — 전원 합의 시 최종 승인
                 all_approved = len(ra_steps) > 0 and ra_ok
             elif document.is_adi_cd_change():
-                # ADI CD 변경: R·O 없이 P·J 만 종단 경로 — 둘 다 합의 시 최종 승인.
+                # ADI CD 변경: R·O 없이 P·Q·J 만 종단 경로 — 모두 합의 시 최종 승인.
                 # (E·RA 는 애초에 생성되지 않으므로 e_exists/ra_steps 는 항상 비어 있어 무시해도 된다)
                 all_approved = self._adi_cd_all_approved(document, current_round)
             else:
@@ -2040,9 +2064,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 # J 분리 전에는 "J 가 존재한다 = P 가 끝났다" 였기에 판정에서 생략했지만,
                 # 이제 J 는 P 와 무관하게 R 합의 시점부터 존재하므로 명시적으로 확인해야 한다.
                 p_ok = self._stage_reviewers_complete(document, 'P', current_round)
+                # claude 수정 (2026-12-28): Q(+QV)도 끝나야 최종 승인(Q 도입 전에 P 가 끝난 회차는 Q 없이 완료)
+                q_ok = self._q_stage_complete(document, current_round)
                 # E: 담당자 합의 + 지정된 검토자(EV) 전원 합의까지 끝나야 완료
                 e_ok = (not e_exists) or self._stage_reviewers_complete(document, 'E', current_round)
-                all_approved = p_ok and j_approved and o_approved and e_ok and ra_ok
+                all_approved = p_ok and q_ok and j_approved and o_approved and e_ok and ra_ok
 
                 # (2026-09) 2구역 R(+RV) + 3구역 J·O 가 모두 합의를 마치면 P 팀에게
                 # 참고용 완료 통보를 보낸다(결재 권한과 무관, all_approved 판정과는 별개).
@@ -2083,7 +2109,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         comment = request.data.get('comment', '')
 
         # claude 수정 (2026-11-13): System R(RS) 추가 — 담당자가 없어 _can_act_on_step 상 MASTER 만 수동 반려할 수 있다
-        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
+        if agent not in ('R', 'RV', 'RS', 'P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV', 'RA', 'PA'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         # 문서 행을 잠가 합의(approve_step)와 반려가 동시에 같은 문서를 전이시키는 경쟁을 직렬화한다.
@@ -2095,8 +2121,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         max_round = self._max_round(document)
 
-        # 후결자(RA·PA)/PV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
-        # J/O/E/P(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 반려(인가는 _can_act_on_step).
+        # 후결자(RA·PA)/PV/QV/EV(검토자) 다중 담당자: 호출자의 assignee 단계만 조회.
+        # J/O/E/P/Q(검토중)는 회차당 단일 단계이므로 assignee 필터 없이 조회 → 같은 팀 누구나 반려(인가는 _can_act_on_step).
         # claude 수정 (2026-11-11): step_id 로 처리할 단계를 지정(MASTER 가 대신할 팀 선택). 없으면 기존과 동일
         step_id, err = self._step_id_param(request)
         if err:
@@ -2104,7 +2130,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         qs = ApprovalStep.objects.select_for_update().filter(
             document=document, agent=agent, action='pending', round=max_round
         )
-        if agent in ('RA', 'PA', 'PV', 'EV') and getattr(request.user, 'role', '') != 'MASTER':
+        if agent in self._ASSIGNEE_ONLY_AGENTS and getattr(request.user, 'role', '') != 'MASTER':
             qs = qs.filter(assignee__loginid=getattr(request.user, 'loginid', ''))
         if step_id is not None:
             qs = qs.filter(id=step_id)
@@ -2151,7 +2177,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         # agent 화이트리스트: 'PL' 등으로 지정 PL 단계를 덮어써 change_route 권한검증을
         # 우회하는 것을 차단한다(PL 지정 변경은 change_route 전용).
-        if agent not in ('R', 'P', 'J', 'O', 'E'):
+        if agent not in ('R', 'P', 'Q', 'J', 'O', 'E'):
             return Response({'error': '유효하지 않은 에이전트입니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
         blocked = self._blocked_progress_response(document)
@@ -2160,8 +2186,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         max_round = self._max_round(document)
 
-        # 단일 담당자 지정 (실질 R 전용 — J/O/E/P 는 검토중(claim) 방식이라
-        # agent 화이트리스트에 P 가 남아 있어도 _can_assign_step 이 항상 403 을 준다)
+        # 단일 담당자 지정 (실질 R 전용 — J/O/E/P/Q 는 검토중(claim) 방식이라
+        # agent 화이트리스트에 P·Q 가 남아 있어도 _can_assign_step 이 항상 403 을 준다)
         step = ApprovalStep.objects.filter(
             document=document, agent=agent, action='pending', round=max_round
         ).first()
@@ -2205,7 +2231,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return Response({'message': '담당자가 지정되었습니다.'})
 
     def _validate_reviewers(self, document, step, review_loginids, caller_loginid, round_no):
-        """P/E 담당자 합의 시 함께 지정할 검토자(PV/EV) loginid 목록을 검증한다(DB 쓰기 없음).
+        """P/Q/E 담당자 합의 시 함께 지정할 검토자(PV/QV/EV) loginid 목록을 검증한다(DB 쓰기 없음).
 
         담당자 단계를 승인 저장하기 전에 호출해, 문제가 있으면 아무 것도 만들거나 바꾸지 않고
         error 문자열만 반환한다. 실제 생성은 `_create_reviewers`(담당자 승인 저장 후 호출)가 한다.
@@ -2213,7 +2239,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         review_agent = self._REVIEW_AGENT_OF.get(step.agent)
         if not review_agent or not review_loginids:
             return [], None
-        team_role = self._REVIEW_TEAM_ROLE[review_agent]
+        team_roles = self._REVIEW_TEAM_ROLES[review_agent]
 
         cleaned = []
         for lid in review_loginids:
@@ -2236,7 +2262,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
             if lid == caller_loginid:
                 return [], '담당자 본인은 검토자로 지정할 수 없습니다.'
             try:
-                reviewer_user = User.objects.get(loginid=lid, role=team_role)
+                reviewer_user = User.objects.get(loginid=lid, role__in=team_roles)
             except User.DoesNotExist:
                 return [], f'유효하지 않은 검토자입니다: {lid}'
             to_create.append(reviewer_user)
@@ -2245,12 +2271,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return to_create, None
 
     def _create_reviewers(self, document, step, reviewer_users, round_no):
-        """검증된 검토자(PV/EV) pending step을 생성하고 개인화 메일을 발송한다.
+        """검증된 검토자(PV/QV/EV) pending step을 생성하고 개인화 메일을 발송한다.
 
         R 담당자 지정(assign_step)에서 검토자를 함께 고르는 것과 동일하게,
-        P/E는 담당자 본인이 합의(approve-step) 시점에 검토자를 함께 지정한다
+        P/Q/E는 담당자 본인이 합의(approve-step) 시점에 검토자를 함께 지정한다
         (별도 지정 API 없이 한 번의 합의 클릭으로 담당자 합의 + 검토자 지정이 함께 처리됨).
-        ⚠️ 반드시 담당자(P/E) 단계가 '합의'로 저장된 *이후*에 호출해야 한다 — 그래야 검토자에게
+        ⚠️ 반드시 담당자(P/Q/E) 단계가 '합의'로 저장된 *이후*에 호출해야 한다 — 그래야 검토자에게
         가는 메일의 결재 경로 카드(`mailer._route_rows`)가 담당자 상태를 '검토중'이 아닌
         '합의'로 정확히 읽는다.
         """
@@ -2378,12 +2404,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='claim-step')
     @transaction.atomic
     def claim_step(self, request, pk=None):
-        """검토중(claim) — J/O/E/P 단계를 담당 역할 사용자가 스스로 선점한다.
+        """검토중(claim) — J/O/E/P/Q 단계를 담당 역할 사용자가 스스로 선점한다.
 
         먼저 누른 1명이 해당 단계의 assignee 로 고정되며(취소·재클릭 불가),
         이후 그 사용자만 합의/반려할 수 있다. 동시 선점 경합은 문서 행을 잠가 직렬화한다.
-        P/E 는 선점 후 담당자 본인이 approve-step/ 합의 요청에 reviewer_loginids 를 함께 보내
-        검토자(PV/EV, 다중)를 합의와 동시에 지정할 수 있다(`_create_reviewers`).
+        P/Q/E 는 선점 후 담당자 본인이 approve-step/ 합의 요청에 reviewer_loginids 를 함께 보내
+        검토자(PV/QV/EV, 다중)를 합의와 동시에 지정할 수 있다(`_create_reviewers`).
         """
         document = self.get_object()
         agent = request.data.get('agent')
@@ -2749,7 +2775,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         claude 수정 (2026-11-30): 중단은 현재 상태를 그대로 둔 채 잠시 멈추는 것이다(사용자 결정) — 재개 시
         구역 전체를 다시 합의받도록 초기화하던 2026-09 동작과 재개 시 O 합의 유지 판정(Case U)을 없앴다.
-        검토중·지정 담당자, 검토자(RV/PV/EV), 합의 상태 모두 중단 전 그대로 이어진다(회차도 그대로).
+        검토중·지정 담당자, 검토자(RV/PV/QV/EV), 합의 상태 모두 중단 전 그대로 이어진다(회차도 그대로).
         예외는 **중단 중에 내용이 바뀐 경우**뿐이다 — 합의한 J·O 는 자기 화면 내용이 바뀌면 대기중으로
         (`_reset_jo_if_content_changed`), 합의한 System R 은 MAP 정보·라인~조리법이 바뀌면 대기로 되돌려 다시
         판정하고(`_reset_system_r_if_map_changed`), O 생략 회차는 O-ayer 화면 내용이 바뀌면 O 단계를 만든다
@@ -2898,7 +2924,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         """P팀이 고른 J-ayer ↔ XXXXXX 매칭을 저장한다.
 
         본문 `picks`: `{J 행 key: XXXXXX 행 key | ''}` — 바꾼 행만 보낸다('' = 대상 없음). 같은 Layer 여부와
-        중복 선택은 서버가 다시 확인한다. 권한은 `extra_match.can_edit`(P 최종 합의 전 TE_P 누구나, 그 뒤 MASTER 만).
+        중복 선택은 서버가 다시 확인한다. 권한은 `extra_match.can_edit`(P 최종 합의 전 TE_P·TE_Q 누구나, 그 뒤 MASTER 만).
         """
         document = self.get_object()
         document = RequestDocument.objects.select_for_update().get(pk=document.pk)
@@ -3069,9 +3095,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return mailer.post_approver_users(document)
 
     def _stage_reviewers_complete(self, document, agent, round_no):
-        """P/E 단계가 담당자 + 지정된 검토자(PV/EV) 합의로 끝났는지 여부.
+        """P/Q/E 단계가 담당자 + 지정된 검토자(PV/QV/EV) 합의로 끝났는지 여부.
 
-        P/PV·E/EV 모두 **AND** — 지정된 검토자 전원이 합의해야 완료다(2026-08 변경 전에는
+        P/PV·Q/QV·E/EV 모두 **AND** — 지정된 검토자 전원이 합의해야 완료다(2026-08 변경 전에는
         EV만 OR 로 1명 합의 시 완료 처리하고 나머지를 자동 'skip' 했으나, 지정한 검토자
         전원의 확인이 필요하다는 요구사항에 맞춰 P/PV와 동일한 규칙으로 통일했다).
 
@@ -3098,6 +3124,25 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         return not ApprovalStep.objects.filter(
             document=document, agent='PV', round=step.round,
         ).exclude(pk=step.pk).exclude(action='approved').exists()
+
+    # claude 수정 (2026-12-28): Q 단계 신설 — P 단계(P→PV)가 끝나면 이어서 Q(→QV)를 진행한다
+    def _create_q_stage(self, document, round_no):
+        """P 단계가 끝난 합의에서 Q 단계를 만든다. 이미 있으면 None(메일 발송은 호출부).
+
+        Q 는 완료 기한이 없다(사용자 결정) — due_date 를 비워 두므로 최종 완료예정일 계산에도 들어가지 않는다.
+        """
+        if ApprovalStep.objects.filter(document=document, agent='Q', round=round_no).exists():
+            return None
+        return ApprovalStep.objects.create(
+            document=document, agent='Q', action='pending', is_parallel=True, round=round_no,
+        )
+
+    def _q_stage_complete(self, document, round_no):
+        """Q 단계(담당자 + 지정된 검토자 QV 전원)가 끝났는가.
+
+        Q 도입 전에 P 단계가 끝난 회차(`RequestDocument.is_q_skipped`)는 Q 가 없으므로 끝난 것으로 본다.
+        """
+        return document.is_q_skipped(round_no) or self._stage_reviewers_complete(document, 'Q', round_no)
 
     def _is_r_zone_complete(self, document, round_no):
         """2구역(R 단계)이 해당 회차에서 완료됐는지 여부 — R 담당자 합의 + RV(지정됐으면) 합의.
@@ -3141,10 +3186,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         mailer.enqueue_notify_p_completed(document)
 
     def _create_map_delete_edit_parallel(self, document, round_no):
-        """'MAP 삭제': PL 합의 직후 2구역(P·J·O)을 병렬로 생성한다.
+        """'MAP 삭제': PL 합의 직후 2구역(P·J·O)을 병렬로 생성한다(Q 는 P 가 끝날 때 `_create_q_stage`).
 
         기존 일반 경로와 다른 점 — 기존 코드는 건드리지 않고 이 분기만 새로 탄다.
-        - R 은 이 시점에 만들지 않는다 — 2구역(P·J·O) 전원 합의 후에만 3구역으로 열린다
+        - R 은 이 시점에 만들지 않는다 — 2구역(P→Q·J·O) 전원 합의 후에만 3구역으로 열린다
           (`_create_map_delete_edit_r_stage` 참고).
         - J 가 P 완료를 기다리지 않고 처음부터 존재한다.
         - E(MASK)와 후결자(RA)는 만들지 않는다 — 고정 후결자도 붙지 않는 유일한 경로다.
@@ -3171,9 +3216,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         # 병렬이라 TE_J 가 위 stage_arrival(J) 결재 요청 메일을 이미 받는다(일반 경로와 동일).
 
     def _map_delete_edit_zone2_complete(self, document, round_no):
-        """'MAP 삭제' 2구역(P·J·O) 전원 합의 여부 — 3구역(R) 생성 조건.
+        """'MAP 삭제' 2구역(P→Q·J·O) 전원 합의 여부 — 3구역(R) 생성 조건.
 
-        P는 담당자 + 지정된 검토자(PV) 전원 합의, J·O는 검토자 없이 담당자 1인 합의로
+        P·Q는 담당자 + 지정된 검토자(PV·QV) 전원 합의, J·O는 검토자 없이 담당자 1인 합의로
         완료된다(_stage_reviewers_complete 와 동일 규칙).
         O 재합의가 생략된 회차(Case U)는 O step 이 없으므로 O 를 완료로 본다.
         """
@@ -3189,10 +3234,11 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 return False
             if agent == 'P' and not self._stage_reviewers_complete(document, 'P', round_no):
                 return False
-        return True
+        # claude 수정 (2026-12-28): P 다음의 Q 까지 끝나야 2구역 완료
+        return self._q_stage_complete(document, round_no)
 
     def _create_map_delete_edit_r_stage(self, document, round_no):
-        """'MAP 삭제' 3구역: 2구역(P·J·O) 전원 합의 후 R을 마지막 단계로 연다.
+        """'MAP 삭제' 3구역: 2구역(P→Q·J·O) 전원 합의 후 R을 마지막 단계로 연다.
 
         R은 더 이상 2구역 병렬 구성원이 아니라, 2구역 완료 후에만 열리는 단독 관문이다.
         검토자(RV)는 기존과 동일하게 R 담당자가 지정하며, 최종 승인 판정은
@@ -3233,7 +3279,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         review_items_sync.fill_from_master(document)
 
     def _adi_cd_all_approved(self, document, round_no):
-        """'ADI CD 변경' 최종 승인 판정 — P·J 두 단계가 모두 완료됐는가.
+        """'ADI CD 변경' 최종 승인 판정 — P·Q·J 단계가 모두 완료됐는가.
 
         P 는 담당자 + 지정된 검토자(PV) 전원 합의로 완료된다(검토자가 없으면 담당자
         합의만으로 완료 — _stage_reviewers_complete 와 동일 규칙). J 는 담당자 합의만 본다
@@ -3247,7 +3293,8 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 return False
             if agent == 'P' and not self._stage_reviewers_complete(document, agent, round_no):
                 return False
-        return True
+        # claude 수정 (2026-12-28): P 다음의 Q 까지 끝나야 최종 승인
+        return self._q_stage_complete(document, round_no)
 
     def _advance_to_parallel(self, document, step, round_no):
         """R단계(담당자[→검토자]) 완료 후 병렬 단계 생성 → 반환할 새 status.
@@ -3364,7 +3411,7 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         `step`은 방금 마지막으로 합의된 PL/SA step — 2구역(R)을 생략하는 회차(아래
         `r_skip_round` 참고)에서 3구역 병렬 단계의 기한 기준일(= PL 전원 합의 시각)로 쓴다.
         """
-        # 'MAP 삭제' 은 2구역(P·J·O)을 병렬로 만든다 — R 은 셋 다 합의한 뒤 3구역으로 따로 열린다.
+        # 'MAP 삭제' 은 2구역(P·J·O)을 병렬로 만든다 — R 은 (P 다음의 Q 까지) 모두 합의한 뒤 3구역으로 따로 열린다.
         if document.is_map_delete_edit():
             self._create_map_delete_edit_parallel(document, round_no)
             return
@@ -5439,11 +5486,14 @@ POPYBARA_DOC_STATUS_LABELS = {
 }
 POPYBARA_AGENT_LABELS = {
     'PL': 'PL 검토(PL)', 'SA': '영업/기술지원 합의자(SA)', 'R': 'RFG(R)', 'RV': 'RFG 검토자(RV)',
-    'RS': 'System R(RS)', 'P': 'PHPSI(P)', 'PV': 'PHPSI 검토자(PV)', 'J': 'JOB(J)', 'O': 'OVL(O)',
+    'RS': 'System R(RS)', 'P': 'PHPSI(P)', 'PV': 'PHPSI 검토자(PV)', 'Q': 'QQQ(Q)', 'QV': 'QQQ 검토자(QV)',
+    'J': 'JOB(J)', 'O': 'OVL(O)',
     'E': 'MASK(E)', 'EV': 'MASK 검토자(EV)', 'RA': 'R 후결자(RA)', 'PA': '제품 후결자(PA)',
 }
-# 같은 구역에서 함께 만들어지는 본 단계(검토자 RV·PV·EV 는 지정할 때만 생겨 '해당없음' 판정에서 뺀다).
-POPYBARA_REVIEWER_AGENTS = ('RV', 'PV', 'EV')
+# claude 수정 (2026-12-28): Q 단계 추가 — P 가 끝나야 만들어지므로 그 전에는 '해당없음'이 아니라 차례 전으로 알려 준다
+POPYBARA_Q_NOT_OPEN = f'{POPYBARA_AGENT_LABELS["Q"]} {POPYBARA_AGENT_LABELS["P"]} 합의가 끝나면 열림'
+# 같은 구역에서 함께 만들어지는 본 단계(검토자 RV·PV·QV·EV 는 지정할 때만 생겨 '해당없음' 판정에서 뺀다).
+POPYBARA_REVIEWER_AGENTS = ('RV', 'PV', 'QV', 'EV')
 POPYBARA_STEP_UNASSIGNED = '대기중'
 POPYBARA_STEP_IN_REVIEW = '검토중'
 POPYBARA_STEP_ACTION_LABELS = {'approved': '합의', 'rejected': '반려', 'skip': '건너뜀'}
@@ -5783,6 +5833,9 @@ def _popybara_document_summary(request, document_id):
             parts.append(text)
         present = {s.agent for s in zone_steps}
         missing = [a for a in zone if a not in present and a not in POPYBARA_REVIEWER_AGENTS]
+        if 'Q' in missing and 'P' in present and not document.is_q_skipped(current_round):
+            missing.remove('Q')
+            parts.append(POPYBARA_Q_NOT_OPEN)
         if missing:
             parts.append('해당없음: ' + ', '.join(POPYBARA_AGENT_LABELS.get(a, a) for a in missing))
         lines.append(f'{no}구역: ' + ' / '.join(parts))
@@ -6751,7 +6804,7 @@ class UserViewSet(viewsets.ModelViewSet):
         """VOC 알림 메일 수신 설정 변경 (권한 관리 '이메일 설정' 컬럼의 VOC 토글).
 
         - 본인 행은 본인이, 그 외에는 MASTER 만 바꿀 수 있다(mail-lines 와 동일 규칙).
-        - 대상 역할은 MASTER(VOC 등록 알림)와 AGENT 팀원 TE_R/P/J/O/E(같은 팀원이 쓴 VOC 의
+        - 대상 역할은 MASTER(VOC 등록 알림)와 AGENT 팀원 TE_R/P/Q/J/O/E(같은 팀원이 쓴 VOC 의
           등록·답글 팀 발송)뿐이다 — 그 외 역할은 이 설정을 쓰지 않는다.
         - 요청 본문: {"receive_voc_mail": true/false}
         """
@@ -6764,7 +6817,7 @@ class UserViewSet(viewsets.ModelViewSet):
         # claude 수정 (2026-11-20): AGENT 팀원도 VOC 팀 발송 수신 설정을 쓴다(VOC.TEAM_MAIL_ROLES)
         if user.role != 'MASTER' and user.role not in VOC.TEAM_MAIL_ROLES:
             return Response(
-                {'error': 'MASTER 또는 AGENT 팀(R·P·J·O·E) 역할만 VOC 메일 수신 설정을 사용합니다.'},
+                {'error': 'MASTER 또는 AGENT 팀(R·P·Q·J·O·E) 역할만 VOC 메일 수신 설정을 사용합니다.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -6784,7 +6837,7 @@ class UserViewSet(viewsets.ModelViewSet):
         """상신 알림 메일 수신 설정 변경 (권한 관리 '이메일 설정' 컬럼의 '상신 받기' 토글).
 
         - 본인 행은 본인이, 그 외에는 MASTER 만 바꿀 수 있다(mail-lines/voc-mail 과 동일 규칙).
-        - 대상 역할은 TE_P 뿐이다 — 상신·재상신 시 통보처와 동일한 메일(notify_submitted)을
+        - 대상 역할은 TE_P·TE_Q 뿐이다 — 상신·재상신 시 통보처와 동일한 메일(notify_submitted)을
           받을지 여부이며, 전체 받기/라인 설정(mail_lines)과는 별개로 관리된다(VOC 토글과 동일).
         - 요청 본문: {"receive_submit_mail": true/false}
         """
@@ -6794,9 +6847,10 @@ class UserViewSet(viewsets.ModelViewSet):
         if not (is_master or (caller.is_authenticated and caller.pk == user.pk)):
             return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
 
-        if user.role != 'TE_P':
+        # claude 수정 (2026-12-28): TE_Q 도 TE_P 와 같게 상신 받기를 쓴다
+        if user.role not in User.P_TEAM_ROLES:
             return Response(
-                {'error': 'TE_P 역할만 상신 메일 수신 설정을 사용합니다.'},
+                {'error': 'TE_P·TE_Q 역할만 상신 메일 수신 설정을 사용합니다.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -6824,8 +6878,9 @@ class UserViewSet(viewsets.ModelViewSet):
         is_master = request.user.is_authenticated and request.user.role == 'MASTER'
         requester_role = getattr(request.user, 'role', None) if request.user.is_authenticated else None
 
-        all_valid_roles = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE']
-        assignable_roles = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E']
+        # claude 수정 (2026-12-28): TE_Q 권한 추가
+        all_valid_roles = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE']
+        assignable_roles = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E']
 
         if role not in all_valid_roles:
             return Response({'error': '유효하지 않은 역할입니다.'}, status=status.HTTP_400_BAD_REQUEST)
@@ -6910,7 +6965,7 @@ class UserViewSet(viewsets.ModelViewSet):
         target_role = getattr(user, 'role', '')
 
         if caller_role != 'MASTER':
-            assignable_roles = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E']
+            assignable_roles = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E']
             if caller_role not in assignable_roles:
                 return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
             if caller.id == user.id:
