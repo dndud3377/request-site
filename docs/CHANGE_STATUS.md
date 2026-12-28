@@ -119,7 +119,7 @@
   `common.load_error`/`common.retry` 재사용).
 - **페이지네이션**: 결재 현황과 동일한 숫자 버튼(현재 페이지 앞뒤 2개 + 1·마지막 페이지, 나머지는
   `…`로 생략). 한 페이지당 **15건**(`PAGE_SIZE`) — 변경이 잦을 수 있어 결재 현황(10건)보다 좁게 잡았다.
-- 접근 권한: `/approval`과 동일하게 NONE 을 제외한 모든 역할(PL/TE_R/TE_P/TE_J/TE_O/TE_E/MASTER).
+- 접근 권한: `/approval`과 동일하게 NONE 을 제외한 모든 역할(PL/TE_R/TE_P/TE_Q/TE_J/TE_O/TE_E/MASTER).
 
 ---
 
