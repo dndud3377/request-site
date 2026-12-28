@@ -10,7 +10,8 @@ import { bbTabColor } from '../utils/bbTabColors';
 import { sanitizeRichHtml } from '../utils/sanitizeRichHtml';
 import { hasRichNoteContent, isRichHtml, richNoteToText } from '../utils/richNote';
 import { APPLIED_MAP_OPTION_LABEL_KEYS, formatAppliedMapOptionScope, formatAppliedMapOptionSnapshot, resolveAppliedMapOptionView, sortedAppliedMapOptionSnapshots } from '../utils/appliedMapOption';
-import { buildAdiCdTargets } from '../utils/approvalTable';
+import { buildAdiCdTargets, isQSkippedRound } from '../utils/approvalTable';
+import { REVIEW_AGENT_OF } from './ApprovalFlow';
 import { diffBaseSnapshot, historyRoundLabels } from '../utils/historyRounds';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
@@ -814,7 +815,8 @@ const EXTRA_PAGE_KEY = 'extra';
 const ROUTE_PAGE_KEY = 'route';
 
 // 대기중 → 검토중 전환이 사용자 동작(검토중 클릭·담당자 지정)으로 일어나는 단계 — 결재 경로 탭의 검토중 시각 판정용.
-const REVIEW_START_BY_ACTION_AGENTS: string[] = ['R', 'P', 'J', 'O', 'E'];
+// claude 수정 (2026-12-28): Q 단계 추가(P 와 같은 검토중 방식)
+const REVIEW_START_BY_ACTION_AGENTS: string[] = ['R', 'P', 'Q', 'J', 'O', 'E'];
 
 /**
  * 블록 빌더 3종 — 한 회차(detail) 하나만 받아 항목 목록을 만든다.
@@ -3836,7 +3838,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     // pending
     if (!s.assignee_name) return { status: 'unassigned', label: t('approval.step_unassigned') };
     // 검토중 시작 시각 — 검토중 클릭·지정으로 바뀌는 단계(R/P/J/O/E)는 review_started_at 만 쓴다(기능 도입 전
-    // 문서는 기록이 없어 시간을 비운다). 상신 때부터 담당자가 정해진 단계(PL/SA/RA/RV/PV/EV)는 생성 시각이 곧 시작 시각이다.
+    // 문서는 기록이 없어 시간을 비운다). 상신 때부터 담당자가 정해진 단계(PL/SA/RA/RV/PV/QV/EV)는 생성 시각이 곧 시작 시각이다.
     const reviewStartedAt = s.review_started_at
       ?? (REVIEW_START_BY_ACTION_AGENTS.includes(s.agent) ? null : s.created_at);
     return {
@@ -3850,7 +3852,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     if (agent === 'E' && !hasPlel) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
-    if (isOnlyMap && ['P', 'J', 'O', 'E'].includes(agent)) {
+    if (isOnlyMap && ['P', 'Q', 'J', 'O', 'E'].includes(agent)) {
       return [{ status: 'na', label: t('approval.step_na') }];
     }
     // MAP 삭제은 후결자(RA·PA)를 아예 만들지 않는다 — 없이도 fallback 을 타면
@@ -3925,9 +3927,13 @@ type Page = { label: string; content: React.ReactNode; key?: string };
       if (roundHasLaterStage || skipRStage) return [{ status: 'na', label: t('approval.step_na') }];
       return [{ status: 'waiting', label: t('approval.step_pending') }];
     }
-    // P/E단계: 담당자(P/E, 검토중) + 검토자(PV/EV, 다중 지정 시)를 한 행에 함께 표시
-    if (agent === 'P' || agent === 'E') {
-      const reviewAgent = agent === 'P' ? 'PV' : 'EV';
+    // claude 수정 (2026-12-28): Q 도입 전에 P 가 끝난 회차는 Q 가 생기지 않으므로 '대기'가 아니라 '해당없음'
+    if (agent === 'Q' && isQSkippedRound(allSteps.filter((s) => (s.round ?? 1) === round))) {
+      return [{ status: 'na', label: t('approval.step_na') }];
+    }
+    // P/Q/E단계: 담당자(검토중) + 검토자(PV/QV/EV, 다중 지정 시)를 한 행에 함께 표시
+    const reviewAgent = REVIEW_AGENT_OF[agent];
+    if (reviewAgent) {
       const out: StepDisplayInfo[] = [];
       const mainSteps = allSteps.filter((s) => s.agent === agent && (s.round ?? 1) === round);
       if (mainSteps.length === 0) {
@@ -4028,26 +4034,28 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     // claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA) 행 라벨
     PA: t('approval.agent_PA' as any),
     P: t('approval.agent_P'),
+    // claude 수정 (2026-12-28): Q 단계 행 라벨
+    Q: t('approval.agent_Q' as any),
     J: t('approval.agent_J'),
     O: t('approval.agent_O'),
     E: t('approval.agent_E'),
   };
 
   // 구역(zone) 구성 — 백엔드 RequestDocument.pause_zones() 와 같은 기준(CLAUDE.md "용어 정리").
-  // (2026-09) 예전엔 PL→SA→R→RA→P→J→O→E 고정 순서였다. 'MAP 삭제'는 R이 2구역(P·J·O)이
+  // (2026-09) 예전엔 PL→SA→R→RA→P→J→O→E 고정 순서였다. 'MAP 삭제'는 R이 2구역(P→Q·J·O)이
   // 아니라 그 다음 3구역 단독 관문이라, 고정 순서로는 R이 실제보다 앞서 표시됐다. 이제 문서
   // 타입별 실제 구역 순서를 그대로 따른다 — 일반 문서는 결과적으로 예전과 같은 순서다.
-  // claude 수정 (2026-12-01): 3구역에 제품 후결자(PA) 추가(후결자 분리). 2구역 System R(RS)은 2026-11-13 추가, MAP 삭제·ADI CD 변경은 해당없음 묶음
+  // claude 수정 (2026-12-28): P 바로 다음 행에 Q 추가(같은 구역, P 가 끝난 뒤 열림). 3구역 제품 후결자(PA)는 2026-12-01 추가. 2구역 System R(RS)은 2026-11-13 추가, MAP 삭제·ADI CD 변경은 해당없음 묶음
   const ZONE_AGENT_KEYS: string[][] = isMapDeleteEdit
-    ? [['PL', 'SA'], ['P', 'J', 'O'], ['R']]
+    ? [['PL', 'SA'], ['P', 'Q', 'J', 'O'], ['R']]
     : isAdiCdChange
-    ? [['PL', 'SA'], ['P', 'J']]
+    ? [['PL', 'SA'], ['P', 'Q', 'J']]
     : isOnlyMap
     ? [['PL', 'SA'], ['R', 'RS'], ['RA', 'PA']]
-    : [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA', 'PA']];
+    : [['PL', 'SA'], ['R', 'RS'], ['P', 'Q', 'J', 'O', 'E', 'RA', 'PA']];
 
   const zonedKeys = new Set(ZONE_AGENT_KEYS.flat());
-  const naGroupKeys = ['PL', 'SA', 'R', 'RS', 'RA', 'PA', 'P', 'J', 'O', 'E'].filter((k) => !zonedKeys.has(k));
+  const naGroupKeys = ['PL', 'SA', 'R', 'RS', 'RA', 'PA', 'P', 'Q', 'J', 'O', 'E'].filter((k) => !zonedKeys.has(k));
 
   // 구역 라벨 없이 순서만 필요한 값이라면 AGENT_GROUPS.flatMap(g => g.agents) 로 펼치면 된다.
   const AGENT_GROUPS: Array<{ zoneNumber?: number; agents: Array<{ key: string; label: string }> }> = [
@@ -4228,7 +4236,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
             <div style={teamLabelStyle}>{label}</div>
             <div style={historyListStyle}>
               {/* claude 수정 (2026-12-01): 후결자 분리로 PA 도 MAP 삭제·ADI CD 변경 '해당없음'. System R(RS) 해당없음은 2026-11-13 */}
-              {(key === 'E' && !hasPlel) || (isOnlyMap && ['P', 'J', 'O', 'E'].includes(key)) || (isMapDeleteEdit && ['RA', 'PA'].includes(key)) || (skipJStage && key === 'J') || (isAdiCdChange && ['R', 'O', 'RA', 'PA'].includes(key)) || ((isMapDeleteEdit || isAdiCdChange) && key === 'RS') ? (
+              {(key === 'E' && !hasPlel) || (isOnlyMap && ['P', 'Q', 'J', 'O', 'E'].includes(key)) || (isMapDeleteEdit && ['RA', 'PA'].includes(key)) || (skipJStage && key === 'J') || (isAdiCdChange && ['R', 'O', 'RA', 'PA'].includes(key)) || ((isMapDeleteEdit || isAdiCdChange) && key === 'RS') ? (
                 <div style={historyItemStyle(false)}>
                   <span style={{ ...statusBadgeStyle('na') }}>{t('approval.step_na')}</span>
                 </div>
