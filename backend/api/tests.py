@@ -19108,6 +19108,26 @@ class QStageTest(TestCase):
         self._act(self.q_user, doc, 'Q')
         self.assertEqual(len(self._mails(doc, 'notify_p_completed', since)), 2)
 
+    # claude 수정 (2026-12-28): 'MAP 삭제'에서 P 검토자가 P 단계를 끝내면 P 완료 통보가 빠지던 버그의 회귀 테스트
+    def test_map_delete_p_completed_mail_sent_once_when_last_reviewer_finishes(self):
+        doc = self._doc({'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE})
+        since = self._last_mail_id()
+        self._act(self.p_user, doc, 'P', reviewers=[self.p_user2, self.q_user])
+        self._act(self.p_user2, doc, 'PV')
+        self.assertEqual(self._mails(doc, 'notify_p_completed', since), [], '검토자가 남아 있으면 보내지 않는다')
+        self._act(self.q_user, doc, 'PV')
+        self._act(self.q_user, doc, 'Q')
+        self._finish_j_o(doc)
+        self.assertEqual(self._mails(doc, 'notify_p_completed', since), [['q_o@c.com'], ['q_j@c.com']])
+
+    def test_map_delete_p_completed_mail_sent_once_without_reviewer(self):
+        doc = self._doc({'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE})
+        since = self._last_mail_id()
+        self._act(self.p_user, doc, 'P')
+        self._act(self.q_user, doc, 'Q')
+        self._finish_j_o(doc)
+        self.assertEqual(self._mails(doc, 'notify_p_completed', since), [['q_o@c.com'], ['q_j@c.com']])
+
     def test_reject_mail_to_p_team_is_one_even_when_p_and_q_remain(self):
         doc = self._doc()
         self._act(self.j_user, doc, 'J', verb='reject')
