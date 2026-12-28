@@ -1,5 +1,5 @@
 /**
- * claude 수정 (2026-11-23): VOC @멘션 추천 목록 — 팀 5개 즉시 표시, 사용자 검색(미지정 계정 제외)·로딩·오류·빈 상태, 키보드 선택.
+ * claude 수정 (2026-11-23): VOC @멘션 추천 목록 — 팀 6개(2026-12-28 AGENT Q팀 추가) 즉시 표시, 사용자 검색(미지정 계정 제외)·로딩·오류·빈 상태, 키보드 선택.
  *
  * ⚠️ CRA jest 설정은 resetMocks: true 라 jest.fn 구현이 매 테스트마다 지워진다 → 평범한 함수 + mockState 로 쓴다.
  */
@@ -26,7 +26,7 @@ jest.mock('../api/client', () => ({
   },
 }));
 
-const TEAM_KEYS = ['TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E'] as const;
+const TEAM_KEYS = ['TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E'] as const;
 const teamLabel = (role: (typeof TEAM_KEYS)[number]) => `@${i18n.t(`common.role_label_${role}`)}`;
 
 const keyDown = (key: string): SuggestionKeyDownProps =>
@@ -38,7 +38,7 @@ beforeEach(() => {
 });
 
 describe('VocMentionList', () => {
-  it('검색어가 없으면 AGENT 5팀과 안내만 보이고 사용자 검색은 하지 않는다', () => {
+  it('검색어가 없으면 AGENT 6팀과 안내만 보이고 사용자 검색은 하지 않는다', () => {
     render(<VocMentionList query="" command={() => undefined} />);
     TEAM_KEYS.forEach((role) => expect(screen.getByText(teamLabel(role))).toBeTruthy());
     expect(screen.queryByText(`@${i18n.t('common.role_label_PL')}`)).toBeNull();
