@@ -36,6 +36,8 @@ export interface MemberSearchSelectProps {
   /** 후보가 한 명도 없을 때 문구 */
   emptyText: string;
   disabled?: boolean;
+  /** 카드 안처럼 작은 버튼(btn-sm)과 나란히 놓이는 칸이면 true */
+  small?: boolean;
   /** 가이드 투어 시연이 찾는 입력칸·첫 후보 표식 */
   inputTourId?: string;
   optionTourId?: string;
@@ -60,7 +62,7 @@ const getListPosition = (rect: DOMRect): ListPosition => {
  */
 export default function MemberSearchSelect({
   members, onSelect, placeholder, selectedId, noneLabel, onSelectNone, excludeIds = [],
-  loading = false, error = false, onOpen, onRetry, emptyText, disabled = false, inputTourId, optionTourId,
+  loading = false, error = false, onOpen, onRetry, emptyText, disabled = false, small = false, inputTourId, optionTourId,
 }: MemberSearchSelectProps): React.ReactElement {
   const { t } = useTranslation();
   const [query, setQuery] = useState('');
@@ -153,7 +155,7 @@ export default function MemberSearchSelect({
       <input
         ref={inputRef}
         type="text"
-        className="form-control member-search-input"
+        className={`form-control member-search-input${small ? ' member-search-input-sm' : ''}`}
         data-tour={inputTourId}
         value={open ? query : selectedText}
         placeholder={(open && selectedText) || placeholder}
