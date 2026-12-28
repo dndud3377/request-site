@@ -57,6 +57,17 @@ def _approve_pending_system_r(doc):
     ).update(action='approved', acted_at=timezone.now(), comment='[System R 합의]', acted_by_name='System R')
 
 
+# claude 수정 (2026-12-28): P 단계가 끝나면 Q 단계가 열린다 — 기존 흐름 테스트에서 Q 까지 이어서 합의하는 헬퍼
+def _approve_q(client, doc, user):
+    """열려 있는 Q 단계를 user 가 검토중으로 잡고 합의한다. 합의 응답을 돌려준다."""
+    client.force_authenticate(user=user)
+    client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'Q'}, format='json')
+    r = client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'Q', 'comment': ''}, format='json')
+    assert r.status_code == 200, r.content
+    doc.refresh_from_db()
+    return r
+
+
 def _make_document(requester):
     return RequestDocument.objects.create(
         title='테스트 의뢰서',
@@ -2082,10 +2093,11 @@ class PEStageReviewerFlowTest(TestCase):
         doc = self._advance_to_parallel(plel=True)
         self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='E', round=1).exists())
 
-        # path1: P(검토자 없음) → J
+        # path1: P(검토자 없음) → Q, J
         self.client.force_authenticate(user=self.p_owner)
         self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'P'}, format='json')
         self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'P', 'comment': ''}, format='json')
+        _approve_q(self.client, doc, self.p_owner)
         self.client.force_authenticate(user=self.j_user)
         self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'J'}, format='json')
         r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'J', 'comment': ''}, format='json')
@@ -2128,7 +2140,7 @@ class PEStageReviewerFlowTest(TestCase):
     # ----- (2026-08) J 병렬 분리 후 최종 승인 판정에 P 가 포함된다 -----
 
     def test_general_route_approved_when_p_is_last(self):
-        """J·O 를 먼저 끝내고 P 를 마지막에 합의해도 문서가 승인된다.
+        """J·O 를 먼저 끝내고 P → Q 를 마지막에 합의해도 문서가 승인된다.
 
         J 분리 전에는 P 뒤에 항상 J 가 있어 P 가 마지막이 될 수 없었고, 그래서 P/PV 합의는
         최종 승인 판정을 돌리지 않았다. 그 상태로 J 만 분리하면 이 문서가 under_review 에
@@ -2154,7 +2166,10 @@ class PEStageReviewerFlowTest(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
 
         doc.refresh_from_db()
-        self.assertEqual(doc.status, 'approved', 'P 가 마지막이어도 최종 승인돼야 한다')
+        self.assertEqual(doc.status, 'under_review', 'P 가 마지막이면 Q 가 열릴 뿐 아직 승인이 아니다')
+
+        _approve_q(self.client, doc, self.p_owner)
+        self.assertEqual(doc.status, 'approved', 'P 다음의 Q 까지 끝나면 최종 승인돼야 한다')
 
     def test_general_route_not_approved_while_p_pending(self):
         """P 가 미완료면 J·O 가 모두 합의돼도 승인되지 않는다(P 를 판정 조건에 넣은 효과)."""
@@ -2210,7 +2225,7 @@ class PEStageReviewerFlowTest(TestCase):
         self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='J', round=1).exists())
 
     def test_overlay_only_document_approved_without_j(self):
-        """J 없는 문서도 P·O 합의만으로 최종 승인된다(under_review 영구 정지 회귀 방지).
+        """J 없는 문서도 P·Q·O 합의만으로 최종 승인된다(under_review 영구 정지 회귀 방지).
 
         최종 판정의 j_approved 는 원래 `len(j_steps) > 0` 을 요구해, J 를 만들지 않으면
         나머지가 모두 합의돼도 영원히 False 가 된다 — skip_j_stage 분기가 그 정지를 막는다.
@@ -2230,8 +2245,8 @@ class PEStageReviewerFlowTest(TestCase):
         r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'P', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
 
-        doc.refresh_from_db()
-        self.assertEqual(doc.status, 'approved', 'J 가 없는 경로도 P·O 합의로 승인돼야 한다')
+        _approve_q(self.client, doc, self.p_owner)
+        self.assertEqual(doc.status, 'approved', 'J 가 없는 경로도 P·Q·O 합의로 승인돼야 한다')
 
     # ----- claude 수정 (2026-12-07): 'Overlay만 변경' 단독 + EXISTING 만 2구역(R)도 빼고 PL 합의 직후 3구역을 연다 -----
 
@@ -2371,7 +2386,7 @@ class PEStageReviewerFlowTest(TestCase):
                 self.assertFalse(agents & {'P', 'J', 'O'}, f'R 합의 전에는 3구역이 열리지 않는다: {agents}')
 
     def test_overlay_only_new_or_clone_approved_after_r_without_j(self):
-        """NEW·CLONE: R(+RS) 합의 → 3구역(P·O, J 없음) → P·O 합의로 최종 승인된다."""
+        """NEW·CLONE: R(+RS) 합의 → 3구역(P·O, J 없음) → P·Q·O 합의로 최종 승인된다."""
         for map_type in ('NEW', 'CLONE'):
             with self.subTest(map_type=map_type):
                 doc = self._advance_to_parallel(other_purpose=[RequestDocument.OTHER_PURPOSE_OVERLAY], map_type=map_type)
@@ -2386,7 +2401,7 @@ class PEStageReviewerFlowTest(TestCase):
                 self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'P'}, format='json')
                 r = self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'P', 'comment': ''}, format='json')
                 self.assertEqual(r.status_code, 200, r.content)
-                doc.refresh_from_db()
+                _approve_q(self.client, doc, self.p_owner)
                 self.assertEqual(doc.status, 'approved')
 
     def test_general_route_not_approved_while_p_reviewer_pending(self):
@@ -2412,7 +2427,9 @@ class PEStageReviewerFlowTest(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
 
         doc.refresh_from_db()
-        self.assertEqual(doc.status, 'approved', 'PV 까지 합의하면 최종 승인된다')
+        self.assertEqual(doc.status, 'under_review', 'PV 합의로 P 단계가 끝나면 Q 가 남는다')
+        _approve_q(self.client, doc, self.p_owner)
+        self.assertEqual(doc.status, 'approved', 'Q 까지 합의하면 최종 승인된다')
 
     def test_j_can_be_approved_before_p(self):
         """J 는 P 완료를 기다리지 않고 곧바로 선점·합의할 수 있다(순차 가드가 없어야 한다)."""
@@ -2817,6 +2834,7 @@ class PEStageReviewerFlowTest(TestCase):
         self.client.force_authenticate(user=self.p_owner)
         self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'P'}, format='json')
         self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'P', 'comment': ''}, format='json')
+        _approve_q(self.client, doc, self.p_owner)
 
         # E 는 ORM으로 직접 승인 처리 — 배포 이전에 검토자 없이 합의를 마친 기존 문서를 재현한다.
         e_step = ApprovalStep.objects.get(document=doc, agent='E', round=1)
@@ -2887,10 +2905,11 @@ class PEStageReviewerFlowTest(TestCase):
     # ----- EV(2차 검토자) 전원 합의(AND) -----
 
     def _approve_j_o(self, doc):
-        """J·O 를 합의 처리해 최종 승인 판정이 E/EV 만 남도록 만든다."""
+        """P·Q·J·O 를 합의 처리해 최종 승인 판정이 E/EV 만 남도록 만든다."""
         self.client.force_authenticate(user=self.p_owner)
         self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'P'}, format='json')
         self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'P', 'comment': ''}, format='json')
+        _approve_q(self.client, doc, self.p_owner)
         self.client.force_authenticate(user=self.j_user)
         self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': 'J'}, format='json')
         self.client.post(f'/api/documents/{doc.id}/approve-step/', {'agent': 'J', 'comment': ''}, format='json')
@@ -3386,21 +3405,24 @@ class MapDeleteEditRouteTest(TestCase):
             self.assertTrue(st.is_parallel, f'{a} 는 병렬 단계여야 한다')
 
     def test_r_created_only_after_zone2_all_approved(self):
-        """R(3구역)은 2구역(P·J·O)이 모두 합의되기 전까지 생성되지 않는다."""
+        """R(3구역)은 2구역(P→Q·J·O)이 모두 합의되기 전까지 생성되지 않는다."""
         doc = self._submit_and_pl_approve(self._make_doc())
         self._assign_and_approve(doc, 'P', self.p_user)
         self._assign_and_approve(doc, 'J', self.j_user)
         self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists(),
                           'O 가 남아 있으면 R 이 생기면 안 된다')
         self._assign_and_approve(doc, 'O', self.o_user)
+        self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists(),
+                          'Q 가 남아 있으면 R 이 생기면 안 된다')
+        self._assign_and_approve(doc, 'Q', self.p_user)
         self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists(),
-                         'P·J·O 전원 합의 후에는 R 이 생겨야 한다')
+                         'P·Q·J·O 전원 합의 후에는 R 이 생겨야 한다')
         self.assertEqual(doc.status, 'under_review', 'R 이 막 생겼을 뿐 아직 합의 전이라 승인되면 안 된다')
 
     def test_r_created_regardless_of_zone2_completion_order(self):
-        """2구역 합의 순서(J→O→P 등)와 무관하게 셋 다 끝나면 R 이 생성된다."""
+        """2구역 합의 순서(J→O→P→Q 등)와 무관하게 모두 끝나면 R 이 생성된다."""
         doc = self._submit_and_pl_approve(self._make_doc())
-        for agent, user in (('J', self.j_user), ('O', self.o_user), ('P', self.p_user)):
+        for agent, user in (('J', self.j_user), ('O', self.o_user), ('P', self.p_user), ('Q', self.p_user)):
             self._assign_and_approve(doc, agent, user)
         self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists())
 
@@ -3413,16 +3435,16 @@ class MapDeleteEditRouteTest(TestCase):
                          '고정 후결자가 설정돼 있어도 RA 를 만들지 않는다')
 
     def test_approved_after_zone2_then_r_approved(self):
-        """2구역(P·J·O) 전원 합의로 R 이 열리고, R 합의로 최종 승인된다(R 이 마지막 관문)."""
+        """2구역(P→Q·J·O) 전원 합의로 R 이 열리고, R 합의로 최종 승인된다(R 이 마지막 관문)."""
         doc = self._submit_and_pl_approve(self._make_doc())
-        for agent, user in (('P', self.p_user), ('J', self.j_user), ('O', self.o_user)):
+        for agent, user in (('P', self.p_user), ('Q', self.p_user), ('J', self.j_user), ('O', self.o_user)):
             self._assign_and_approve(doc, agent, user)
         self.assertEqual(doc.status, 'under_review', '2구역만 끝났을 뿐 R 이 남아 승인되면 안 된다')
         self._assign_and_approve(doc, 'R', self.r_user)
         self.assertEqual(doc.status, 'approved', 'R 합의로 최종 승인돼야 한다')
 
     def test_p_reviewer_blocks_zone2_completion_and_r_creation(self):
-        """P 검토자(PV)가 지정돼 있으면 그 합의까지 끝나야 2구역이 완료되어 R 이 열린다."""
+        """P 검토자(PV)가 지정돼 있으면 그 합의 뒤에 Q 가 열리고, Q 까지 끝나야 R 이 열린다."""
         doc = self._submit_and_pl_approve(self._make_doc())
         for agent, user in (('J', self.j_user), ('O', self.o_user)):
             self._assign_and_approve(doc, agent, user)
@@ -3442,9 +3464,11 @@ class MapDeleteEditRouteTest(TestCase):
         r = self.client.post(f'/api/documents/{doc.id}/approve-step/',
                              {'agent': 'PV', 'comment': ''}, format='json')
         self.assertEqual(r.status_code, 200, r.content)
-        doc.refresh_from_db()
+        self.assertFalse(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists(),
+                          'PV 합의로는 Q 가 열릴 뿐 R 이 생기면 안 된다')
+        self._assign_and_approve(doc, 'Q', self.p_user)
         self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='R', round=1).exists(),
-                         'PV 합의로 2구역이 끝나면 R 이 열려야 한다')
+                         'Q 합의로 2구역이 끝나면 R 이 열려야 한다')
         self.assertEqual(doc.status, 'under_review', 'R 이 아직 남아 승인되면 안 된다')
 
         self._assign_and_approve(doc, 'R', self.r_user)
@@ -6128,9 +6152,9 @@ class ReviewItemSyncTest(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
 
     def _finish(self, doc):
-        """2구역(P·J·O)을 모두 합의시켜 3구역(R)을 연 뒤, R까지 합의시켜 문서를 완료(approved)
+        """2구역(P→Q·J·O)을 모두 합의시켜 3구역(R)을 연 뒤, R까지 합의시켜 문서를 완료(approved)
         상태로 만든다 — R은 2구역이 끝나야 생성되므로 반드시 마지막에 처리해야 한다."""
-        for agent, user in (('J', self.j_user), ('O', self.o_user), ('P', self.p_user)):
+        for agent, user in (('J', self.j_user), ('O', self.o_user), ('P', self.p_user), ('Q', self.p_user)):
             self.client.force_authenticate(user=user)
             self.client.post(f'/api/documents/{doc.id}/claim-step/', {'agent': agent}, format='json')
             r = self.client.post(f'/api/documents/{doc.id}/approve-step/',
@@ -10510,7 +10534,7 @@ class OSkipStageIntegrationTest(TestCase):
         self.p_user = UserProfile.objects.create(loginid='osk_p', mail='osk_p@c.com', role='TE_P')
         self.j_user = UserProfile.objects.create(loginid='osk_j', mail='osk_j@c.com', role='TE_J')
         self.o_user = UserProfile.objects.create(loginid='osk_o', mail='osk_o@c.com', role='TE_O')
-        self.users = {'P': self.p_user, 'J': self.j_user, 'O': self.o_user}
+        self.users = {'P': self.p_user, 'Q': self.p_user, 'J': self.j_user, 'O': self.o_user}
 
     def _make_doc(self, detail=None):
         payload = {
@@ -10576,7 +10600,8 @@ class OSkipStageIntegrationTest(TestCase):
         self.assertTrue(doc.is_o_skipped(2))
         self.assertNotIn('O', mailer.route_agents_for(doc))
         self._act('J', doc, 'approve')
-        r = self._act('P', doc, 'approve')
+        self._act('P', doc, 'approve')
+        r = self._act('Q', doc, 'approve')
         self.assertEqual(r.data['status'], 'approved', 'O 없이 나머지가 끝나면 최종 승인돼야 한다')
 
     def test_oayer_change_recreates_o(self):
@@ -10665,8 +10690,9 @@ class OSkipStageIntegrationTest(TestCase):
         self._resubmit(doc)
         self.assertEqual(self._agents(doc, 2), {'PL', 'P', 'J'})
         self._act('P', doc, 'approve')
+        self._act('Q', doc, 'approve')
         self._act('J', doc, 'approve')
-        self.assertIn('R', self._agents(doc, 2), 'O 생략 회차도 P·J 완료 시 R 이 열려야 한다')
+        self.assertIn('R', self._agents(doc, 2), 'O 생략 회차도 P·Q·J 완료 시 R 이 열려야 한다')
         self._post(self.r_user, doc, 'assign-step',
                    {'agent': 'R', 'assignee_loginid': self.r_user.loginid, 'assignee_name': 'r'})
         r = self._post(self.r_user, doc, 'approve-step', {'agent': 'R'})
@@ -10682,7 +10708,8 @@ class OSkipStageIntegrationTest(TestCase):
         self._act('P', doc, 'reject')
         self._resubmit(doc)
         self.assertEqual(self._agents(doc, 2), {'PL', 'P'})
-        r = self._act('P', doc, 'approve')
+        self._act('P', doc, 'approve')
+        r = self._act('Q', doc, 'approve')
         self.assertEqual(r.data['status'], 'approved')
 
 
@@ -15322,7 +15349,7 @@ class LayerNpSkipIntegrationTest(TestCase):
         self.p_user = UserProfile.objects.create(loginid='np_p', mail='np_p@c.com', role='TE_P')
         self.j_user = UserProfile.objects.create(loginid='np_j', mail='np_j@c.com', role='TE_J')
         self.o_user = UserProfile.objects.create(loginid='np_o', mail='np_o@c.com', role='TE_O')
-        self.users = {'P': self.p_user, 'J': self.j_user, 'O': self.o_user}
+        self.users = {'P': self.p_user, 'Q': self.p_user, 'J': self.j_user, 'O': self.o_user}
 
     def _master_j(self, *rows):
         from .models import PhotoStepS1
@@ -15386,7 +15413,8 @@ class LayerNpSkipIntegrationTest(TestCase):
         rows = {label: st for label, _n, st, _c in mailer._route_rows(doc)}
         self.assertEqual(rows.get(mailer.AGENT_LABEL['J']), 'na')
         self._act('O', doc, 'approve')
-        r = self._act('P', doc, 'approve')
+        self._act('P', doc, 'approve')
+        r = self._act('Q', doc, 'approve')
         self.assertEqual(r.data['status'], 'approved', 'J 없이 나머지가 끝나면 최종 승인돼야 한다')
 
     # claude 수정 (2026-12-17): O 의 Case V 폐지 — 두 표가 전부 키워드 행이어도 J 만 건너뛰고 O 는 만든다(사용자 결정)
@@ -15403,6 +15431,7 @@ class LayerNpSkipIntegrationTest(TestCase):
         self.assertIn('O', mailer.route_agents_for(doc))
         r = self._act('P', doc, 'approve')
         self.assertEqual(r.data['status'], 'under_review', 'O 합의 전에는 최종 승인되면 안 된다')
+        self._act('Q', doc, 'approve')
         r = self._act('O', doc, 'approve')
         self.assertEqual(r.data['status'], 'approved')
 
@@ -15502,6 +15531,7 @@ class LayerNpSkipIntegrationTest(TestCase):
                 self.assertEqual(self._agents(doc), {'PL', 'P', 'O'})
                 r = self._act('P', doc, 'approve')
                 self.assertEqual(r.data['status'], 'under_review')
+                self._act('Q', doc, 'approve')
                 r = self._act('O', doc, 'approve')
                 self.assertEqual(r.data['status'], 'approved')
 
@@ -15625,7 +15655,7 @@ class VocTeamTest(TestCase):
         self.client = APIClient()
         self.users = {
             role: UserProfile.objects.create(loginid=f'vt_{role.lower()}', mail=f'vt_{role.lower()}@c.com', role=role)
-            for role in ('PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE')
+            for role in ('PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE')
         }
 
     def _create(self, role, extra=None):
@@ -17183,7 +17213,7 @@ class RoutePreviewTest(TestCase):
 
     def test_general_route(self):
         self.assertEqual(self._zones({'request_purpose': '신규'}), [
-            ['PL'], ['R', 'RS'], ['P', 'J', 'O', 'RA'],
+            ['PL'], ['R', 'RS'], ['P', 'Q', 'J', 'O', 'RA'],
         ])
 
     def test_general_route_with_sa_e_pa(self):
@@ -17192,7 +17222,7 @@ class RoutePreviewTest(TestCase):
             jayer_rows=[{'st': 'O', 'pp': 'ABC-plel-1'}],
             post_approver_count=1,
         )
-        self.assertEqual(zones, [['PL', 'SA'], ['R', 'RS'], ['P', 'J', 'O', 'E', 'RA', 'PA']])
+        self.assertEqual(zones, [['PL', 'SA'], ['R', 'RS'], ['P', 'Q', 'J', 'O', 'E', 'RA', 'PA']])
 
     def test_inactive_row_keyword_does_not_add_e(self):
         zones = self._zones({'request_purpose': '신규'}, jayer_rows=[{'st': 'X', 'pp': 'plel'}])
@@ -17207,13 +17237,13 @@ class RoutePreviewTest(TestCase):
             'request_purpose': '신규', 'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY],
             'map_type': RequestDocument.MAP_TYPE_EXISTING,
         })
-        self.assertEqual(zones, [['PL'], [], ['P', 'O', 'RA']])
+        self.assertEqual(zones, [['PL'], [], ['P', 'Q', 'O', 'RA']])
 
     def test_overlay_only_new_keeps_r_skips_j(self):
         zones = self._zones({
             'request_purpose': '신규', 'other_purpose': [RequestDocument.OTHER_PURPOSE_OVERLAY], 'map_type': 'NEW',
         })
-        self.assertEqual(zones, [['PL'], ['R', 'RS'], ['P', 'O', 'RA']])
+        self.assertEqual(zones, [['PL'], ['R', 'RS'], ['P', 'Q', 'O', 'RA']])
 
     def test_only_map_route(self):
         self.assertEqual(self._zones({'request_purpose': RequestDocument.ONLY_MAP_PURPOSE}), [
@@ -17222,12 +17252,12 @@ class RoutePreviewTest(TestCase):
 
     def test_map_delete_route(self):
         self.assertEqual(self._zones({'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE}), [
-            ['PL'], ['P', 'J', 'O'], ['R'],
+            ['PL'], ['P', 'Q', 'J', 'O'], ['R'],
         ])
 
     def test_adi_cd_route(self):
         self.assertEqual(self._zones({'request_purpose': RequestDocument.ADI_CD_CHANGE_PURPOSE}), [
-            ['PL'], ['P', 'J'],
+            ['PL'], ['P', 'Q', 'J'],
         ])
 
     def test_does_not_save_document(self):
@@ -18839,3 +18869,288 @@ class ExtraMatchTest(TestCase):
         doc.refresh_from_db()
         self.assertNotIn('confirmed', doc.extra_layer_match)
         self.assertIn('10', doc.extra_layer_match['choices'])
+
+
+# claude 수정 (2026-12-28): TE_Q 권한 + Q 결재 단계 테스트 신설
+@override_settings(POST_APPROVER_LOGINID='')
+class QStageTest(TestCase):
+    """P 단계(P→PV)가 끝나면 Q 단계(Q→QV)가 열리고, TE_P·TE_Q 가 두 단계를 모두 처리한다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+
+        def make(loginid, role):
+            return UserProfile.objects.create(loginid=loginid, mail=f'{loginid}@c.com', role=role, username=loginid)
+
+        self.requester = make('q_req', 'NONE')
+        self.pl_user = make('q_pl', 'PL')
+        self.r_user = make('q_r', 'TE_R')
+        self.p_user, self.p_user2 = make('q_p1', 'TE_P'), make('q_p2', 'TE_P')
+        self.q_user, self.q_user2 = make('q_q1', 'TE_Q'), make('q_q2', 'TE_Q')
+        self.j_user = make('q_j', 'TE_J')
+        self.o_user = make('q_o', 'TE_O')
+        self.master = make('q_m', 'MASTER')
+
+    # ----- 도우미 -----
+
+    def _post(self, user, doc, path, data=None, expect=200):
+        self.client.force_authenticate(user=user)
+        r = self.client.post(f'/api/documents/{doc.id}/{path}/', data or {}, format='json')
+        self.assertEqual(r.status_code, expect, r.content)
+        doc.refresh_from_db()
+        return r
+
+    def _doc(self, detail=None):
+        """상신 → PL 합의(일반 경로면 R·System R 합의까지) 진행해 P 단계가 열린 의뢰서."""
+        doc = RequestDocument.objects.create(
+            title='q-doc', requester=self.requester, requester_name='요청자', requester_email='q_req@c.com',
+            requester_department='dept', product_name='PROD-1', status='draft',
+            additional_notes=json.dumps({
+                'detail': {'line': 'L1', 'process_id': 'PID-1', 'map_type': 'NEW', **(detail or {})},
+                'jayerRows': [{'id': 'j1', 'pp': 'NORMAL'}], 'oayerRows': [{'id': 'o1', 'st': 'O'}],
+            }),
+        )
+        self._post(self.requester, doc, 'submit', {'designated_pl_loginid': self.pl_user.loginid})
+        self._after_submit(doc)
+        return doc
+
+    def _after_submit(self, doc):
+        self._post(self.pl_user, doc, 'peer-approve')
+        if self._step(doc, 'R') and self._step(doc, 'R').action == 'pending':
+            self._post(self.r_user, doc, 'assign-step', {
+                'agent': 'R', 'assignee_loginid': self.r_user.loginid, 'assignee_name': 'r',
+            })
+            _approve_pending_system_r(doc)
+            self._post(self.r_user, doc, 'approve-step', {'agent': 'R'})
+
+    def _step(self, doc, agent):
+        return ApprovalStep.objects.filter(document=doc, agent=agent).order_by('-round', '-id').first()
+
+    def _act(self, user, doc, agent, verb='approve', reviewers=None):
+        if agent in ('P', 'Q', 'J', 'O'):
+            self._post(user, doc, 'claim-step', {'agent': agent})
+        body = {'agent': agent, 'comment': verb}
+        if reviewers:
+            body['reviewer_loginids'] = [u.loginid for u in reviewers]
+        return self._post(user, doc, f'{verb}-step', body)
+
+    def _finish_j_o(self, doc):
+        self._act(self.j_user, doc, 'J')
+        self._act(self.o_user, doc, 'O')
+
+    def _mails(self, doc, event, since=0):
+        return [sorted(n.recipients) for n in
+                MailNotification.objects.filter(document=doc, event_type=event, id__gt=since).order_by('id')]
+
+    def _last_mail_id(self):
+        return MailNotification.objects.order_by('-id').values_list('id', flat=True).first() or 0
+
+    # ----- 진행 순서 -----
+
+    def test_q_opens_after_p_and_is_required_for_final_approval(self):
+        doc = self._doc()
+        self.assertIsNone(self._step(doc, 'Q'), 'P 가 끝나기 전에는 Q 가 없어야 한다')
+        self._finish_j_o(doc)
+        self._act(self.p_user, doc, 'P')
+        q = self._step(doc, 'Q')
+        self.assertEqual((q.action, q.assignee, q.due_date, q.round), ('pending', None, None, 1))
+        self.assertEqual(doc.status, 'under_review')
+        self._act(self.q_user, doc, 'Q')
+        self.assertEqual(doc.status, 'approved')
+
+    def test_q_waits_for_p_reviewers_and_finishes_after_q_reviewers(self):
+        doc = self._doc()
+        self._finish_j_o(doc)
+        self._act(self.p_user, doc, 'P', reviewers=[self.p_user2, self.q_user])
+        self._act(self.p_user2, doc, 'PV')
+        self.assertIsNone(self._step(doc, 'Q'), 'P 검토자가 남아 있으면 Q 가 열리면 안 된다')
+        self._act(self.q_user, doc, 'PV')
+        self.assertIsNotNone(self._step(doc, 'Q'))
+
+        self._act(self.q_user, doc, 'Q', reviewers=[self.q_user2, self.p_user])
+        self.assertIsNone(self._step(doc, 'QV').due_date)
+        self._act(self.q_user2, doc, 'QV')
+        self.assertEqual(doc.status, 'under_review', 'Q 검토자가 남아 있으면 승인되면 안 된다')
+        self._act(self.p_user, doc, 'QV')
+        self.assertEqual(doc.status, 'approved')
+        self.assertEqual(ApprovalStep.objects.filter(document=doc, agent='Q').count(), 1)
+
+    def test_both_roles_handle_both_stages(self):
+        for p_actor, q_actor in ((self.p_user, self.p_user), (self.q_user, self.q_user),
+                                 (self.p_user, self.q_user), (self.q_user, self.p_user)):
+            with self.subTest(p=p_actor.role, q=q_actor.role):
+                doc = self._doc()
+                self._act(p_actor, doc, 'P')
+                self._act(q_actor, doc, 'Q')
+                self._finish_j_o(doc)
+                self.assertEqual(doc.status, 'approved')
+
+    def test_other_team_cannot_handle_q(self):
+        doc = self._doc()
+        self._act(self.p_user, doc, 'P')
+        self._post(self.j_user, doc, 'claim-step', {'agent': 'Q'}, expect=403)
+        self._post(self.q_user, doc, 'claim-step', {'agent': 'J'}, expect=403)
+        self._post(self.q_user, doc, 'claim-step', {'agent': 'Q'})
+        self._post(self.j_user, doc, 'approve-step', {'agent': 'Q'}, expect=403)
+        self._post(self.q_user, doc, 'approve-step',
+                   {'agent': 'Q', 'reviewer_loginids': [self.j_user.loginid]}, expect=400)
+        self._post(self.q_user, doc, 'approve-step',
+                   {'agent': 'Q', 'reviewer_loginids': [self.q_user.loginid]}, expect=400)
+        self.assertEqual(self._step(doc, 'Q').action, 'pending')
+
+    # ----- 문서 유형 -----
+
+    def test_adi_cd_change_needs_q(self):
+        doc = self._doc({'request_purpose': RequestDocument.ADI_CD_CHANGE_PURPOSE})
+        self._act(self.j_user, doc, 'J')
+        self._act(self.p_user, doc, 'P')
+        self.assertEqual(doc.status, 'under_review')
+        self._act(self.q_user, doc, 'Q')
+        self.assertEqual(doc.status, 'approved')
+
+    def test_map_delete_with_reviewer_opens_q_then_r(self):
+        doc = self._doc({'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE})
+        self._finish_j_o(doc)
+        self._act(self.p_user, doc, 'P', reviewers=[self.p_user2])
+        self._act(self.p_user2, doc, 'PV')
+        self.assertIsNotNone(self._step(doc, 'Q'))
+        self._act(self.q_user, doc, 'Q', reviewers=[self.q_user2])
+        self.assertIsNone(self._step(doc, 'R'), 'Q 검토자가 남아 있으면 R 이 열리면 안 된다')
+        self._act(self.q_user2, doc, 'QV')
+        self.assertIsNotNone(self._step(doc, 'R'))
+
+    @override_settings(POST_APPROVER_LOGINID='q_r')
+    def test_only_map_has_no_q(self):
+        doc = self._doc({'request_purpose': RequestDocument.ONLY_MAP_PURPOSE})
+        self._post(self.r_user, doc, 'approve-step', {'agent': 'RA'})
+        self.assertEqual(doc.status, 'approved')
+        self.assertIsNone(self._step(doc, 'Q'))
+        self.assertFalse(doc.is_q_skipped())
+        rows = {label: status for label, _n, status, _c in mailer._route_rows(doc)}
+        self.assertEqual(rows['Q'], 'na')
+
+    # ----- 배포 전에 P 가 끝난 회차 -----
+
+    def _legacy_doc(self, detail=None):
+        """Q 도입 전 배포본에서 P 가 끝난 의뢰서 — P 만 합의돼 있고 Q 단계가 없다."""
+        doc = self._doc(detail)
+        ApprovalStep.objects.filter(document=doc, agent='P').update(action='approved', assignee=self.p_user)
+        return doc
+
+    def test_round_finished_before_q_existed_completes_without_q(self):
+        for detail in ({}, {'request_purpose': RequestDocument.ADI_CD_CHANGE_PURPOSE}):
+            with self.subTest(detail=detail):
+                doc = self._legacy_doc(detail)
+                self.assertTrue(doc.is_q_skipped())
+                self.assertNotIn('Q', mailer.route_agents_for(doc))
+                self._act(self.j_user, doc, 'J')
+                if self._step(doc, 'O'):
+                    self._act(self.o_user, doc, 'O')
+                self.assertEqual(doc.status, 'approved')
+
+    def test_map_delete_finished_p_before_q_existed_opens_r(self):
+        doc = self._legacy_doc({'request_purpose': RequestDocument.MAP_DELETE_EDIT_PURPOSE})
+        self._finish_j_o(doc)
+        self.assertIsNotNone(self._step(doc, 'R'))
+
+    def test_pending_p_reviewer_at_deploy_still_goes_through_q(self):
+        doc = self._legacy_doc()
+        ApprovalStep.objects.create(document=doc, agent='PV', action='pending', round=1, assignee=self.p_user2)
+        self.assertFalse(doc.is_q_skipped())
+        self._act(self.p_user2, doc, 'PV')
+        self.assertIsNotNone(self._step(doc, 'Q'))
+
+    # ----- 반려·재상신·철회 -----
+
+    def test_reject_by_q_is_treated_like_p(self):
+        doc = self._doc()
+        self._act(self.p_user, doc, 'P')
+        self._act(self.q_user, doc, 'Q', verb='reject')
+        self.assertEqual(doc.status, 'rejected')
+        self._post(self.requester, doc, 'resubmit', {'designated_pl_loginid': self.pl_user.loginid})
+        self._post(self.pl_user, doc, 'peer-approve')
+        agents = set(ApprovalStep.objects.filter(document=doc, round=2).values_list('agent', flat=True))
+        self.assertEqual(agents, {'PL', 'P', 'J', 'O'}, 'R 은 생략되고 Q 는 P 가 다시 끝난 뒤에 열린다')
+
+    def test_withdraw_asks_p_and_q_separately(self):
+        doc = self._doc()
+        self._act(self.p_user, doc, 'P')
+        self._post(self.q_user, doc, 'claim-step', {'agent': 'Q'})
+        self._post(self.requester, doc, 'withdraw', {'reason': '사유'})
+        wr = WithdrawRequest.objects.get(document=doc)
+        agents = set(ApprovalStep.objects.filter(id__in=wr.target_step_ids).values_list('agent', flat=True))
+        self.assertTrue({'P', 'Q'} <= agents, agents)
+
+    # ----- 메일 -----
+
+    def test_q_mails_go_to_both_roles_until_claimed(self):
+        doc = self._doc()
+        since = self._last_mail_id()
+        self._act(self.p_user, doc, 'P')
+        team = ['q_p1@c.com', 'q_p2@c.com', 'q_q1@c.com', 'q_q2@c.com']
+        self.assertEqual(self._mails(doc, 'stage_arrival', since), [team])
+        self.assertEqual(self._mails(doc, 'notify_p_completed', since), [['q_o@c.com'], ['q_j@c.com']])
+        step = self._step(doc, 'Q')
+        step.assignee = self.q_user
+        self.assertEqual(mailer.resolve_stage_recipients(doc, 'Q', step), ['q_q1@c.com'])
+
+        since = self._last_mail_id()
+        self._finish_j_o(doc)
+        self.assertEqual(self._mails(doc, 'notify_rjo_completed', since), [team])
+
+    def test_p_completed_mail_and_q_open_happen_once_after_reviewer(self):
+        doc = self._doc()
+        since = self._last_mail_id()
+        self._act(self.p_user, doc, 'P', reviewers=[self.p_user2])
+        self.assertEqual(self._mails(doc, 'notify_p_completed', since), [])
+        self._act(self.p_user2, doc, 'PV')
+        self._act(self.q_user, doc, 'Q')
+        self.assertEqual(len(self._mails(doc, 'notify_p_completed', since)), 2)
+
+    def test_reject_mail_to_p_team_is_one_even_when_p_and_q_remain(self):
+        doc = self._doc()
+        self._act(self.j_user, doc, 'J', verb='reject')
+        _individual, groups = mailer.resolve_reject_recipients(doc)
+        self.assertEqual(set(groups), {'P', 'O'})
+        self.assertEqual(sorted(groups['P']), ['q_p1@c.com', 'q_p2@c.com', 'q_q1@c.com', 'q_q2@c.com'])
+
+    # ----- 변경 감지·매칭·권한 -----
+
+    def test_auto_reject_stops_only_after_q(self):
+        from . import layer_drift
+        doc = self._doc()
+        self._finish_j_o(doc)
+        self._act(self.p_user, doc, 'P')
+        self.assertFalse(layer_drift.is_pjo_agreed(doc))
+        ApprovalStep.objects.filter(document=doc, agent='Q').update(action='approved')
+        self.assertTrue(layer_drift.is_pjo_agreed(doc))
+
+    def test_extra_match_editable_by_te_q_until_p_stage_ends(self):
+        from . import extra_match
+        doc = self._doc()
+        self.assertTrue(extra_match.can_edit(self.q_user, doc))
+        self._act(self.q_user, doc, 'P')
+        doc = RequestDocument.objects.get(pk=doc.pk)
+        self.assertFalse(extra_match.can_edit(self.q_user, doc))
+        self.assertFalse(extra_match.can_edit(self.p_user, doc))
+
+    def test_te_q_has_same_settings_as_te_p(self):
+        self.client.force_authenticate(user=self.q_user)
+        r = self.client.patch(f'/api/users/{self.q_user.id}/submit-mail/', {'receive_submit_mail': True}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(mailer.resolve_submit_subscriber_recipients(_make_document(self.requester)), ['q_q1@c.com'])
+        r = self.client.patch(f'/api/users/{self.q_user.id}/voc-mail/', {'receive_voc_mail': False}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertIn('TE_Q', UserProfile.MAIL_LINE_FILTER_ROLES)
+
+    def test_popybara_status_tells_q_not_open_yet(self):
+        from types import SimpleNamespace
+        from .views import _popybara_document_summary
+        doc = self._doc()
+        text = _popybara_document_summary(SimpleNamespace(user=self.master, query_params={}), doc.id)
+        self.assertIn('QQQ(Q) PHPSI(P) 합의가 끝나면 열림', text)
+        self.assertNotIn('해당없음: QQQ', text)
+        self._act(self.p_user, doc, 'P')
+        text = _popybara_document_summary(SimpleNamespace(user=self.master, query_params={}), doc.id)
+        self.assertIn('QQQ(Q) 대기중', text)
