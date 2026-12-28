@@ -2641,6 +2641,34 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
   삭제 후 그룹 탭을 다시 불러온다.
 - 테스트: `backend/api/tests.py::GroupCreatorTransferOnUserDeleteTest`
 
+### 9-3b. 처리할 결재가 남은 사용자의 삭제·역할 변경 차단 (2026-12-28 추가, B-30)
+
+검토자 계정을 지우거나 '권한 없음'으로 바꾸면 의뢰서가 처리할 수 없는 사람을 계속 기다렸다. 이제 권한 관리의
+**사용자 삭제**(`DELETE /api/users/{id}/`)와 **역할 변경**(`POST /api/users/{id}/assign-role/`)은 처리할 결재가 남아 있으면
+**400** 으로 막고, 의뢰서 제목과 단계를 최대 3건(나머지는 '외 N건') 안내한다. **MASTER 도 똑같이 막힌다**.
+
+- 대상: `under_review`·`pause` 의뢰서의 **현재 회차 대기 단계** 담당자. 반려·완료 문서와 지난 회차의 대기 단계는 보지 않는다.
+
+| 남은 단계 | 처리 | 먼저 할 일 |
+|---|---|---|
+| PL·SA·PA | 막음 | 본인 합의, 또는 '결재 경로 변경'으로 교체 |
+| R | 막음 | 본인 합의, 또는 MASTER 재지정(`assign-step`) |
+| EV | 막음 | 본인 합의, 또는 MASK 검토자 교체 |
+| RV·PV·RA | 막음 | 본인 합의, 또는 MASTER 대리 합의 |
+| P·J·O·E(검토중 선점) | 막지 않음 | 같은 팀이 이어서 처리할 수 있다 |
+
+- **아직 단계가 열리지 않은 제품 후결자**(`detail.post_approvers`)도 막는다 — 계정이 없으면 `mailer.product_post_approver_users` 가
+  조용히 빼서 필수 후결 단계(PA)가 아예 생기지 않았다. MAP 삭제·ADI CD 변경은 후결자가 없어 제외한다.
+- 허용하는 역할 변경: MASTER 로 변경(결재가 멈추지 않음), 같은 역할, **'권한 없음' 사용자에게 역할 부여**(이미 멈춘 결재를 푸는 방법).
+- 고정 R 후결자는 대기 단계가 하나라도 있으면 삭제·역할 변경이 막힌다. 후결 단계가 열리기 전인 의뢰서까지는 확인하지 않는다.
+- 이 변경 이전에 담당자 없이 남은 단계는 풀리지 않는다 — PL 검토 단계는 작성자의 '수정 후 재상신', 그 밖에는 MASTER 대리 합의로 푼다.
+  '결재 경로 변경'으로 새 PL 을 추가하는 것만으로는 담당자 없는 단계가 남아 진행되지 않는다.
+- 구현: `backend/api/views.py` `pending_approval_documents`·`pending_approval_block_response`. **사용자 삭제·역할 변경 경로를 새로 만들면
+  같은 검사를 반드시 거쳐야 한다.** 마이그레이션 없음. 화면은 서버 문구를 토스트로 보여 준다.
+- MASTER 가 '+ 사용자 추가'로 다른 역할의 사람을 옮길 때도 같은 검사를 거치며, 실패한 사람마다 `이름: 이유` 알림을 띄운다
+  (`PermissionPage.tsx` `handleSubmit`, `permission.add_fail_reason`). 일부만 실패하면 성공·실패 인원 알림도 함께 나오고, 실패한 사람만 선택된 채 창이 남는다.
+- 테스트: `backend/api/tests.py::PendingApprovalUserGuardTest`, `frontend/src/pages/PermissionPage.addUserReason.test.tsx`
+
 ### 9-5. 회차별 실제 상신자 (2026-10-27 추가)
 
 의뢰자(`requester`)는 최초 작성자로 고정되지만(§9-3), 공유 그룹 멤버가 상신·재상신할 수 있으므로

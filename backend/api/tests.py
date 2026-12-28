@@ -6093,6 +6093,137 @@ class GroupCreatorTransferOnUserDeleteTest(TestCase):
         self.assertEqual(group.creator_id, self.creator.id)
 
 
+# claude 수정 (2026-12-28): 처리할 결재가 남은 사용자의 삭제·역할 변경 차단 회귀 테스트 (B-30)
+class PendingApprovalUserGuardTest(TestCase):
+    """처리할 결재가 남은 사용자는 삭제·역할 변경이 400 으로 막히고, 안내에 의뢰서·단계가 나온다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.author = self._user('pg_author', 'PL')
+        self.target = self._user('pg_target', 'PL')
+        self.peer = self._user('pg_peer', 'PL')
+        self.master = self._user('pg_master', 'MASTER')
+
+    def _user(self, loginid, role):
+        return UserProfile.objects.create(loginid=loginid, username=loginid, mail=f'{loginid}@c.com', role=role)
+
+    def _doc(self, title='pg-doc', status='under_review', **detail):
+        return RequestDocument.objects.create(
+            title=title, requester=self.author, requester_name='작성자', requester_email='pg_author@c.com',
+            product_name='PROD-1', status=status, additional_notes=json.dumps({'detail': detail}),
+        )
+
+    def _step(self, doc, agent='PL', user=None, action='pending', round=1):
+        user = user or self.target
+        return ApprovalStep.objects.create(
+            document=doc, agent=agent, action=action, round=round, assignee=user, assignee_name=user.username,
+        )
+
+    def _delete(self, by=None, target=None):
+        self.client.force_authenticate(user=by or self.master)
+        return self.client.delete(f'/api/users/{(target or self.target).id}/')
+
+    def _assign(self, role, target=None):
+        self.client.force_authenticate(user=self.master)
+        return self.client.post(f'/api/users/{(target or self.target).id}/assign-role/', {'role': role}, format='json')
+
+    def test_delete_blocked_for_peer_and_master(self):
+        step = self._step(self._doc())
+        for by in (self.peer, self.master):
+            r = self._delete(by)
+            self.assertEqual(r.status_code, 400, r.content)
+            self.assertIn('삭제할 수 없습니다: pg-doc (검토).', r.data['error'])
+        step.refresh_from_db()
+        self.assertEqual(step.assignee_id, self.target.id)
+
+    def test_every_assigned_stage_blocks_delete_and_role_change(self):
+        for agent in ('PL', 'SA', 'R', 'RV', 'PV', 'EV', 'RA', 'PA'):
+            with self.subTest(agent=agent):
+                doc = self._doc()
+                self._step(doc, agent)
+                self.assertEqual(self._delete().status_code, 400)
+                r = self._assign('NONE')
+                self.assertEqual(r.status_code, 400, r.content)
+                self.assertIn('역할을 변경할 수 없습니다', r.data['error'])
+                self.target.refresh_from_db()
+                self.assertEqual(self.target.role, 'PL')
+                doc.delete()
+
+    def test_claimed_stage_does_not_block(self):
+        """J/O/E/P 선점자는 같은 팀이 이어서 처리할 수 있어 막지 않는다."""
+        doc = self._doc()
+        for agent in ('J', 'O', 'E', 'P'):
+            self._step(doc, agent)
+        self.assertEqual(self._assign('NONE').status_code, 200)
+        self.assertEqual(self._delete().status_code, 204)
+
+    def test_paused_document_blocks(self):
+        self._step(self._doc(status='pause'))
+        self.assertEqual(self._delete().status_code, 400)
+
+    def test_finished_documents_and_past_rounds_do_not_block(self):
+        self._step(self._doc(status='rejected'))
+        self._step(self._doc(status='approved'), 'PV')
+        doc = self._doc()
+        self._step(doc, round=1)
+        self._step(doc, user=self.peer, round=2)
+        self._step(self._doc(), action='approved')
+        self.assertEqual(self._delete().status_code, 204)
+
+    def test_role_change_allowed_when_approval_cannot_stall(self):
+        """MASTER 승격, 같은 역할, '권한 없음' 사용자에게 역할 부여(멈춘 결재를 푸는 방법)는 허용한다."""
+        self._step(self._doc())
+        self.assertEqual(self._assign('PL').status_code, 200)
+        UserProfile.objects.filter(pk=self.target.pk).update(role='NONE')
+        self.assertEqual(self._assign('PL').status_code, 200)
+        self.assertEqual(self._assign('MASTER').status_code, 200)
+
+    def test_delete_allowed_after_reviewer_is_changed(self):
+        """'결재 경로 변경'으로 검토자를 바꾸면 삭제할 수 있고, 새 검토자 합의로 다음 단계가 열린다."""
+        doc = self._doc()
+        self._step(doc)
+        self.assertEqual(self._delete().status_code, 400)
+        self.client.force_authenticate(user=self.author)
+        r = self.client.post(f'/api/documents/{doc.id}/change-route/',
+                             {'designated_pl_loginids': [self.peer.loginid]}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(self._delete().status_code, 204)
+        self.client.force_authenticate(user=self.peer)
+        r = self.client.post(f'/api/documents/{doc.id}/peer-approve/', {}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertTrue(ApprovalStep.objects.filter(document=doc, agent='R').exists())
+
+    def test_planned_product_post_approver_blocks_until_stage_opens(self):
+        """후결 단계가 열리기 전에 지정된 제품 후결자도 막고, 열린 뒤에는 실제 단계로만 판단한다."""
+        people = [{'loginid': self.target.loginid, 'name': 'x'}]
+        doc = self._doc(post_approvers=people)
+        self._step(doc, user=self.peer)
+        r = self._delete()
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertIn('pg-doc (제품 후결자 예정)', r.data['error'])
+        self.assertEqual(self._assign('NONE').status_code, 400)
+        self._step(doc, 'PA', action='approved')
+        self.assertEqual(self._delete().status_code, 204)
+
+    def test_loginid_mentioned_elsewhere_does_not_block(self):
+        """통보처나 비슷한 loginid 는 후결자로 보지 않는다. 후결자가 없는 문서 유형도 제외한다."""
+        other = self._user('pg_target2', 'PL')
+        self._doc(notifiers=[{'loginid': self.target.loginid, 'name': 'x'}],
+                  post_approvers=[{'loginid': other.loginid, 'name': 'x'}])
+        self._doc(request_purpose=RequestDocument.MAP_DELETE_EDIT_PURPOSE,
+                  post_approvers=[{'loginid': self.target.loginid, 'name': 'x'}])
+        self.assertEqual(self._delete().status_code, 204)
+        self.assertEqual(self._delete(target=other).status_code, 400)
+
+    def test_message_lists_three_documents_and_counts_the_rest(self):
+        for i in range(1, 6):
+            self._step(self._doc(title=f'문서{i}'))
+        message = self._delete().data['error']
+        self.assertIn('문서1 (검토), 문서2 (검토), 문서3 (검토) 외 2건', message)
+        self.assertNotIn('문서4', message)
+
+
 class ReviewItemSyncTest(TestCase):
     """J 단계 검토 항목 — 마스터 목록 ↔ 문서 사본 동기화 (review_items.py).
 

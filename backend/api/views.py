@@ -30,7 +30,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from django.db import connection, transaction
 from django.contrib.auth import get_user_model
 User = get_user_model()
-from django.db.models import Q, Max, Exists, OuterRef, Prefetch
+from django.db.models import F, Q, Max, Exists, OuterRef, Prefetch
 from .models import (
     RequestDocument, ApprovalStep, PauseRequest, WithdrawRequest, VOC, VocComment, Line, ProcessProduct,
     ProductProcessId, AdminNotice,
@@ -6678,6 +6678,82 @@ USER_DELETE_FAILED_MESSAGE = '사용자 삭제 중 오류가 발생했습니다.
 # claude 수정 (2026-10-27): 그룹 생성자 이관 시 새 생성자에게 같은 이름의 그룹이 있으면 붙일 접미사 (B-31)
 GROUP_TRANSFER_NAME_SUFFIX = ' ({n})'
 GROUP_TRANSFER_NAME_SUFFIX_START = 2
+# claude 수정 (2026-12-28): 처리할 결재가 남은 사용자의 삭제·역할 변경 차단 (B-30)
+# 담당자가 사라지면 이어받을 방법이 없거나 제한적인 단계 → 안내에 쓰는 이름(화면 표기와 같게).
+# J/O/E/P(검토중 선점)는 같은 팀이 이어서 처리할 수 있어 넣지 않는다.
+PENDING_APPROVAL_STAGE_LABEL = {
+    'PL': '검토',
+    'SA': '영업/기술지원 합의자',
+    'R': 'RFG',
+    'RV': 'RFG 검토자',
+    'PV': 'PHPSI 검토자',
+    'EV': 'MASK 검토자',
+    'RA': 'R 후결자',
+    'PA': '제품 후결자',
+}
+PENDING_APPROVAL_PLANNED_PA_LABEL = '제품 후결자 예정'
+PENDING_APPROVAL_DOC_STATUSES = ('under_review', 'pause')
+PENDING_APPROVAL_MAX_DOCS = 3
+PENDING_APPROVAL_ACTION_DELETE = '삭제할'
+PENDING_APPROVAL_ACTION_ROLE = '역할을 변경할'
+
+
+def pending_approval_documents(user):
+    """user 가 처리해야 할 결재가 남은 진행 중(중단 포함) 의뢰서를 [(제목, [단계 이름, ...]), ...] 로 돌려준다.
+
+    - 현재 회차의 대기 단계만 본다(지난 회차에 남은 대기 단계는 이력일 뿐이다).
+    - 상신 때 지정했지만 후결 단계가 아직 열리지 않은 제품 후결자도 포함한다 — 계정이 없으면
+      `mailer.product_post_approver_users` 가 조용히 빼 버려 후결 단계 자체가 생기지 않는다.
+    """
+    found = {}
+    steps = (
+        ApprovalStep.objects.filter(
+            assignee=user, action='pending', agent__in=PENDING_APPROVAL_STAGE_LABEL,
+            document__status__in=PENDING_APPROVAL_DOC_STATUSES,
+        )
+        .annotate(current_round=Max('document__approval_steps__round'))
+        .filter(round=F('current_round'))
+        .order_by('document_id', 'id')
+        .values_list('document_id', 'document__title', 'agent')
+    )
+    for doc_id, title, agent in steps:
+        labels = found.setdefault(doc_id, (title, []))[1]
+        label = PENDING_APPROVAL_STAGE_LABEL[agent]
+        if label not in labels:
+            labels.append(label)
+
+    # additional_notes 전체를 파싱하지 않도록 loginid 가 들어 있는 문서로 먼저 좁힌다.
+    candidates = RequestDocument.objects.filter(
+        status__in=PENDING_APPROVAL_DOC_STATUSES, additional_notes__contains=user.loginid,
+    ).order_by('id')
+    for document in candidates:
+        if document.is_map_delete_edit() or document.is_adi_cd_change():
+            continue
+        if user not in mailer.product_post_approver_users(document):
+            continue
+        current_round = document.approval_steps.aggregate(Max('round'))['round__max']
+        if document.approval_steps.filter(round=current_round, agent__in=('RA', 'PA')).exists():
+            continue
+        found.setdefault(document.id, (document.title, []))[1].append(PENDING_APPROVAL_PLANNED_PA_LABEL)
+    return list(found.values())
+
+
+def pending_approval_block_response(user, action_text):
+    """처리할 결재가 남아 있으면 의뢰서를 안내하는 400 Response, 없으면 None."""
+    documents = pending_approval_documents(user)
+    if not documents:
+        return None
+    listed = ', '.join(
+        f"{title} ({', '.join(labels)})" for title, labels in documents[:PENDING_APPROVAL_MAX_DOCS]
+    )
+    rest = len(documents) - PENDING_APPROVAL_MAX_DOCS
+    if rest > 0:
+        listed += f' 외 {rest}건'
+    return Response(
+        {'error': f'처리할 결재가 남아 있어 {action_text} 수 없습니다: {listed}. '
+                  '먼저 결재를 처리하거나 담당자를 변경해 주세요.'},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
 
 
 class UserViewSet(viewsets.ModelViewSet):
@@ -6894,6 +6970,13 @@ class UserViewSet(viewsets.ModelViewSet):
             if role != requester_role:
                 return Response({'error': '자신의 역할로만 부여할 수 있습니다.'}, status=status.HTTP_403_FORBIDDEN)
 
+        # claude 수정 (2026-12-28): 처리할 결재가 남은 사용자는 역할 변경을 막는다(B-30). MASTER 로 올리는 변경은
+        # 결재가 멈추지 않고, '권한 없음' 사용자에게 역할을 주는 것은 멈춘 결재를 푸는 방법이라 허용한다.
+        if role not in (user.role, 'MASTER') and user.role != 'NONE':
+            blocked = pending_approval_block_response(user, PENDING_APPROVAL_ACTION_ROLE)
+            if blocked:
+                return blocked
+
         # 역할 배정 시각 갱신('최근 추가순' 정렬용). NONE(역할 회수)이면 초기화한다.
         assigned_at = timezone.now() if role != 'NONE' else None
         User.objects.filter(pk=user.pk).update(role=role, role_assigned_at=assigned_at)
@@ -6973,6 +7056,11 @@ class UserViewSet(viewsets.ModelViewSet):
                 return Response({'error': '자기 자신은 삭제할 수 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
             if caller_role != target_role:
                 return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
+
+        # claude 수정 (2026-12-28): 처리할 결재가 남은 사용자는 MASTER 도 삭제할 수 없다 — 담당자 없는 단계가 남아 결재가 멈춘다(B-30)
+        blocked = pending_approval_block_response(user, PENDING_APPROVAL_ACTION_DELETE)
+        if blocked:
+            return blocked
 
         user_id = user.id
         try:

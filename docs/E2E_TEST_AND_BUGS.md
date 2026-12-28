@@ -1130,6 +1130,8 @@ curl -sI https://localhost:10010/ | grep -iE "content-security-policy|x-frame-op
 - ❌ 제목·본문에 **원문 그대로** 들어간다(재현✅). 결재 메일(`_build_message`)은 `escape()` 처리되는데 **VOC 메일만 누락** → §5 **B-33**
 
 #### T-S4 사용자 삭제가 진행 중 결재에 미치는 영향 — **회복 불가 경로 있음**
+> **2026-12-28 수정(B-30)**: 처리할 결재가 남은 R·RA·RV·PV·EV(및 PL·SA·PA) 담당자는 삭제·역할 변경이 **400** 으로 막힌다. 아래 표에서 지금도 삭제되는 것은 J/O/E/P 선점자뿐이다.
+
 | 삭제 대상 | 결과 | 회복 |
 |---|---|---|
 | J/O/E/P **검토중 선점자** | `assignee=None`으로 초기화 | ✅ 다른 팀원이 **재-검토중 선점 가능**(재현✅ 200) |
@@ -1236,6 +1238,8 @@ curl -sI https://localhost:10010/ | grep -iE "content-security-policy|x-frame-op
 - 검증 방법: 위 1~3을 **격리된 개발 DB**에서만 재현할 것. 운영에서 시도 금지.
 
 ### X-12 담당자 계정 삭제 × 진행 중 결재 (교착) — 2차 추가
+> **2026-12-28 수정**: 이제 2번에서 삭제가 400 으로 막히고 남은 의뢰서가 안내된다(B-30). 아래는 수정 전 동작이다.
+
 1. 문서가 병렬 단계 진입(P/O/RA pending), RA는 고정 후결자 + 추가 후결자 2명
 2. 권한관리에서 **추가 후결자 계정을 삭제**(MASTER 또는 같은 역할 동료)
 3. ❌ 그 RA 단계는 `assignee=None, pending` 고아로 남고 **claim·합의·재지정 전부 불가**(재현✅)
@@ -1707,7 +1711,11 @@ curl -sI https://localhost:10010/ | grep -iE "content-security-policy|x-frame-op
 
 ---
 
-### 🟠 B-30 담당자 계정 삭제 시 RA/RV/PV/EV 단계가 고아가 되어 결재가 영구 교착 **재현✅**
+### ✅ B-30 담당자 계정 삭제 시 RA/RV/PV/EV 단계가 고아가 되어 결재가 영구 교착 **재현✅** → ✅**수정완료(2026-12-28)**
+> **수정(2026-12-28)**: 처리할 결재가 남은 사용자는 삭제·역할 변경을 400 으로 막는다(MASTER 포함). PL·SA·R·PA 와 아직 단계가
+> 열리지 않은 제품 후결자도 같은 문제가 있어 함께 막았다. 규칙은 `docs/APPROVAL.md` §9-3b, 테스트는 `PendingApprovalUserGuardTest`.
+> 이미 담당자 없이 남은 단계는 이 수정으로 풀리지 않는다. 아래는 수정 전 기록이다.
+
 - 위치: `models.py`(`ApprovalStep.assignee = ForeignKey(..., on_delete=SET_NULL)`),
   `views.py:160`(`_can_act_on_step`) / `:178`(`_can_assign_step`) / `:195`(`_can_claim_step`), `views.py:2445`(`UserViewSet.destroy`)
 - 내용: 계정이 지워지면 `assignee=None`이 되는데,
@@ -2949,7 +2957,7 @@ B-13(잘못된 버튼 노출)·X-4·X-5 의 공통 뿌리이며, 통계(`stats`)
 ### R-14 🟠 사용자 삭제가 도메인 상태를 고려하지 않는다 (2차 추가)
 `UserViewSet.destroy`는 "같은 역할끼리 삭제 가능"만 검사하고, 그 사용자가 **진행 중 결재의 담당자인지,
 그룹 생성자인지** 전혀 보지 않는다. 결과가 B-30(결재 교착)·B-31(그룹 소실)이다.
-(2026-10-27: B-31 은 destroy 가 삭제 직전에 그룹을 남은 멤버에게 이관하도록 수정 — B-30 은 미수정)
+(2026-10-27: B-31 은 destroy 가 삭제 직전에 그룹을 남은 멤버에게 이관하도록 수정. 2026-12-28: B-30 은 처리할 결재가 남은 사용자의 삭제·역할 변경을 막도록 수정)
 FK 정책도 일관되지 않다 — `ApprovalStep.assignee`/`RequestDocument.requester`는 `SET_NULL`인데
 `UserGroup.creator`/`AddressBook.owner`는 `CASCADE`다. **삭제 전 영향도 점검(pre-check)** 이 필요하다.
 
@@ -3000,7 +3008,7 @@ serializer 가 `requester_loginid` 를 이미 내려주므로 전부 그것으�
 - [ ] T-R1~R5 업로드·미디어·보안헤더
 - [ ] T-S1~S5 XSS·제출자 위조·사용자 삭제 파급
 - [ ] X-11 XSS→권한상승 체인 (**격리 DB에서만**)
-- [ ] X-12 담당자 삭제 후 결재 교착
+- [x] X-12 담당자 삭제 후 결재 교착(2026-12-28 B-30 수정 — 삭제가 400 으로 막힘)
 - [ ] X-13 PL 단계 중단요청 고착
 
 버그 수정 후 재확인:
@@ -3024,7 +3032,7 @@ serializer 가 `requester_loginid` 를 이미 내려주므로 전부 그것으�
 - [ ] B-06 pause 문서에서 `peer-approve/` / `peer-reject/` / `peer-submit/` / `change-designee/` → **전부 400**
 - [ ] B-06(프론트) pause 문서 상세에서 '합의/반려/검토중/담당자 지정' 버튼이 **보이지 않음**
 - [ ] B-32 PL 합의 후 중단요청 state → **cancelled**
-- [ ] B-30 후결자 계정 삭제 후에도 최종 승인 **도달 가능**
+- [x] B-30 처리할 결재가 남은 사용자 삭제·역할 변경 → **400**(2026-12-28 수정)
 - [x] B-31 그룹 생성자 삭제 후 그룹 **잔존**(남은 멤버에게 이관 — 2026-10-27 수정)
 - [x] B-04 `POST_APPROVER_LOGINID` 미설정 + Only MAP → R 합의로 approved 되지 **않음**(미설정 시 기동 차단, 계정 없음 시 400 — 2026-10-27 수정)
 - [ ] B-07 R 담당자로 TE_R 아닌 사용자 지정 → **400**
