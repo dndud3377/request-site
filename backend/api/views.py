@@ -6680,13 +6680,14 @@ GROUP_TRANSFER_NAME_SUFFIX = ' ({n})'
 GROUP_TRANSFER_NAME_SUFFIX_START = 2
 # claude 수정 (2026-12-28): 처리할 결재가 남은 사용자의 삭제·역할 변경 차단 (B-30)
 # 담당자가 사라지면 이어받을 방법이 없거나 제한적인 단계 → 안내에 쓰는 이름(화면 표기와 같게).
-# J/O/E/P(검토중 선점)는 같은 팀이 이어서 처리할 수 있어 넣지 않는다.
+# J/O/E/P/Q(검토중 선점)는 같은 팀이 이어서 처리할 수 있어 넣지 않는다.
 PENDING_APPROVAL_STAGE_LABEL = {
     'PL': '검토',
     'SA': '영업/기술지원 합의자',
     'R': 'RFG',
     'RV': 'RFG 검토자',
     'PV': 'PHPSI 검토자',
+    'QV': 'QQQ 검토자',
     'EV': 'MASK 검토자',
     'RA': 'R 후결자',
     'PA': '제품 후결자',
@@ -6694,8 +6695,8 @@ PENDING_APPROVAL_STAGE_LABEL = {
 PENDING_APPROVAL_PLANNED_PA_LABEL = '제품 후결자 예정'
 PENDING_APPROVAL_DOC_STATUSES = ('under_review', 'pause')
 PENDING_APPROVAL_MAX_DOCS = 3
-PENDING_APPROVAL_ACTION_DELETE = '삭제할'
-PENDING_APPROVAL_ACTION_ROLE = '역할을 변경할'
+USER_BLOCK_ACTION_DELETE = '삭제할'
+USER_BLOCK_ACTION_ROLE = '역할을 변경할'
 
 
 def pending_approval_documents(user):
@@ -6752,6 +6753,25 @@ def pending_approval_block_response(user, action_text):
     return Response(
         {'error': f'처리할 결재가 남아 있어 {action_text} 수 없습니다: {listed}. '
                   '먼저 결재를 처리하거나 담당자를 변경해 주세요.'},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+# claude 수정 (2026-12-28): MASTER 가 0명이 되면 화면에서 다시 지정할 수 없어 마지막 MASTER 의 삭제·역할 변경을 막는다
+def last_master_block_response(user, action_text):
+    """user 가 마지막 MASTER 면 안내하는 400 Response, 아니면 None. 반드시 transaction.atomic() 안에서 부른다.
+
+    MASTER 행을 잠그고 세므로, 두 MASTER 가 동시에 서로를 내려도 뒤에 온 요청은 앞 요청이 반영된 수를 본다.
+    """
+    if user.role != 'MASTER':
+        return None
+    master_ids = list(
+        User.objects.select_for_update().filter(role='MASTER').order_by('pk').values_list('pk', flat=True)
+    )
+    if master_ids != [user.pk]:
+        return None
+    return Response(
+        {'error': f'마지막 MASTER는 {action_text} 수 없습니다. 먼저 다른 사용자를 MASTER로 지정해 주세요.'},
         status=status.HTTP_400_BAD_REQUEST,
     )
 
@@ -6973,13 +6993,19 @@ class UserViewSet(viewsets.ModelViewSet):
         # claude 수정 (2026-12-28): 처리할 결재가 남은 사용자는 역할 변경을 막는다(B-30). MASTER 로 올리는 변경은
         # 결재가 멈추지 않고, '권한 없음' 사용자에게 역할을 주는 것은 멈춘 결재를 푸는 방법이라 허용한다.
         if role not in (user.role, 'MASTER') and user.role != 'NONE':
-            blocked = pending_approval_block_response(user, PENDING_APPROVAL_ACTION_ROLE)
+            blocked = pending_approval_block_response(user, USER_BLOCK_ACTION_ROLE)
             if blocked:
                 return blocked
 
         # 역할 배정 시각 갱신('최근 추가순' 정렬용). NONE(역할 회수)이면 초기화한다.
         assigned_at = timezone.now() if role != 'NONE' else None
-        User.objects.filter(pk=user.pk).update(role=role, role_assigned_at=assigned_at)
+        # claude 수정 (2026-12-28): 마지막 MASTER 의 역할은 바꿀 수 없다(MASTER 0명 방지)
+        with transaction.atomic():
+            if role != 'MASTER':
+                blocked = last_master_block_response(user, USER_BLOCK_ACTION_ROLE)
+                if blocked:
+                    return blocked
+            User.objects.filter(pk=user.pk).update(role=role, role_assigned_at=assigned_at)
         user.refresh_from_db()
 
         payload = {
@@ -7058,13 +7084,17 @@ class UserViewSet(viewsets.ModelViewSet):
                 return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
 
         # claude 수정 (2026-12-28): 처리할 결재가 남은 사용자는 MASTER 도 삭제할 수 없다 — 담당자 없는 단계가 남아 결재가 멈춘다(B-30)
-        blocked = pending_approval_block_response(user, PENDING_APPROVAL_ACTION_DELETE)
+        blocked = pending_approval_block_response(user, USER_BLOCK_ACTION_DELETE)
         if blocked:
             return blocked
 
         user_id = user.id
         try:
             with transaction.atomic():
+                # claude 수정 (2026-12-28): 마지막 MASTER 는 삭제할 수 없다(MASTER 0명 방지)
+                blocked = last_master_block_response(user, USER_BLOCK_ACTION_DELETE)
+                if blocked:
+                    return blocked
                 self._transfer_created_groups(user)
                 user.delete()
         except Exception:

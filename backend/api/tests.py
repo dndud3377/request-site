@@ -6138,7 +6138,7 @@ class PendingApprovalUserGuardTest(TestCase):
         self.assertEqual(step.assignee_id, self.target.id)
 
     def test_every_assigned_stage_blocks_delete_and_role_change(self):
-        for agent in ('PL', 'SA', 'R', 'RV', 'PV', 'EV', 'RA', 'PA'):
+        for agent in ('PL', 'SA', 'R', 'RV', 'PV', 'QV', 'EV', 'RA', 'PA'):
             with self.subTest(agent=agent):
                 doc = self._doc()
                 self._step(doc, agent)
@@ -6151,9 +6151,9 @@ class PendingApprovalUserGuardTest(TestCase):
                 doc.delete()
 
     def test_claimed_stage_does_not_block(self):
-        """J/O/E/P 선점자는 같은 팀이 이어서 처리할 수 있어 막지 않는다."""
+        """J/O/E/P/Q 선점자는 같은 팀이 이어서 처리할 수 있어 막지 않는다."""
         doc = self._doc()
-        for agent in ('J', 'O', 'E', 'P'):
+        for agent in ('J', 'O', 'E', 'P', 'Q'):
             self._step(doc, agent)
         self.assertEqual(self._assign('NONE').status_code, 200)
         self.assertEqual(self._delete().status_code, 204)
@@ -6222,6 +6222,67 @@ class PendingApprovalUserGuardTest(TestCase):
         message = self._delete().data['error']
         self.assertIn('문서1 (검토), 문서2 (검토), 문서3 (검토) 외 2건', message)
         self.assertNotIn('문서4', message)
+
+
+# claude 수정 (2026-12-28): 마지막 MASTER 의 삭제·역할 변경 차단 회귀 테스트
+class LastMasterGuardTest(TestCase):
+    """MASTER 가 한 명뿐이면 삭제·역할 변경이 400 으로 막히고, 두 명 이상이면 지금처럼 허용된다."""
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+        self.master = self._user('lm_master', 'MASTER')
+        self.pl = self._user('lm_pl', 'PL')
+        self.client.force_authenticate(user=self.master)
+
+    def _user(self, loginid, role):
+        return UserProfile.objects.create(loginid=loginid, username=loginid, mail=f'{loginid}@c.com', role=role)
+
+    def _assign(self, user, role):
+        return self.client.post(f'/api/users/{user.id}/assign-role/', {'role': role}, format='json')
+
+    def _delete(self, user):
+        return self.client.delete(f'/api/users/{user.id}/')
+
+    def test_last_master_cannot_be_demoted_or_deleted(self):
+        for role in ('NONE', 'PL', 'TE_Q'):
+            r = self._assign(self.master, role)
+            self.assertEqual(r.status_code, 400, r.content)
+            self.assertEqual(r.data['error'], '마지막 MASTER는 역할을 변경할 수 없습니다. 먼저 다른 사용자를 MASTER로 지정해 주세요.')
+        r = self._delete(self.master)
+        self.assertEqual(r.status_code, 400, r.content)
+        self.assertEqual(r.data['error'], '마지막 MASTER는 삭제할 수 없습니다. 먼저 다른 사용자를 MASTER로 지정해 주세요.')
+        self.master.refresh_from_db()
+        self.assertEqual(self.master.role, 'MASTER')
+
+    def test_blocked_delete_keeps_groups(self):
+        """막힌 삭제는 나만의 그룹 이관도 하지 않는다."""
+        group = UserGroup.objects.create(name='관리팀', creator=self.master)
+        group.members.set([self.master, self.pl])
+        self.assertEqual(self._delete(self.master).status_code, 400)
+        group.refresh_from_db()
+        self.assertEqual(group.creator_id, self.master.id)
+
+    def test_same_role_is_allowed(self):
+        self.assertEqual(self._assign(self.master, 'MASTER').status_code, 200)
+
+    def test_allowed_after_another_master_is_assigned(self):
+        """안내대로 다른 사람을 MASTER 로 지정하면 내려올 수 있고, 남은 한 명이 다시 보호된다."""
+        self.assertEqual(self._assign(self.pl, 'MASTER').status_code, 200)
+        self.assertEqual(self._assign(self.master, 'NONE').status_code, 200)
+        self.pl.refresh_from_db()
+        self.client.force_authenticate(user=self.pl)
+        self.assertEqual(self._delete(self.pl).status_code, 400)
+        self.assertEqual(self._assign(self.pl, 'PL').status_code, 400)
+
+    def test_one_of_two_masters_can_be_deleted(self):
+        other = self._user('lm_master2', 'MASTER')
+        self.assertEqual(self._delete(other).status_code, 204)
+        self.assertEqual(self._delete(self.master).status_code, 400)
+
+    def test_other_roles_are_not_affected(self):
+        self.assertEqual(self._assign(self.pl, 'NONE').status_code, 200)
+        self.assertEqual(self._delete(self.pl).status_code, 204)
 
 
 class ReviewItemSyncTest(TestCase):
