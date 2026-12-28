@@ -18,12 +18,12 @@
 - RA(R 후결자)·PA(제품 후결자): 병렬 진행 시작 시 각 후결자에게 개별 발송
   · R 후결자(고정 후결자, settings.POST_APPROVER_LOGINID)는 "[후결 요청]" 제목 고정
   · 제품 후결자(작성자가 지정한 PL)는 다른 단계와 동일하게 "[이름님] [결재 요청] {제목}" 형식
-- P: 담당자 지정 시 그 1명, 미지정 시 TE_P 권한 보유 전원
+- P/Q: 담당자 지정 시 그 1명, 미지정 시 P팀(TE_P·TE_Q 권한 보유) 전원 — Q 는 P 단계(P→PV)가 끝나는 시점에 발송
 - J: 담당자(claim) 지정 시 그 1명, 미지정(도착 시점)이면 고정 주소
 - O/E: 해당 역할(TE_O/TE_E) 팀 전원
 - 반려: "개인 수신자" 메일 1통(요청서 작성자 + 현재 회차에서 이미 합의했던 전원 + RA/SA
   개인 수신자, 중복 제거) + 아직 합의를 마치지 않은 결재선 단계의 담당 팀별로 각각 별도
-  메일 1통씩(반려한 본인 제외). 서로 다른 팀(TE_R/TE_P/TE_J/TE_O/TE_E)은 한 통에 묶지
+  메일 1통씩(반려한 본인 제외). 서로 다른 팀(TE_R/P팀(TE_P+TE_Q)/TE_J/TE_O/TE_E)은 한 통에 묶지
   않는다(2026-09 개편). 이미 합의를 마친 팀은 발송 대상이 아니다.
   · PL 단계에서 반려된 경우, 아직 합의/반려하지 않은 나머지 지정 PL(pending)은 개인
     수신자 메일에 포함
@@ -42,18 +42,18 @@
   (`_dispatch_batch`/`_send_now_async_sequential`). 재시도 안전망(`process_mail_queue`)은
   원래부터 한 건씩 순차 처리라 별도 변경이 필요 없다.
 - R/J/O 완료 통보(notify_rjo_completed, 2026-09 신설): 2구역 R(+RV, 있으면)과 3구역 J·O 가
-  모두 합의를 마친 시점에 TE_P 팀 전원에게 참고용 통보(결재 권한과 무관, 단일 팀이라
+  모두 합의를 마친 시점에 P팀(TE_P·TE_Q) 전원에게 참고용 통보(결재 권한과 무관, 단일 팀이라
   분리 발송 없이 즉시 발송). 현재(최신) 회차 기준으로만 판정하므로, 반려로 새 회차가
   열리면 이전 회차의 J/O 합의 이력은 새 회차 판정에 영향을 주지 않는다
   (`views.py _is_r_zone_complete`/`approve_step`).
 - 라인 수신 설정(mail_lines) 필터: 위에서 산출된 수신자 중, 의뢰서의 라인(detail.line)을
   권한 관리 '이메일 설정'에서 끈 사람을 제외한다(`_filter_by_mail_lines`). '전체 받기'
   (receive_all_mail, 기본값)가 켜져 있으면 라인과 무관하게 전부 받는다. 대상 역할은
-  TE_R/P/J/O/E·MASTER 이고 PL·NONE 은 적용받지 않는다. 담당자로 지정된 단계의 결재 요청
+  TE_R/P/Q/J/O/E·MASTER 이고 PL·NONE 은 적용받지 않는다. 담당자로 지정된 단계의 결재 요청
   메일도 예외 없이 필터를 탄다. **의뢰서 관련 메일은 예외 없이 전부 이 필터를 탄다**
   (2026-09부터 '상신 받기' 구독자와 R/J/O 완료 통보도 포함). VOC 메일만 라인 개념이
   없어 필터 대상이 아니다.
-- 상신 받기(receive_submit_mail, 2026-08 신설): TE_P 사용자가 권한 관리 '이메일 설정'에서
+- 상신 받기(receive_submit_mail, 2026-08 신설): TE_P·TE_Q 사용자가 권한 관리 '이메일 설정'에서
   켜면, 상신·재상신 시 통보처와 같은 메일(notify_submitted)을 추가로 받는다. '전체 받기'
   토글과는 독립적으로 관리되지만(하나를 꺼도 다른 하나는 그대로), 라인 수신 설정
   (mail_lines) 필터 자체는 2026-09부터 이 메일에도 적용된다.
@@ -96,45 +96,59 @@ requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
 # DXHUB 외부 API 호출 타임아웃(초)
 DXHUB_TIMEOUT = 10
 
-# 결재 단계(agent) → 권한 역할(UserProfile.role) 매핑
-AGENT_ROLE_MAP = {
-    'PL': 'PL',
-    'R': 'TE_R',
-    'P': 'TE_P',
-    'J': 'TE_J',
-    'O': 'TE_O',
-    'E': 'TE_E',
+# claude 수정 (2026-12-28): 단계 1개 → 역할 여러 개로 변경 — P·Q 단계는 TE_P·TE_Q 가 함께 담당한다(사용자 결정)
+# 결재 단계(agent) → 담당 권한 역할(UserProfile.role) 목록
+AGENT_ROLES_MAP = {
+    'PL': ('PL',),
+    'R': ('TE_R',),
+    'P': UserProfile.P_TEAM_ROLES,
+    'Q': UserProfile.P_TEAM_ROLES,
+    'J': ('TE_J',),
+    'O': ('TE_O',),
+    'E': ('TE_E',),
 }
 
-# 검토자 단계 → 담당자 단계. 검토자(RV/PV/EV)는 담당자와 같은 팀 소속이라
-# 팀 이메일을 구할 때 담당자 단계로 환산한다(RV→R=TE_R, PV→P=TE_P, EV→E=TE_E).
-REVIEWER_TO_MAIN_AGENT = {'RV': 'R', 'PV': 'P', 'EV': 'E'}
+# claude 수정 (2026-12-28): Q 검토자(QV) 추가
+# 검토자 단계 → 담당자 단계. 검토자(RV/PV/QV/EV)는 담당자와 같은 팀 소속이라
+# 팀 이메일을 구할 때 담당자 단계로 환산한다(RV→R, PV→P, QV→Q, EV→E).
+REVIEWER_TO_MAIN_AGENT = {'RV': 'R', 'PV': 'P', 'QV': 'Q', 'EV': 'E'}
 
 # 검토자 단계 — 지정됐을 때만 생성되는 선택 단계라, 실제 step 이 없으면 결재선에 없는 것으로 본다.
-REVIEWER_AGENTS = ('RV', 'PV', 'EV')
+REVIEWER_AGENTS = ('RV', 'PV', 'QV', 'EV')
+
+
+# claude 수정 (2026-12-28): P·Q 단계는 담당 팀(P팀)이 같아 팀 메일을 한 통으로 묶는다(같은 메일이 두 통 가지 않게)
+def mail_team_key(agent):
+    """팀별 분리 발송에서 이 단계가 속하는 팀의 대표 agent('R'/'P'/'J'/'O'/'E'). Q·QV 는 P팀('P')이다."""
+    main_agent = REVIEWER_TO_MAIN_AGENT.get(agent, agent)
+    return 'P' if main_agent == 'Q' else main_agent
+
 
 # 반려 시 "잔여 결재선" 산출에 사용하는 결재선(라우팅) 단계 목록.
 # PL 은 별도 규칙(미합의 지정 PL 포함)을 따르므로 여기서 제외한다.
-# Only MAP 의뢰서는 P/O/E/J 없이 R 까지만 진행하고 후결자(R 후결자 RA·제품 후결자 PA)로 종단한다.
+# claude 수정 (2026-12-28): Q(+QV) 추가 — P 가 있는 모든 경로에서 P 다음. Q 도입 전에 P 가 끝난 회차는 route_agents_for 가 뺀다
+# Only MAP 의뢰서는 P/Q/O/E/J 없이 R 까지만 진행하고 후결자(R 후결자 RA·제품 후결자 PA)로 종단한다.
 # claude 수정 (2026-11-13): 2구역 System R(RS) 추가 — 일반·Only MAP 결재선에 R 과 병렬로 들어간다(팀이 없어 수신자는 없다)
 # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)를 R 후결자(RA)와 별도 단계로 결재선에 넣는다
 ROUTE_AGENTS_ONLY_MAP = ('SA', 'R', 'RV', 'RS', 'RA', 'PA')
-# 'MAP 삭제' 의뢰서는 PL 합의 후 2구역(P·J·O)을 병렬로 진행하고, 셋 다 합의하면
+# 'MAP 삭제' 의뢰서는 PL 합의 후 2구역(P→Q·J·O)을 병렬로 진행하고, 모두 합의하면
 # 3구역(R)이 열려 마지막으로 진행한다(R은 병렬 구성원이 아니라 2구역 다음 단독 관문).
 # E(MASK)·EV 와 후결자(RA)는 생성하지 않으므로 경로에서도 빠진다(고정 후결자도 없는 유일한 경로).
-ROUTE_AGENTS_MAP_DELETE_EDIT = ('SA', 'P', 'PV', 'J', 'O', 'R', 'RV')
-# 'ADI CD 변경' 의뢰서는 PL 합의 후 R·O 없이 P·J 만 병렬로 진행한다.
+ROUTE_AGENTS_MAP_DELETE_EDIT = ('SA', 'P', 'PV', 'Q', 'QV', 'J', 'O', 'R', 'RV')
+# 'ADI CD 변경' 의뢰서는 PL 합의 후 R·O 없이 P→Q·J 만 병렬로 진행한다.
 # E(MASK)·EV 와 후결자(RA)도 생성되지 않으므로 경로에서 빠진다.
-ROUTE_AGENTS_ADI_CD = ('SA', 'P', 'PV', 'J')
-ROUTE_AGENTS_DEFAULT = ('SA', 'R', 'RV', 'RS', 'P', 'PV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
+ROUTE_AGENTS_ADI_CD = ('SA', 'P', 'PV', 'Q', 'QV', 'J')
+ROUTE_AGENTS_DEFAULT = ('SA', 'R', 'RV', 'RS', 'P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV', 'RA', 'PA')
 # 기타 목적이 'Overlay 변경' 하나뿐인 의뢰서는 일반 경로에서 J 가 빠진다
 # (2구역 R·RV 도 빠지지만, R 이 이미 생성된 진행 중 회차가 있어 회차 기준으로 route_agents_for 가 뺀다).
 ROUTE_AGENTS_NO_J = tuple(a for a in ROUTE_AGENTS_DEFAULT if a != 'J')
 # 2구역(R 담당자·검토자·System R) 단계 — R 없이 진행하는 회차에서 결재선에서 뺀다.
 R_ZONE_AGENTS = ('R', 'RV', 'RS')
+# Q 단계 — Q 도입 전에 P 가 끝난 회차(is_q_skipped)에서 결재선에서 뺀다.
+Q_STAGE_AGENTS = ('Q', 'QV')
 
 
-# claude 수정 (2026-12-17): 설명만 갱신 — 표 내용(0행·키워드)으로 건너뛰는 것은 이제 J 뿐이다(O 의 Case V 폐지)
+# claude 수정 (2026-12-28): Q 도입 전에 P 가 끝난 회차(is_q_skipped)는 Q·QV 를 결재선에서 뺀다
 def route_agents_for(document):
     """의뢰서의 요청 목적에 맞는 결재선(라우팅) 단계 목록을 돌려준다.
 
@@ -153,15 +167,20 @@ def route_agents_for(document):
     """
     if document.is_only_map():
         return ROUTE_AGENTS_ONLY_MAP
-    if document.is_adi_cd_change():
-        return ROUTE_AGENTS_ADI_CD
     max_round = _current_round(document)
+    q_skipped = max_round is not None and document.is_q_skipped(max_round)
+
+    def without_skipped_q(route):
+        return tuple(a for a in route if a not in Q_STAGE_AGENTS) if q_skipped else route
+
+    if document.is_adi_cd_change():
+        return without_skipped_q(ROUTE_AGENTS_ADI_CD)
     # claude 수정 (2026-11-04): O 재합의 생략(Case U) 회차는 O 를 결재선에서 뺀다 — TE_O 반려 메일 제외·경로 카드 해당없음
     o_skipped = max_round is not None and document.is_o_skipped(max_round)
     if document.is_map_delete_edit():
-        route = ROUTE_AGENTS_MAP_DELETE_EDIT
+        route = without_skipped_q(ROUTE_AGENTS_MAP_DELETE_EDIT)
         return tuple(a for a in route if a != 'O') if o_skipped else route
-    route = ROUTE_AGENTS_NO_J if document.skip_j_stage() else ROUTE_AGENTS_DEFAULT
+    route = without_skipped_q(ROUTE_AGENTS_NO_J if document.skip_j_stage() else ROUTE_AGENTS_DEFAULT)
     # claude 수정 (2026-11-16): J 표가 전부 '자동 미진행' 키워드 행(또는 0행)이라 J 를 건너뛴 회차는 J 를 결재선에서 뺀다
     if max_round is not None and document.is_j_skipped(max_round):
         route = tuple(a for a in route if a != 'J')
@@ -175,11 +194,11 @@ def route_agents_for(document):
     return route
 
 # 메일 본문 '결재 경로' 카드에 실릴 수 있는 전체 agent 유니버스. 웹 '결재 경로' 탭과 같은
-# 목록을 쓴다(검토자 RV/PV/EV 는 담당 단계 바로 뒤). 실제 표시 순서는 문서별
+# 목록을 쓴다(검토자 RV/PV/QV/EV 는 담당 단계 바로 뒤). 실제 표시 순서는 문서별
 # `_route_display_order()`가 이 유니버스를 `pause_zones()` 구역 순서로 재배열해 정한다 —
 # 예전엔 이 상수 순서를 그대로 썼는데, R 이 항상 P/J/O 보다 먼저라고 고정 가정해
 # 'MAP 삭제'(R 이 2구역이 아니라 P·J·O 다음 3구역)에서 R 이 실제보다 앞서 표시됐다(2026-09).
-ROUTE_DISPLAY_ORDER = ('PL', 'SA', 'R', 'RV', 'RS', 'RA', 'PA', 'P', 'PV', 'J', 'O', 'E', 'EV')
+ROUTE_DISPLAY_ORDER = ('PL', 'SA', 'R', 'RV', 'RS', 'RA', 'PA', 'P', 'PV', 'Q', 'QV', 'J', 'O', 'E', 'EV')
 
 
 def _route_display_order(document):
@@ -242,6 +261,8 @@ AGENT_LABEL = {
     'RV': '검토자',
     'P': 'P',
     'PV': '검토자',
+    'Q': 'Q',
+    'QV': '검토자',
     'J': 'J',
     'O': 'O',
     'E': 'E',
@@ -321,7 +342,7 @@ EVENT_THEME = {
 EVENT_THEME['notify_approved'] = EVENT_THEME['notify_submitted']
 # P 단계 완료 통보(TE_O/TE_J)도 다른 통보 이벤트와 같은 보라 테마를 쓴다.
 EVENT_THEME['notify_p_completed'] = EVENT_THEME['notify_submitted']
-# R/J/O 완료 통보(TE_P)도 결재 권한과 무관한 참고 통보라 같은 보라 테마를 쓴다.
+# R/J/O 완료 통보(TE_P·TE_Q)도 결재 권한과 무관한 참고 통보라 같은 보라 테마를 쓴다.
 EVENT_THEME['notify_rjo_completed'] = EVENT_THEME['notify_submitted']
 # 철회 요청/완료: 결재가 멈추거나 문서가 사라지는 알림이라 반려와 같은 주의(레드) 테마
 EVENT_THEME['withdraw_requested'] = EVENT_THEME['rejected']
@@ -365,7 +386,7 @@ def _filter_by_mail_lines(recipients, document):
     """수신자 중 이 의뢰서의 라인을 메일 수신 대상에서 뺀 사람을 제외한다.
 
     - '전체 받기'(receive_all_mail)가 켜진 사람은 라인과 무관하게 그대로 통과한다(기본 상태).
-    - 대상 역할은 `UserProfile.MAIL_LINE_FILTER_ROLES`(TE_R/P/J/O/E·MASTER)뿐이다.
+    - 대상 역할은 `UserProfile.MAIL_LINE_FILTER_ROLES`(TE_R/P/Q/J/O/E·MASTER)뿐이다.
       PL·NONE 은 이 설정을 쓰지 않으므로 라인과 무관하게 그대로 통과한다.
     - 의뢰서에 라인 값이 없으면(임시저장 등) 필터가 성립하지 않으므로 그대로 통과시킨다.
     - 한 주소를 여러 사용자가 공유할 수 있으므로, **그 주소로 받아야 할 사람이
@@ -437,18 +458,18 @@ def _redirect_team_groups(team_groups, document):
 
 def _team_emails(agent):
     """해당 단계 역할 권한을 가진 사용자 전원의 이메일 목록."""
-    role = AGENT_ROLE_MAP.get(agent)
-    if not role:
+    roles = AGENT_ROLES_MAP.get(agent)
+    if not roles:
         return []
     return list(
-        UserProfile.objects.filter(role=role)
+        UserProfile.objects.filter(role__in=roles)
         .exclude(mail='')
         .values_list('mail', flat=True)
     )
 
 
 def _stage_team_emails(agent):
-    """단계 담당 팀 전원의 이메일. 검토자(RV/PV/EV)는 담당자와 같은 팀이므로 환산해서 조회한다."""
+    """단계 담당 팀 전원의 이메일. 검토자(RV/PV/QV/EV)는 담당자와 같은 팀이므로 환산해서 조회한다."""
     return _team_emails(REVIEWER_TO_MAIN_AGENT.get(agent, agent))
 
 
@@ -509,12 +530,13 @@ def resolve_stage_recipients(document, agent, step=None):
             recipients = [step.assignee.mail]
         elif document.designated_pl and document.designated_pl.mail:
             recipients = [document.designated_pl.mail]
-    elif agent == 'P':
-        # P: 담당자 지정 시 그 1명, 미지정 시 TE_P 권한 보유 전원
+    # claude 수정 (2026-12-28): Q 단계도 P 와 같은 규칙 — 미배정이면 TE_P·TE_Q 모두에게(사용자 결정)
+    elif agent in ('P', 'Q'):
+        # P/Q: 담당자 지정 시 그 1명, 미지정 시 P팀(TE_P·TE_Q) 권한 보유 전원
         if step is not None and step.assignee and step.assignee.mail:
             recipients = [step.assignee.mail]
         else:
-            recipients = _team_emails('P')
+            recipients = _team_emails(agent)
     elif agent in ('R', 'J'):
         # R/J: 담당자 지정 시 그 1명, 미지정(도착 시점) 시 해당 팀(TE_R/TE_J) 권한 보유 전원.
         # J 는 2026-08 병렬 분리 전까지 고정 주소 폴백을 썼다(위 주석 참고).
@@ -522,13 +544,13 @@ def resolve_stage_recipients(document, agent, step=None):
             recipients = [step.assignee.mail]
         else:
             recipients = _team_emails(agent)
-    elif agent in ('RV', 'RA', 'PA', 'PV', 'EV', 'SA'):
-        # RV/PV/EV(검토자)/RA·PA(후결자)/SA(합의자): 항상 지정된 그 1명(호출 시점에 이미 assignee 확정)
+    elif agent in ('RV', 'RA', 'PA', 'PV', 'QV', 'EV', 'SA'):
+        # RV/PV/QV/EV(검토자)/RA·PA(후결자)/SA(합의자): 항상 지정된 그 1명(호출 시점에 이미 assignee 확정)
         recipients = []
         if step is not None and step.assignee and step.assignee.mail:
             recipients = [step.assignee.mail]
     else:
-        # 위에서 PL·R·J·P·O·E·RV·PV·EV·RA·PA·SA 를 모두 다루므로 여기 오는 agent 는 없다.
+        # 위에서 PL·R·J·P·Q·O·E·RV·PV·QV·EV·RA·PA·SA 를 모두 다루므로 여기 오는 agent 는 없다.
         # 새 단계가 생겼는데 규칙을 안 넣은 경우 — 엉뚱한 곳으로 보내는 대신 발송하지 않는다.
         recipients = []
     return _apply_redirect(recipients, document)
@@ -616,7 +638,8 @@ def _remaining_stage_team_groups(document, max_round):
 
     RA·PA(후결자)·SA(합의자)는 팀이 아니라 지정된 개인이라 여기 포함하지 않는다
     (`_remaining_stage_individual_emails` 가 따로 다룬다). 반환값은
-    {팀 대표 agent('R'/'P'/'J'/'O'/'E'): [이메일, ...]} — 검토자(RV/PV/EV)는 담당자 팀으로
+    {팀 대표 agent('R'/'P'/'J'/'O'/'E'): [이메일, ...]} — 검토자(RV/PV/QV/EV)는 담당자 팀으로,
+    Q 는 같은 팀인 P 로
     환산돼 같은 그룹에 합쳐진다. 서로 다른 팀을 한 메일에 묶지 않기 위해, 호출부가 이
     그룹별로 각각 별도 메일을 보낸다.
     """
@@ -638,7 +661,7 @@ def _remaining_stage_team_groups(document, max_round):
         if agent == 'E' and not document.has_ppid_plel():
             # E 는 plel 인 의뢰서에만 생성된다.
             continue
-        team_key = REVIEWER_TO_MAIN_AGENT.get(agent, agent)
+        team_key = mail_team_key(agent)
         group = groups.setdefault(team_key, [])
         for mail in _stage_team_emails(agent):
             if mail not in group:
@@ -685,7 +708,7 @@ def resolve_reject_recipients(document):
       (`_remaining_stage_individual_emails`).
 
     팀 수신자 = 그 외 단계 반려 시, 아직 합의를 마치지 않은 결재선 단계의 담당 팀들
-    (`_remaining_stage_team_groups`) — 서로 다른 팀(TE_R/TE_P/TE_J/TE_O/TE_E)을 한 메일에
+    (`_remaining_stage_team_groups`) — 서로 다른 팀(TE_R/P팀(TE_P+TE_Q)/TE_J/TE_O/TE_E)을 한 메일에
     묶지 않기 위해 팀별로 그룹을 나눠 돌려주고, 호출부(`enqueue_rejected`)가 그룹마다
     별도 메일을 보낸다. 반려한 본인은 두 쪽 모두에서 제외한다(작성자·기합의자로 이미
     포함된 주소는 그대로 유지).
@@ -804,16 +827,16 @@ def resolve_notifier_recipients(document):
 
 
 def resolve_submit_subscriber_recipients(document):
-    """'상신 받기'를 켠 TE_P 사용자 전원의 이메일(2026-08 신설).
+    """'상신 받기'를 켠 TE_P·TE_Q 사용자 전원의 이메일(2026-08 신설).
 
-    상신·재상신 시 통보처(notify_submitted)와 같은 메일을 추가로 받고 싶은 TE_P 사용자가
+    상신·재상신 시 통보처(notify_submitted)와 같은 메일을 추가로 받고 싶은 TE_P·TE_Q 사용자가
     권한 관리 '이메일 설정'의 '상신 받기' 토글로 켠다. '전체 받기'/'상신 받기' 두 설정은
     서로 독립적으로 관리되지만(하나를 꺼도 다른 하나는 그대로), 라인 수신 설정(mail_lines)
     필터 자체는 모든 의뢰서 메일에 예외 없이 적용되어야 하므로(2026-09 결정) 다른 결재
     알림과 동일하게 document 를 넘겨 `_apply_redirect`가 라인 필터를 걸도록 한다.
     """
     emails = list(
-        UserProfile.objects.filter(role='TE_P', receive_submit_mail=True)
+        UserProfile.objects.filter(role__in=UserProfile.P_TEAM_ROLES, receive_submit_mail=True)
         .exclude(mail='')
         .values_list('mail', flat=True)
     )
@@ -846,7 +869,7 @@ def resolve_withdraw_target_recipients(document, step_ids):
             if step.assignee.mail not in individual_emails:
                 individual_emails.append(step.assignee.mail)
         else:
-            team_key = REVIEWER_TO_MAIN_AGENT.get(step.agent, step.agent)
+            team_key = mail_team_key(step.agent)
             group = team_groups.setdefault(team_key, [])
             for mail in _stage_team_emails(step.agent):
                 if mail not in group:
@@ -902,10 +925,10 @@ def _reached_stage_team_groups(document):
     """**실제로 결재가 진행된** 단계의 담당 팀 이메일을, 팀별로 묶어 돌려준다.
 
     "진행됐다"의 기준은 단계(ApprovalStep)가 생성됐는지다 — R 단계까지만 열린 문서라면
-    TE_R 만 대상이 되고, 아직 열리지 않은 P·J·O·E 팀에는 철회 완료 메일이 가지 않는다.
+    TE_R 만 대상이 되고, 아직 열리지 않은 P·Q·J·O·E 팀에는 철회 완료 메일이 가지 않는다.
     회차는 구분하지 않는다(반려 후 재상신된 문서에서 이전 회차에 결재했던 팀도 대상).
 
-    검토자(RV/PV/EV)는 담당자와 같은 팀이므로 `_stage_team_emails` 가 환산해 같은 그룹에
+    검토자(RV/PV/QV/EV)는 담당자와 같은 팀이므로 `_stage_team_emails` 가 환산해 같은 그룹에
     합친다. PL·RA·PA(후결자)·SA(합의자)는 팀 브로드캐스트 대상이 아니라 여기 포함하지 않는다
     (`_reached_stage_individual_emails`/`_designated_pl_emails` 가 따로 다룬다). 서로 다른
     팀을 한 메일에 묶지 않기 위해, 호출부가 이 그룹별로 각각 별도 메일을 보낸다.
@@ -916,7 +939,7 @@ def _reached_stage_team_groups(document):
         # claude 수정 (2026-12-01): 후결자 분리 — 제품 후결자(PA)도 개인 지정이라 팀 메일 대상이 아니다
         if step.agent in ('PL', 'RA', 'PA', 'SA'):
             continue
-        team_key = REVIEWER_TO_MAIN_AGENT.get(step.agent, step.agent)
+        team_key = mail_team_key(step.agent)
         group = groups.setdefault(team_key, [])
         for mail in _stage_team_emails(step.agent):
             if mail not in group:
@@ -950,7 +973,7 @@ def resolve_withdraw_completed_recipients(document):
     나눠 돌려주고, 호출부(`enqueue_withdraw_completed`)가 그룹마다 별도 메일을 보낸다.
     중복·빈 주소는 `_apply_redirect` 가 정리한다.
 
-    ⚠️ 팀 수신자는 "TE_R·TE_P·TE_J·TE_O·TE_E 5개 팀 전원"이 아니다(2026-08 결정) —
+    ⚠️ 팀 수신자는 "TE_R·TE_P·TE_Q·TE_J·TE_O·TE_E 전원"이 아니다(2026-08 결정) —
     R 단계까지만 진행된 의뢰서는 TE_R 팀에게만 통보된다(`_reached_stage_team_groups`).
     """
     individual_emails = []
@@ -1084,7 +1107,7 @@ def _route_rows(document):
     rows = []
     for agent in _route_display_order(document):
         label = AGENT_LABEL.get(agent, agent)
-        # 검토자(RV/PV/EV)는 지정됐을 때만 생기는 선택 단계라, 경로 밖이어도 '해당없음' 행을
+        # 검토자(RV/PV/QV/EV)는 지정됐을 때만 생기는 선택 단계라, 경로 밖이어도 '해당없음' 행을
         # 만들지 않는다(지정하지 않은 것과 거치지 않는 것을 구분할 수 없다).
         if agent not in route:
             if agent not in REVIEWER_AGENTS:
@@ -1319,7 +1342,7 @@ def _build_message(event_type, document, agent=None, recipient_name=None, note_o
         stage_value = EVENT_STATUS_LABEL[event_type]
     elif event_type == 'notify_rjo_completed':
         subject = f'[R/J/O 완료 통보] {document.title}'
-        headline = 'R/J/O 단계 결재가 모두 완료되어 통보드립니다. (TE_P 수신)'
+        headline = 'R/J/O 단계 결재가 모두 완료되어 통보드립니다. (TE_P·TE_Q 수신)'
         stage_value = EVENT_STATUS_LABEL[event_type]
     elif event_type == 'withdraw_requested':
         subject = f'[철회 요청] {document.title}'
@@ -1513,7 +1536,7 @@ def enqueue_approved(document):
 def enqueue_notify_submitted(document):
     """상신 시 통보처 알림 적재(결재 권한 없는 통보 수신자 대상).
 
-    + '상신 받기'를 켠 TE_P 사용자(resolve_submit_subscriber_recipients, 2026-08 신설)도
+    + '상신 받기'를 켠 TE_P·TE_Q 사용자(resolve_submit_subscriber_recipients, 2026-08 신설)도
     같은 메일을 받는다. + 작성자·문서 공유 그룹 멤버(2026-11)도 같은 메일 1통에 합류한다.
     통보처가 하나도 없어도 구독자·작성자만으로 발송된다.
     """
@@ -1561,7 +1584,7 @@ def enqueue_notify_p_completed(document):
 
 
 def enqueue_notify_rjo_completed(document):
-    """R/J/O 완료 통보 적재(TE_P 팀 전원, 결재 권한과 무관한 참고 통보, 2026-09 신설).
+    """R/J/O 완료 통보 적재(P팀 TE_P·TE_Q 전원, 결재 권한과 무관한 참고 통보, 2026-09 신설).
 
     2구역 R(+RV) 과 3구역 J·O 가 모두 합의를 마친 시점에 P 팀에게 보낸다. 단일 팀
     대상이라 notify_p_completed 와 달리 팀별로 나눌 필요가 없어 즉시 발송(dispatch=True,
@@ -1757,6 +1780,7 @@ VOC_TEAM_LABEL = {
     'PL_GL': '해외 제품 담당자',
     'TE_R': 'AGENT R팀',
     'TE_P': 'AGENT P팀',
+    'TE_Q': 'AGENT Q팀',
     'TE_J': 'AGENT J팀',
     'TE_O': 'AGENT O팀',
     'TE_E': 'AGENT E팀',
@@ -1768,6 +1792,7 @@ VOC_DATE_FORMAT = '%Y-%m-%d'
 VOC_MENTION_SUBJECT_LABEL = {
     'TE_R': 'R팀',
     'TE_P': 'P팀',
+    'TE_Q': 'Q팀',
     'TE_J': 'J팀',
     'TE_O': 'O팀',
     'TE_E': 'E팀',
@@ -1797,7 +1822,7 @@ def _html_to_text(html):
 # claude 수정 (2026-11-23): 팀 발송 대상에 @멘션으로 태그된 팀(VocMention.team)을 더한다. 작성자 팀은 등록 시점
 # 작성자 팀(voc.submitter_role) 기준이고, 답글 작성자의 팀은 여전히 보지 않는다(태그하지 않았다면).
 def _voc_team_emails(voc):
-    """VOC 작성자 팀 + @멘션으로 태그된 팀(AGENT R/P/J/O/E)원 중 VOC 메일을 켜둔 사람의 메일 주소(정렬, 미리다이렉트).
+    """VOC 작성자 팀 + @멘션으로 태그된 팀(AGENT R/P/Q/J/O/E)원 중 VOC 메일을 켜둔 사람의 메일 주소(정렬, 미리다이렉트).
 
     작성자가 팀 발송 대상이 아닌 역할(VOC.TEAM_MAIL_ROLES 외)이고 태그된 팀도 없으면 빈 목록.
     """
