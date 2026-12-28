@@ -1438,6 +1438,7 @@
     "select_user_error": "Please select at least one user.",
     "no_users_for_assignment": "No users available to assign.",
     "add_partial_success": "{{succeeded}} user(s) added, {{failed}} failed.",
+    "add_fail_reason": "{{name}}: {{reason}}",
     "role_PL": "PL",
     "role_PL_GL": "PL_GL",
     "role_TE_R": "TE_R",
