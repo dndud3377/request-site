@@ -16,7 +16,7 @@ import PagedDetailView, { ReviewItemsPanelProps, PagedDetailViewHandle } from '.
 import CommentPhrasePicker from '../components/CommentPhrasePicker';
 import { ReviewItemsNotice } from '../components/ReviewItems';
 import { ExtraMatchDraft, finishesPStage, isPTeamStep, unresolvedExtraLayers } from '../utils/extraMatch';
-import { canUserAgree, canUserAssign, canUserClaim, canUserUnclaim, REVIEW_AGENT_OF, ROLE_TO_AGENT } from '../components/ApprovalFlow';
+import { canUserAgree, canUserAssign, canUserClaim, canUserUnclaim, REVIEW_AGENT_OF, roleHandlesAgent } from '../components/ApprovalFlow';
 import { MarkDot, MarkCategorySettingsModal } from '../components/DocumentMark';
 import ApprovalListExportModal from '../components/ApprovalListExportModal';
 import {
@@ -70,12 +70,14 @@ const makeShareGuideDemoDoc = (loginid: string): RequestDocument => ({
 // claude 수정 (2026-12-07): 기타 앞에 '공정' 페이지가 생겨 결재 경로 인덱스가 7 → 8 로 밀렸다
 const TOUR_PAGE_IDX: Record<string, number> = { jayer: 2, route: 8 };
 
-const AGENT_TO_ROLE: Record<string, string> = {
-  R: 'TE_R',
-  P: 'TE_P',
-  J: 'TE_J',
-  O: 'TE_O',
-  E: 'TE_E',
+// claude 수정 (2026-12-28): 단계 1개 → 역할 여러 개 — P·Q 단계의 검토자 후보는 TE_P·TE_Q 팀원 모두다
+const AGENT_TO_ROLES: Record<string, UserRole[]> = {
+  R: ['TE_R'],
+  P: ['TE_P', 'TE_Q'],
+  Q: ['TE_P', 'TE_Q'],
+  J: ['TE_J'],
+  O: ['TE_O'],
+  E: ['TE_E'],
 };
 
 // MAP 목적 필터 드롭다운 옵션 — StepMap 버튼 값(NEW/CLONE/EXISTING) + MAP 삭제 전용 값(삭제) +
@@ -144,8 +146,7 @@ const canConfirmPauseStep = (
   if (user.role === 'MASTER') return true;
   const loginid = user.username;
   if (step.assignee_loginid) return !!loginid && step.assignee_loginid === loginid;
-  const agent = user.role ? ROLE_TO_AGENT[user.role as UserRole] : undefined;
-  return agent === step.agent;
+  return roleHandlesAgent(user.role, step.agent);
 };
 
 // claude 수정 (2026-12-01): 후결자 분리 — RA(R 후결자)·PA(제품 후결자)를 각자 agent 안에서만 근사한다
@@ -160,8 +161,7 @@ const canConfirmExtraZoneStep = (
   allSteps: ApprovalStepFrontend[],
 ): boolean => {
   if (user.role === 'MASTER') return true;
-  const agent = user.role ? ROLE_TO_AGENT[user.role as UserRole] : undefined;
-  if (agent === step.agent) return true;
+  if (roleHandlesAgent(user.role, step.agent)) return true;
   const loginid = user.username;
   if (!loginid) return false;
   if (step.agent === 'RA' || step.agent === 'PA') {
@@ -183,11 +183,13 @@ const AGENT_LABEL_KEY: Record<AgentType, `approval.agent_${AgentType}`> = {
   PL: 'approval.agent_PL', SA: 'approval.agent_SA', R: 'approval.agent_R', RV: 'approval.agent_RV',
   P: 'approval.agent_P', PV: 'approval.agent_PV', J: 'approval.agent_J', O: 'approval.agent_O',
   E: 'approval.agent_E', EV: 'approval.agent_EV', RA: 'approval.agent_RA',
+  // claude 수정 (2026-12-28): Q 단계(Q·QV) 추가
+  Q: 'approval.agent_Q', QV: 'approval.agent_QV',
   // claude 수정 (2026-12-01): 제품 후결자(PA) 추가(후결자 분리). RS(2026-11-13) — MASTER 대신 처리 창의 팀 이름
   PA: 'approval.agent_PA', RS: 'approval.agent_RS',
 };
-// 검토자(RV/PV/EV)는 라벨이 모두 '검토자'라 어느 팀 검토자인지 소속 팀 이름을 붙인다.
-const REVIEWER_PARENT_AGENT: Partial<Record<AgentType, AgentType>> = { RV: 'R', PV: 'P', EV: 'E' };
+// 검토자(RV/PV/QV/EV)는 라벨이 모두 '검토자'라 어느 팀 검토자인지 소속 팀 이름을 붙인다.
+const REVIEWER_PARENT_AGENT: Partial<Record<AgentType, AgentType>> = { RV: 'R', PV: 'P', QV: 'Q', EV: 'E' };
 
 interface WithdrawNeedItem {
   step: ApprovalStepFrontend;
@@ -565,7 +567,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   // 결재 경로 변경 모달 (상신 때 지정한 PL·합의자·후결자·통보처 수정)
   const [routeModalOpen, setRouteModalOpen] = useState(false);
 
-  // 검토자 선택 UI (P/E 담당자 본인 — 합의 버튼과 함께 노출, R 담당자 지정과 같은 검색 선택 칸)
+  // 검토자 선택 UI (P/Q/E 담당자 본인 — 합의 버튼과 함께 노출, R 담당자 지정과 같은 검색 선택 칸)
   // 목록에서 이름을 클릭하면 바로 추가되고(별도 '추가'/'확인' 버튼 없음), '합의' 클릭 시 그 순간
   // 선택돼 있는 검토자 지정 + 담당자 합의가 한 번의 요청으로 함께 처리된다.
   const [reviewerCandidates, setReviewerCandidates] = useState<UserWithRole[]>([]);
@@ -579,10 +581,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   const handleLoadTeamMembers = async (agent: AgentType): Promise<UserWithRole[]> => {
     // 투어: 실제 API 대신 샘플 팀 인원을 반환(실제 지정 UI와 동일하게 select 채움)
     if (isTourMode) return TOUR_ASSIGN_MEMBERS;
-    const role = AGENT_TO_ROLE[agent];
-    if (!role) return [];
-    const res = await usersAPI.list(role);
-    return res.data;
+    const lists = await Promise.all((AGENT_TO_ROLES[agent] ?? []).map((role) => usersAPI.list(role)));
+    return lists.flatMap((res) => res.data);
   };
 
   const applyClientFilter = useCallback((all: RequestDocument[]): RequestDocument[] => {
@@ -914,6 +914,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     { key: 'agent_PL', baseLabel: t('approval.filter_agent_PL') },
     { key: 'agent_R', baseLabel: t('approval.filter_agent_R') },
     { key: 'agent_P', baseLabel: t('approval.filter_agent_P') },
+    { key: 'agent_Q', baseLabel: t('approval.filter_agent_Q') },
     { key: 'agent_J', baseLabel: t('approval.filter_agent_J') },
     { key: 'agent_O', baseLabel: t('approval.filter_agent_O') },
     { key: 'agent_E', baseLabel: t('approval.filter_agent_E') },
@@ -1515,7 +1516,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
           await refreshAndSelect(selected.id);
         }
       } else if (pendingAction.type === 'agree') {
-        // P/E 담당자 합의 시, 지금 선택돼 있는 검토자(PV/EV)를 함께 지정한다(별도 확인 없이 한 번에 처리).
+        // P/Q/E 담당자 합의 시, 지금 선택돼 있는 검토자(PV/QV/EV)를 함께 지정한다(별도 확인 없이 한 번에 처리).
         const reviewerLoginids = REVIEW_AGENT_OF[agent] ? reviewerSelectedIds : undefined;
         await documentsAPI.approveStep(selected.id, agent, commentInput || undefined, currentUser.name, reviewerLoginids, stepId);
         addToast(pickedToast ?? t('approval.agree_success', { agent: t(AGENT_LABEL_KEY[agent]) }), 'success');
@@ -2047,8 +2048,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   };
 
   // claude 수정 (2026-11-11): MASTER 대신 합의·반려 — 처리할 팀(단계)을 고르는 후보와 선택 처리
-  // 후보 = 지금 MASTER 가 처리할 수 있는 현재 회차 대기 단계 전부(PL·SA 포함). 검토자(RV/PV/EV)는
-  // 담당자(R/P/E) 합의 후에만 — 상세 하단 [합의] 버튼(actableStep)과 같은 규칙이다.
+  // 후보 = 지금 MASTER 가 처리할 수 있는 현재 회차 대기 단계 전부(PL·SA 포함). 검토자(RV/PV/QV/EV)는
+  // 담당자(R/P/Q/E) 합의 후에만 — 상세 하단 [합의] 버튼(actableStep)과 같은 규칙이다.
   const getMasterActCandidates = (doc: RequestDocument): ApprovalStepFrontend[] => {
     if (doc.status !== 'under_review' || doc.withdraw_request != null || doc.pause_request?.state === 'requested') {
       return [];
@@ -2064,7 +2065,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     });
   };
 
-  // 고른 단계가 P/E(합의 시 검토자 지정)면 그 팀 인원을 검토자 후보로 불러온다.
+  // 고른 단계가 P/Q/E(합의 시 검토자 지정)면 그 팀 인원을 검토자 후보로 불러온다.
   const loadMasterActReviewers = async (step: ApprovalStepFrontend | undefined, type: 'agree' | 'reject') => {
     setReviewerSelectedIds([]);
     setReviewerCandidates([]);
@@ -2099,7 +2100,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   };
 
   // claude 수정 (2026-12-28): 버튼 드롭다운·MASTER 체크박스 → 검색 선택 칸(MemberSearchSelect)으로 통일
-  // 합의와 함께 지정할 P/E 검토자(PV/EV) 선택 — 고른 사람은 칩으로 쌓이고, 검색 칸에서 이어서 추가한다.
+  // 합의와 함께 지정할 P/Q/E 검토자(PV/QV/EV) 선택 — 고른 사람은 칩으로 쌓이고, 검색 칸에서 이어서 추가한다.
   // 하단 [합의] 옆과 MASTER 대신 합의 창이 함께 쓴다.
   const renderReviewerPicker = (step: ApprovalStepFrontend, existingLoginids: string[]) => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -3371,7 +3372,6 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
         size="xl"
         footer={(() => {
           if (!selected) return null;
-          const userAgent = currentUser.role ? ROLE_TO_AGENT[currentUser.role] : undefined;
           // 진행 중(under_review) 문서의 현재 회차 단계만 대상 — 반려/승인된 문서에는 잔여
           // pending step 이 이력으로 남고 재상신 시 이전 회차 step 도 남으므로, 상태·회차를
           // 확인하지 않으면 종료된 문서에서도 합의/반려/검토중/지정하기 버튼이 노출된다.
@@ -3384,7 +3384,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
             if (isPL && s.agent === 'PL') return true;
             // 본인이 배정된 단계(RV 검토자·RA 후결자 포함)도 노출
             if (s.assignee_loginid && s.assignee_loginid === currentUser.username) return true;
-            return s.agent === userAgent;
+            return roleHandlesAgent(currentUser.role, s.agent);
           }) ?? [];
           // 철회/중단 요청이 확인 대기 중(requested)이면 결재 진행 액션(지정·합의·검토중·검토중취소)을
           // 전부 숨긴다 — 서버 _blocked_progress_response 의 동결과 대칭이다. 확인 대상 단계뿐 아니라
@@ -3397,24 +3397,23 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
           const assignableStep = isTourMode
             ? selected?.approval_steps?.find((s) => s.agent === 'R' && s.action === 'pending' && !s.assignee_loginid)
             : (progressFrozen ? undefined : pendingSteps.find((s) => canUserAssign(currentUser, s)));
-          // RV/PV/EV(검토자)는 담당자(R/P/E) 합의 후에만 처리 가능 → 그 전엔 actable 에서 제외
-          const mainStepApproved = (mainAgent: string) => (selected?.approval_steps ?? []).some(
+          // RV/PV/QV/EV(검토자)는 담당자(R/P/Q/E) 합의 후에만 처리 가능 → 그 전엔 actable 에서 제외
+          const mainStepApproved = (mainAgent: AgentType) => (selected?.approval_steps ?? []).some(
             (s) => s.agent === mainAgent && s.action === 'approved' && (s.round ?? 1) === currentRound
           );
-          const REVIEW_MAIN_AGENT: Record<string, string> = { RV: 'R', PV: 'P', EV: 'E' };
           const actableStep = progressFrozen ? undefined : pendingSteps.find((s) => {
             if (!canUserAgree(currentUser, s)) return false;
-            const mainAgent = REVIEW_MAIN_AGENT[s.agent];
+            const mainAgent = REVIEWER_PARENT_AGENT[s.agent];
             return !mainAgent || mainStepApproved(mainAgent);
           });
           const isPLStep = actableStep?.agent === 'PL';
           // 영업/기술지원 합의자 — PL 검토와 병렬이지만 전용 API(sales-agree/reject)를 쓴다.
           const isSalesAgreerStep = actableStep?.agent === 'SA';
-          // 검토중(claim) 가능 단계: J/O/E/P 중 담당 역할이 아직 미배정인 단계를 선점
+          // 검토중(claim) 가능 단계: J/O/E/P/Q 중 담당 역할이 아직 미배정인 단계를 선점
           const claimableStep = (isTourMode || progressFrozen) ? undefined : pendingSteps.find((s) => canUserClaim(currentUser, s));
-          // 검토중 취소 가능 단계: 내가 선점한 J/O/E/P 단계를 다시 대기중으로 되돌린다.
+          // 검토중 취소 가능 단계: 내가 선점한 J/O/E/P/Q 단계를 다시 대기중으로 되돌린다.
           const unclaimableStep = (isTourMode || progressFrozen) ? undefined : pendingSteps.find((s) => canUserUnclaim(currentUser, s));
-          // 검토자 선택 UI 대상: 지금 '합의'를 누를 수 있는 단계가 P/E일 때 그 단계에 검토자를 함께 지정한다.
+          // 검토자 선택 UI 대상: 지금 '합의'를 누를 수 있는 단계가 P/Q/E일 때 그 단계에 검토자를 함께 지정한다.
           // claude 수정 (2026-11-11): MASTER 는 [합의]/[반려]에서 대신할 팀을 고르는 창을 쓰므로(검토자 선택도 창 안에서) 하단 검토자 UI 를 숨긴다
           const masterActsByPick = isMaster && !isTourMode;
           const reviewerPickStep = (!isTourMode && !masterActsByPick && actableStep && REVIEW_AGENT_OF[actableStep.agent]) ? actableStep : undefined;
@@ -3425,7 +3424,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 .filter((v): v is string => !!v)
             : [];
           // MASK(E) 는 2차 검토자 1명 이상 지정이 필수다 — 아직 아무도 없으면 '합의'를 막는다.
-          // (P 단계의 검토자는 선택 사항이라 이 판정에서 제외된다.)
+          // (P·Q 단계의 검토자는 선택 사항이라 이 판정에서 제외된다.)
           // existingReviewerLoginids 를 함께 보는 이유: 이 배포 이전에 되감겨 EV step 이
           // 살아남은 문서에서, 후보에서 제외된 그 검토자 때문에 잠기지 않게 한다.
           const needsReviewerPick = reviewerPickStep?.agent === 'E'
@@ -3492,7 +3491,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
             (s) => s.agent === 'EV' && (s.round ?? 1) === currentRound
           );
           // claude 수정 (2026-11-22): 철회·중단 요청 확인 대기 중에는 검토자 추가·제거도 숨긴다(서버도 400)
-          const canManageEv = !!selected && !progressFrozen && (isMaster || userAgent === 'E')
+          const canManageEv = !!selected && !progressFrozen && (isMaster || roleHandlesAgent(currentUser.role, 'E'))
             && selected.status === 'under_review' && mainStepApproved('E');
 
           return (
@@ -3877,7 +3876,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
               {/* 일반 단계 액션 */}
               {actableStep && !isPLStep && !isSalesAgreerStep && (
                 <>
-                  {/* 검토자 선택 (P/E 담당자 본인 — R 담당자 지정과 같은 검색 선택 칸).
+                  {/* 검토자 선택 (P/Q/E 담당자 본인 — R 담당자 지정과 같은 검색 선택 칸).
                       목록에서 이름을 클릭하면 바로 추가되고, '합의'를 누르면 그 순간 선택된
                       검토자 지정 + 담당자 합의가 한 번의 요청으로 함께 처리된다. */}
                   {reviewerPickStep && (
