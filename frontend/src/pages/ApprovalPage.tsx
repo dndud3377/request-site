@@ -3739,7 +3739,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 </button>
               )}
               {/* 단일 담당자 지정 (R·P) */}
-              {/* claude 수정 (2026-12-28): 인원이 많아 고르기 어려워 담당자·검토자를 검색 선택 칸으로 변경 */}
+              {/* claude 수정 (2026-12-28): 인원이 많아 고르기 어려워 담당자·검토자를 검색 선택 칸으로 변경, 확인·취소 버튼은 칸과 같은 높이로 */}
               {assignableStep && assigningOpen && (
                 <>
                   <MemberSearchSelect
@@ -3776,7 +3776,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                   )}
                   <button
                     data-tour={isTourMode ? 'assign-confirm' : undefined}
-                    className="btn btn-primary btn-sm"
+                    className="btn btn-primary member-search-confirm"
                     disabled={!assigningUserId || processing || loadingMembers}
                     onClick={() => {
                       const user = teamMembers.find((u) => u.loginid === assigningUserId);
@@ -3791,7 +3791,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                     {t('common.confirm')}
                   </button>
                   <button
-                    className="btn btn-secondary btn-sm"
+                    className="btn btn-secondary"
                     onClick={() => { setAssigningOpen(false); setAssigningUserId(''); setAssigningReviewerId(''); }}
                   >
                     {t('common.cancel')}
