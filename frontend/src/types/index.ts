@@ -4,7 +4,8 @@
 // PL_GL = 해외 제품 담당자. 권한은 PL 과 동일하고 **조회 범위만** 다르다 —
 // 해외 의뢰서(RequestDocument.is_overseas)와 본인이 올린 문서만 본다.
 // 국내 PL 의 조회 범위는 그대로라 격리는 단방향이다(국내 → 해외 O, 해외 → 국내 X).
-export type UserRole = 'PL' | 'PL_GL' | 'TE_R' | 'TE_P' | 'TE_J' | 'TE_O' | 'TE_E' | 'MASTER' | 'NONE';
+// claude 수정 (2026-12-28): TE_Q 추가 — TE_P 와 같은 P팀으로 권한이 모두 같다(P·Q 단계를 함께 담당)
+export type UserRole = 'PL' | 'PL_GL' | 'TE_R' | 'TE_P' | 'TE_Q' | 'TE_J' | 'TE_O' | 'TE_E' | 'MASTER' | 'NONE';
 
 // 제품 담당자 계열 역할 — 지정 PL·영업합의자·후결자 후보가 되는 역할이다.
 export const PL_ROLES: UserRole[] = ['PL', 'PL_GL'];
@@ -217,17 +218,20 @@ export interface DuplicateCheckParams {
 export type VocStatus = 'checking' | 'completed';
 
 // SA = 영업/기술지원 합의자(PL 검토와 병렬, 상신 시 지정했을 때만 존재)
-// claude 수정 (2026-12-01): 후결자 분리 — RA = R 후결자(고정, RFG 팀), PA = 제품 후결자(작성자가 지정한 PL). RS(2026-11-13) = System R
-export type AgentType = 'PL' | 'R' | 'RV' | 'P' | 'PV' | 'J' | 'O' | 'E' | 'EV' | 'RA' | 'PA' | 'SA' | 'RS';
+// RA = R 후결자(고정, RFG 팀), PA = 제품 후결자(작성자가 지정한 PL), RS = System R
+// claude 수정 (2026-12-28): Q(P 가 끝난 뒤 열리는 QQQ 단계)·QV(Q 검토자) 추가
+export type AgentType = 'PL' | 'R' | 'RV' | 'P' | 'PV' | 'Q' | 'QV' | 'J' | 'O' | 'E' | 'EV' | 'RA' | 'PA' | 'SA' | 'RS';
 export type StepAction = 'pending' | 'approved' | 'rejected' | 'skip';
 
-// 역할 → 담당자 매핑 (null 제외)
-export const ROLE_TO_AGENT: Partial<Record<UserRole, AgentType>> = {
-  TE_R: 'R',
-  TE_P: 'P',
-  TE_J: 'J',
-  TE_O: 'O',
-  TE_E: 'E',
+// claude 수정 (2026-12-28): 역할 1개 → 담당 단계 여러 개 — TE_P·TE_Q 가 P·Q 단계를 함께 담당한다(백엔드 _ROLE_TO_AGENTS 와 같다)
+/** 역할 → 담당 단계 (null 제외) */
+export const ROLE_TO_AGENTS: Partial<Record<UserRole, AgentType[]>> = {
+  TE_R: ['R'],
+  TE_P: ['P', 'Q'],
+  TE_Q: ['P', 'Q'],
+  TE_J: ['J'],
+  TE_O: ['O'],
+  TE_E: ['E'],
 };
 
 export interface ApprovalStepFrontend {
@@ -642,8 +646,8 @@ export type CreateVocInput = Omit<
   VOC, 'id' | 'comments' | 'status' | 'created_at' | 'submitter' | 'submitter_loginid' | 'submitter_role'
 >;
 
-/** VOC 목록 팀 필터(?team=). 이 6개 외 역할(MASTER·NONE·PL_GL)은 'etc'(기타)로 묶인다 — 서버 VOC.TEAM_FILTER_ROLES 와 동일. */
-export type VocTeamFilter = 'PL' | 'TE_R' | 'TE_P' | 'TE_J' | 'TE_O' | 'TE_E' | 'etc';
+/** VOC 목록 팀 필터(?team=). 이 7개 외 역할(MASTER·NONE·PL_GL)은 'etc'(기타)로 묶인다 — 서버 VOC.TEAM_FILTER_ROLES 와 동일. */
+export type VocTeamFilter = 'PL' | 'TE_R' | 'TE_P' | 'TE_Q' | 'TE_J' | 'TE_O' | 'TE_E' | 'etc';
 
 export type AddVocCommentInput = {
   content: string;
@@ -1222,7 +1226,7 @@ export interface UserWithRole {
   mail_lines?: string[];
   /** VOC 등록 알림 메일 수신 여부(MASTER 전용, 권한 관리 '이메일 설정'의 VOC 토글). */
   receive_voc_mail?: boolean;
-  /** 상신 알림 메일(notify_submitted) 수신 여부(TE_P 전용, 권한 관리 '이메일 설정'의 '상신 받기' 토글). */
+  /** 상신 알림 메일(notify_submitted) 수신 여부(TE_P·TE_Q 전용, 권한 관리 '이메일 설정'의 '상신 받기' 토글). */
   receive_submit_mail?: boolean;
 }
 
