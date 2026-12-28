@@ -18533,3 +18533,309 @@ class CommentPhraseApiTest(TestCase):
         r = self.client.post(self.URL, {'context': 'agree', 'text': '문구', 'user': self.other.pk}, format='json')
         self.assertEqual(r.status_code, 201, r.content)
         self.assertEqual(CommentPhrase.objects.get(pk=r.json()['id']).user, self.me)
+
+
+# claude 수정 (2026-12-28): 상세 XXXXXX '정규' 탭 — J-ayer ↔ XXXXXX 매칭(자동·P팀 선택·최종 합의 차단·확정·외부 전달)
+@override_settings(JAYER_EXTRA_MATCH_SD_KEYWORDS=['ADI'])
+class ExtraMatchTest(TestCase):
+    """규칙: docs/APPROVAL.md "XXXXXX '정규' 매칭" 절."""
+
+    EXTERNAL_KEY = 'extra-match-test-key'
+
+    def setUp(self):
+        from rest_framework.test import APIClient
+        self.client = APIClient()
+
+        def user(loginid, role):
+            return UserProfile.objects.create(loginid=loginid, mail=f'{loginid}@c.com', role=role, username=loginid)
+
+        self.author = user('em_author', 'NONE')
+        self.p_owner = user('em_p', 'TE_P')
+        self.pv1 = user('em_pv1', 'TE_P')
+        self.pv2 = user('em_pv2', 'TE_P')
+        self.p_other = user('em_p_other', 'TE_P')
+        self.j_user = user('em_j', 'TE_J')
+        self.master = user('em_m', 'MASTER')
+
+    # ----- 헬퍼 -----
+
+    @staticmethod
+    def _j(sp, layer, sd=None, st='O', pp=None):
+        return {'id': f'j-{sp}', 'sp': sp, 'sd': sd if sd is not None else f'{sp} adi cd', 'layerid': layer,
+                'pp': pp or f'PP_{sp}', 'st': st, 'updated': '20261201 10:30', 'new_or_copy': '신규'}
+
+    @staticmethod
+    def _x(seq, layer, descript=None, recipeid=None):
+        return {'line': 'line1', 'process': 'P1', 'processid': 'P1', 'stepseq': seq, 'descript': descript or f'CD {seq}',
+                'recipeid': recipeid or f'R_{seq}', 'areaname': '', 'layerid': layer, 'updated': '202612011030'}
+
+    def _doc(self, j_rows, x_rows):
+        """P 가 검토중으로 선점된 일반 경로 3구역 문서."""
+        doc = RequestDocument.objects.create(
+            title='em-doc', requester=self.author, requester_name='의뢰자', requester_email='em_author@c.com',
+            requester_department='d', product_name='EM-1', status='under_review',
+            additional_notes=json.dumps({'detail': {}, 'jayerRows': j_rows}),
+            extra_layer_snapshot=json.dumps(x_rows),
+        )
+        ApprovalStep.objects.create(document=doc, agent='P', action='pending', round=1,
+                                    assignee=self.p_owner, assignee_name='em_p')
+        for agent in ('J', 'O'):
+            ApprovalStep.objects.create(document=doc, agent=agent, action='pending', round=1)
+        return doc
+
+    def _post(self, user, doc, path, data=None, expect=200):
+        self.client.force_authenticate(user=user)
+        r = self.client.post(f'/api/documents/{doc.id}/{path}/', data or {}, format='json')
+        self.assertEqual(r.status_code, expect, r.content)
+        return r.json()
+
+    def _match(self, doc, user=None):
+        self.client.force_authenticate(user=user or self.p_owner)
+        return self.client.get(f'/api/documents/{doc.id}/').json()['extra_layer_match']
+
+    def _rows(self, doc):
+        """{J SP: (고른 XXXXXX SP 또는 '', 상태)}"""
+        match = self._match(doc)
+        sps = {x['key']: x['sp'] for x in match['extras']}
+        return {r['sp']: (sps.get(r['pick'], ''), r['status']) for r in match['rows']}
+
+    def _pick(self, user, doc, picks, expect=200):
+        """picks = {J SP: XXXXXX SP 또는 ''}"""
+        match = self._match(doc)
+        j_keys = {r['sp']: r['key'] for r in match['rows']}
+        x_keys = {x['sp']: x['key'] for x in match['extras']}
+        return self._post(user, doc, 'extra-match',
+                          {'picks': {j_keys[j]: x_keys[x] if x else '' for j, x in picks.items()}}, expect)
+
+    def _approve(self, user, doc, agent, expect=200, reviewers=()):
+        return self._post(user, doc, 'approve-step',
+                          {'agent': agent, 'comment': '', 'reviewer_loginids': list(reviewers)}, expect)
+
+    def _external(self, doc):
+        with override_settings(EXTERNAL_API_KEY=self.EXTERNAL_KEY):
+            from rest_framework.test import APIClient
+            r = APIClient().get(f'/api/external/v1/documents/{doc.id}/', HTTP_X_API_KEY=self.EXTERNAL_KEY)
+        self.assertEqual(r.status_code, 200, r.content)
+        return r.json()['extra_layer_match']
+
+    def _edit_notes(self, doc, j_rows):
+        doc.refresh_from_db()
+        doc.additional_notes = json.dumps({'detail': {}, 'jayerRows': j_rows})
+        doc.save()
+
+    # ----- 매칭 규칙 -----
+
+    def test_statuses_by_row_counts(self):
+        doc = self._doc(
+            [self._j('A', '10'), self._j('B', '20'), self._j('C1', '30'), self._j('C2', '30'), self._j('E', '50')],
+            [self._x('x10', '10'), self._x('x20a', '20'), self._x('x20b', '20'), self._x('x30', '30'), self._x('x70', '70')],
+        )
+        self.assertEqual(self._rows(doc), {
+            'A': ('x10', 'auto'), 'B': ('', 'need'), 'C1': ('', 'need'), 'C2': ('', 'need'), 'E': ('', 'none'),
+        })
+
+    def test_target_is_keyword_sd_and_st_not_x(self):
+        """키워드가 없는 행과 ST X 행은 대상이 아니고 개수에도 안 들어간다(남은 1개가 자동 매칭)."""
+        doc = self._doc(
+            [self._j('A', '10'), self._j('AX', '10', st='X'), self._j('N', '10', sd='PHOTO')], [self._x('x10', '10')],
+        )
+        self.assertEqual(self._rows(doc), {'A': ('x10', 'auto')})
+
+    def test_layer_must_be_equal_except_outer_spaces(self):
+        doc = self._doc([self._j('A', ' 10 '), self._j('B', '010'), self._j('C', '')],
+                        [self._x('x10', '10'), self._x('xe', '')])
+        self.assertEqual(self._rows(doc), {'A': ('x10', 'auto'), 'B': ('', 'none'), 'C': ('', 'none')})
+
+    def test_rows_sorted_by_layer_number(self):
+        doc = self._doc([self._j('A', '100'), self._j('B', '20'), self._j('C', 'M1')], [])
+        self.assertEqual([r['layer'] for r in self._match(doc)['rows']], ['20', '100', 'M1'])
+
+    @override_settings(JAYER_EXTRA_MATCH_SD_KEYWORDS=[])
+    def test_disabled_without_keywords(self):
+        doc = self._doc([self._j('B', '20')], [self._x('x20a', '20'), self._x('x20b', '20')])
+        self.assertFalse(self._match(doc)['enabled'])
+        self._approve(self.p_owner, doc, 'P')
+        self.assertEqual(self._external(doc), {'confirmed': False, 'confirmed_at': None, 'round': None, 'items': []})
+
+    # ----- 저장 -----
+
+    def test_save_partial_then_rest(self):
+        doc = self._doc([self._j('C1', '30'), self._j('C2', '30')], [self._x('x30', '30')])
+        self._pick(self.p_owner, doc, {'C1': 'x30'})
+        self.assertEqual(self._rows(doc), {'C1': ('x30', 'done'), 'C2': ('', 'need')})
+        self._pick(self.p_other, doc, {'C2': ''})
+        self.assertEqual(self._rows(doc), {'C1': ('x30', 'done'), 'C2': ('', 'none')})
+
+    def test_same_extra_cannot_be_used_twice(self):
+        doc = self._doc([self._j('C1', '30'), self._j('C2', '30')], [self._x('x30', '30')])
+        self._pick(self.p_owner, doc, {'C1': 'x30', 'C2': 'x30'}, expect=400)
+        self._pick(self.p_owner, doc, {'C1': 'x30'})
+        self._pick(self.p_owner, doc, {'C2': 'x30'}, expect=400)
+        self.assertEqual(self._rows(doc), {'C1': ('x30', 'done'), 'C2': ('', 'need')})
+
+    def test_swap_in_one_save(self):
+        doc = self._doc([self._j('D1', '40'), self._j('D2', '40')], [self._x('xa', '40'), self._x('xb', '40')])
+        self._pick(self.p_owner, doc, {'D1': 'xa', 'D2': 'xb'})
+        self._pick(self.p_owner, doc, {'D1': 'xb', 'D2': 'xa'})
+        self.assertEqual(self._rows(doc), {'D1': ('xb', 'done'), 'D2': ('xa', 'done')})
+
+    def test_other_layer_or_unknown_key_rejected(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10'), self._x('x20', '20')])
+        self._pick(self.p_owner, doc, {'A': 'x20'}, expect=400)
+        self._post(self.p_owner, doc, 'extra-match', {'picks': {'unknown': ''}}, expect=400)
+        for bad in (None, [], {}, {'k': 1}):
+            self._post(self.p_owner, doc, 'extra-match', {'picks': bad}, expect=400)
+
+    def test_auto_match_can_be_changed_to_none(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._pick(self.p_owner, doc, {'A': ''})
+        self.assertEqual(self._rows(doc), {'A': ('', 'none')})
+
+    def test_save_denied_for_other_team_and_paused(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self.assertFalse(self._match(doc, self.j_user)['can_edit'])
+        self._pick(self.j_user, doc, {'A': ''}, expect=403)
+        RequestDocument.objects.filter(pk=doc.pk).update(status='pause')
+        self._pick(self.p_owner, doc, {'A': ''}, expect=400)
+
+    def test_save_denied_before_p_stage_opens(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        ApprovalStep.objects.filter(document=doc).update(agent='R')
+        for user in (self.p_owner, self.master):
+            self._pick(user, doc, {'A': ''}, expect=403)
+
+    # ----- 최종 합의 차단 -----
+
+    def test_final_p_approval_blocked_without_reviewer(self):
+        doc = self._doc([self._j('B', '20')], [self._x('xa', '20'), self._x('xb', '20')])
+        for user in (self.p_owner, self.master):
+            body = self._approve(user, doc, 'P', expect=400)
+            self.assertIn('20', body['error'])
+        self.assertEqual(ApprovalStep.objects.get(document=doc, agent='P').action, 'pending')
+        self._pick(self.p_owner, doc, {'B': 'xb'})
+        self._approve(self.p_owner, doc, 'P')
+        self.assertEqual([i['extra']['sp'] for i in self._external(doc)['items']], ['xb'])
+
+    def test_only_last_reviewer_is_blocked_and_reviewer_can_fix(self):
+        """담당자·중간 검토자는 합의할 수 있고, 마지막 검토자만 막힌다. 담당자 합의 뒤 검토자가 매칭을 고칠 수 있다."""
+        doc = self._doc([self._j('B', '20')], [self._x('xa', '20'), self._x('xb', '20')])
+        self._approve(self.p_owner, doc, 'P', reviewers=['em_pv1', 'em_pv2'])
+        self._approve(self.pv1, doc, 'PV')
+        self._approve(self.pv2, doc, 'PV', expect=400)
+        self.assertFalse(self._external(doc)['confirmed'])
+        self._pick(self.pv2, doc, {'B': 'xa'})
+        self._pick(self.pv2, doc, {'B': 'xb'})
+        self.assertEqual(ApprovalStep.objects.get(document=doc, agent='P').action, 'approved')
+        self._approve(self.pv2, doc, 'PV')
+        external = self._external(doc)
+        self.assertTrue(external['confirmed'])
+        self.assertEqual(external['items'][0]['extra'], {'sp': 'xb', 'sd': 'CD xb', 'layer': '20', 'pp': 'R_xb'})
+        self.assertEqual(external['items'][0]['source'], 'P')
+
+    def test_reject_is_not_blocked(self):
+        doc = self._doc([self._j('B', '20')], [self._x('xa', '20'), self._x('xb', '20')])
+        self._post(self.p_owner, doc, 'reject-step', {'agent': 'P', 'comment': 'x'})
+
+    # ----- 확정 뒤 -----
+
+    def test_after_final_only_master_can_edit(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._approve(self.p_owner, doc, 'P')
+        self.assertEqual(self._external(doc)['items'][0]['source'], 'auto')
+        self.assertFalse(self._match(doc)['can_edit'])
+        self._pick(self.p_owner, doc, {'A': ''}, expect=403)
+        self._pick(self.master, doc, {'A': ''})
+        self.assertEqual(self._external(doc)['items'], [])
+        RequestDocument.objects.filter(pk=doc.pk).update(status='approved')
+        self._pick(self.master, doc, {'A': 'x10'})
+        self.assertEqual([i['source'] for i in self._external(doc)['items']], ['P'])
+
+    def test_after_final_x_row_drops_only_its_pair(self):
+        """확정 뒤 J-ayer 행이 X 가 되면 그 짝만 빠진다 — 남은 1:1 을 새로 자동 매칭하지 않고 P 합의도 유지한다."""
+        rows = [self._j('C1', '30'), self._j('C2', '30'), self._j('A', '10')]
+        doc = self._doc(rows, [self._x('x30', '30'), self._x('x10', '10')])
+        self._pick(self.p_owner, doc, {'C1': 'x30', 'C2': ''})
+        self._approve(self.p_owner, doc, 'P')
+        rows[0]['st'] = 'X'
+        self._edit_notes(doc, rows)
+        external = self._external(doc)
+        self.assertTrue(external['confirmed'])
+        self.assertEqual([i['jayer']['sp'] for i in external['items']], ['A'])
+        self.assertEqual(ApprovalStep.objects.get(document=doc, agent='P').action, 'approved')
+
+    def test_confirmed_result_survives_keyword_change(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._approve(self.p_owner, doc, 'P')
+        for words in ([], ['OTHER']):
+            with override_settings(JAYER_EXTRA_MATCH_SD_KEYWORDS=words):
+                self.assertEqual(len(self._external(doc)['items']), 1)
+
+    def test_rejected_document_is_unconfirmed(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._approve(self.p_owner, doc, 'P')
+        RequestDocument.objects.filter(pk=doc.pk).update(status='rejected')
+        self.assertFalse(self._external(doc)['confirmed'])
+
+    def test_document_finished_before_release_is_confirmed_by_master(self):
+        """기능 배포 전에 P 합의가 끝나 확정 기록이 없는 문서 — MASTER 가 남은 확인을 마치면 확정된다."""
+        doc = self._doc([self._j('B', '20')], [self._x('xa', '20'), self._x('xb', '20')])
+        ApprovalStep.objects.filter(document=doc, agent='P').update(action='approved')
+        RequestDocument.objects.filter(pk=doc.pk).update(extra_layer_match=None)
+        self.assertFalse(self._external(doc)['confirmed'])
+        self._pick(self.master, doc, {'B': 'xa'})
+        self.assertTrue(self._external(doc)['confirmed'])
+
+    # ----- 재상신 -----
+
+    def _new_round(self, doc, j_rows, x_rows):
+        """상신 계열 액션이 부르는 reset_document_drift 로 새 회차를 흉내 낸다."""
+        from . import layer_drift
+        self._edit_notes(doc, j_rows)
+        ApprovalStep.objects.create(document=doc, agent='P', action='pending', round=2, assignee=self.p_owner)
+        with patch.object(layer_drift, 'get_extra_layer_rows', return_value=x_rows):
+            doc.additional_notes = json.dumps({'detail': {'line': 'line1', 'process_id': 'P1'}, 'jayerRows': j_rows})
+            layer_drift.reset_document_drift(doc)
+            doc.save()
+
+    def test_resubmit_keeps_unchanged_layers_only(self):
+        j_rows = [self._j('B', '20'), self._j('D1', '40'), self._j('D2', '40')]
+        x_rows = [self._x('x2a', '20'), self._x('x2b', '20'), self._x('x4a', '40'), self._x('x4b', '40')]
+        doc = self._doc(j_rows, x_rows)
+        self._pick(self.p_owner, doc, {'B': 'x2b', 'D1': 'x4a', 'D2': 'x4b'})
+        self._approve(self.p_owner, doc, 'P')
+        self.assertTrue(self._external(doc)['confirmed'])
+
+        # J-ayer 행 id·Update 날짜만 바뀐 Layer 20 은 유지, XXXXXX 의 PP 가 바뀐 Layer 40 은 다시 확인
+        j_rows[0].update(id='new-id', updated='20261227 09:00')
+        x_rows[0]['updated'] = '202612270900'
+        x_rows[3]['recipeid'] = 'R_CHANGED'
+        self._new_round(doc, j_rows, x_rows)
+        self.assertFalse(self._external(doc)['confirmed'])
+        self.assertEqual(self._rows(doc), {'B': ('x2b', 'done'), 'D1': ('', 'need'), 'D2': ('', 'need')})
+        self.assertEqual([r['changed'] for r in self._match(doc)['rows']], [False, True, True])
+
+    def test_resubmit_keeps_master_change_after_final(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._approve(self.p_owner, doc, 'P')
+        self._pick(self.master, doc, {'A': ''})
+        self._new_round(doc, [self._j('A', '10')], [self._x('x10', '10')])
+        self.assertEqual(self._rows(doc), {'A': ('', 'none')})
+
+    def test_resubmit_does_not_revive_rejected_auto_match(self):
+        """P팀이 1:1 자동 매칭을 '대상 없음'으로 바꾼 Layer 는 내용이 바뀌면 자동 매칭 대신 다시 확인받는다."""
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._pick(self.p_owner, doc, {'A': ''})
+        self._new_round(doc, [self._j('A', '10')], [self._x('x10', '10', recipeid='R_NEW')])
+        self.assertEqual(self._rows(doc), {'A': ('', 'need')})
+
+    def test_real_resubmit_api_clears_confirmation_and_keeps_choices(self):
+        """실제 재상신 API 도 이전 회차 확정을 지우고 P팀이 고른 값은 남긴다."""
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self._pick(self.p_owner, doc, {'A': ''})
+        self._approve(self.p_owner, doc, 'P')
+        pl = UserProfile.objects.create(loginid='em_pl', mail='em_pl@c.com', role='PL', username='em_pl')
+        RequestDocument.objects.filter(pk=doc.pk).update(status='rejected')
+        self._post(self.author, doc, 'resubmit', {'designated_pl_loginid': pl.loginid})
+        doc.refresh_from_db()
+        self.assertNotIn('confirmed', doc.extra_layer_match)
+        self.assertIn('10', doc.extra_layer_match['choices'])

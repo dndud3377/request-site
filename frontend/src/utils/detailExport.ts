@@ -1,10 +1,11 @@
 import ExcelJS from 'exceljs';
 import type { TFunction } from 'i18next';
-import { RequestDocument, DetailFormState, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, MergeRowInfo, ColorFilterSet, ValidationSystemValue } from '../types';
+import { RequestDocument, DetailFormState, JayerRow, OayerRow, ExtraLayerRow, BbTableRow, MergeRowInfo, ColorFilterSet, ValidationSystemValue, ExtraLayerMatch } from '../types';
 import { ST_CELL_COLOR } from './stCellColor';
 import { bbTabColor } from './bbTabColors';
 import { formatAppliedMapOptionView, resolveAppliedMapOptionView } from './appliedMapOption';
 import { richNoteToText } from './richNote';
+import { EXTRA_MATCH_STATUS_KEYS, extrasByKey } from './extraMatch';
 import {
   VALIDATION_CELL_COLOR, EA_HAS_CHANGE, isMapDeleteEditType, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
   isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
@@ -182,6 +183,29 @@ function addExtraSheet(wb: ExcelJS.Workbook, t: TFunction, rows: ExtraLayerRow[]
   ];
   rows.forEach((r) => {
     ws.addRow({ updated: r.updated, process_id: r.process_id, sp: r.sp, sd: r.sd, layerid: r.layerid, pp: r.pp });
+  });
+}
+
+// claude 수정 (2026-12-28): XXXXXX '정규' 매칭 시트 — 기능이 꺼진(키워드 미설정) 문서에는 만들지 않는다
+function addExtraMatchSheet(wb: ExcelJS.Workbook, t: TFunction, match: ExtraLayerMatch | undefined): void {
+  if (!match?.enabled) return;
+  const ws = wb.addWorksheet(t('request.extra_match_tab'));
+  ws.columns = [
+    { header: t('request.col_layer'), key: 'layer', width: 10 },
+    { header: t('request.extra_match_col_jayer_sp'), key: 'jayerSp', width: 14 },
+    { header: t('request.extra_match_col_jayer_sd'), key: 'jayerSd', width: 24 },
+    { header: t('request.extra_match_col_extra_sp'), key: 'extraSp', width: 14 },
+    { header: t('request.extra_match_col_extra_sd'), key: 'extraSd', width: 24 },
+    { header: t('request.extra_match_col_status'), key: 'status', width: 14 },
+  ];
+  const extras = extrasByKey(match);
+  match.rows.forEach((r) => {
+    const picked = extras.get(r.pick);
+    const status = t(EXTRA_MATCH_STATUS_KEYS[r.status]);
+    ws.addRow({
+      layer: r.layer, jayerSp: r.sp, jayerSd: r.sd,
+      extraSp: picked?.sp ?? (r.status === 'none' ? status : '-'), extraSd: picked?.sd ?? '-', status,
+    });
   });
 }
 
@@ -722,6 +746,7 @@ export async function exportOayer(
 export async function exportExtraLayer(doc: RequestDocument, t: TFunction): Promise<void> {
   const wb = new ExcelJS.Workbook();
   addExtraSheet(wb, t, toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_EXPORT_ID_PREFIX));
+  addExtraMatchSheet(wb, t, doc.extra_layer_match);
   await downloadWorkbook(wb, `${doc.title}_${t('request.extra_li')}_${getNowString()}.xlsx`);
 }
 
@@ -810,6 +835,7 @@ export async function exportAll(
   addOvlInfoSheet(wb, t, detail);
   // claude 수정 (2026-10-28): 전체 export 에 XXXXXX 시트를 OVL 뒤에 추가(상세 모달 탭 순서와 같다)
   addExtraSheet(wb, t, toExtraLayerRows(doc.extra_layer_snapshot, EXTRA_EXPORT_ID_PREFIX));
+  addExtraMatchSheet(wb, t, doc.extra_layer_match);
   addBbSheet(wb, t, detail, bb);
   // claude 수정 (2026-12-07): 기타 시트 앞에 '공정' 캡처·텍스트 시트 추가(상세 모달 탭 순서와 같다)
   const processSheetName = t('request.section_process');

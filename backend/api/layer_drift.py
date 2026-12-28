@@ -23,7 +23,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from . import mailer, rejection_snapshots
+from . import extra_match, mailer, rejection_snapshots
 from .models import (
     PhotoStepS1, PhotoStepS3, PhotoStepS4, PhotoStepS5,
     PhotoStepS1Ov, PhotoStepS3Ov, PhotoStepS4Ov, PhotoStepS5Ov,
@@ -682,14 +682,17 @@ def capture_extra_layer_snapshot(document):
     document.extra_layer_snapshot = json.dumps(rows, ensure_ascii=False)
 
 
+# claude 수정 (2026-12-28): 새 회차 상신이면 XXXXXX '정규' 매칭의 이전 회차 확정 결과도 함께 지운다(P팀이 고른 값은 남긴다)
 def reset_document_drift(document):
     """재상신 시점에 배지를 무조건 초기화하고(재계산이 아니라 리셋 — 다음 스케줄러 주기부터 다시
     감지 대상) XXXXXX 스냅샷도 이 시점 값으로 새로 캡처한다.
     """
     capture_extra_layer_snapshot(document)
+    extra_match.clear_confirmation(document)
     document.layer_drift_detected = False
     document.layer_drift_detail = ''
     document.layer_drift_checked_at = timezone.now()
     document.save(update_fields=[
-        'extra_layer_snapshot', 'layer_drift_detected', 'layer_drift_detail', 'layer_drift_checked_at',
+        'extra_layer_snapshot', 'extra_layer_match',
+        'layer_drift_detected', 'layer_drift_detail', 'layer_drift_checked_at',
     ])

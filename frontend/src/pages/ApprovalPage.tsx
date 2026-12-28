@@ -15,6 +15,7 @@ import PagedDetailView, { ReviewItemsPanelProps, PagedDetailViewHandle } from '.
 // claude 수정 (2026-12-21): 합의·반려·중단·철회 사유 '내 문구'
 import CommentPhrasePicker from '../components/CommentPhrasePicker';
 import { ReviewItemsNotice } from '../components/ReviewItems';
+import { ExtraMatchDraft, finishesPStage, isPTeamStep, unresolvedExtraLayers } from '../utils/extraMatch';
 import { canUserAgree, canUserAssign, canUserClaim, canUserUnclaim, REVIEW_AGENT_OF, ROLE_TO_AGENT } from '../components/ApprovalFlow';
 import { MarkDot, MarkCategorySettingsModal } from '../components/DocumentMark';
 import ApprovalListExportModal from '../components/ApprovalListExportModal';
@@ -572,6 +573,8 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   const [reviewItemCandidates, setReviewItemCandidates] = useState<UserWithRole[]>([]);
   const [reviewItemCandidatesError, setReviewItemCandidatesError] = useState(false);
   const [reviewerSelectedIds, setReviewerSelectedIds] = useState<string[]>([]);
+  // claude 수정 (2026-12-28): XXXXXX '정규' 탭에서 고르고 아직 저장하지 않은 매칭 — 탭을 옮겨도 남도록 여기서 들고, 문서를 열 때 비운다
+  const [extraMatchDraft, setExtraMatchDraft] = useState<ExtraMatchDraft>({});
 
   const handleLoadTeamMembers = async (agent: AgentType): Promise<UserWithRole[]> => {
     // 투어: 실제 API 대신 샘플 팀 인원을 반환(실제 지정 UI와 동일하게 select 채움)
@@ -1031,6 +1034,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       }
     }
     setPageIdx(0);
+    setExtraMatchDraft({});
     setAssigningOpen(false);
     setAssigningUserId('');
     setTeamMembers([]);
@@ -1310,6 +1314,37 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     }
   };
 
+  // claude 수정 (2026-12-28): XXXXXX '정규' 매칭 저장
+  const handleSaveExtraMatch = async () => {
+    if (!selected) return;
+    setProcessing(true);
+    try {
+      const res = await documentsAPI.updateExtraMatch(selected.id, extraMatchDraft);
+      setSelected({ ...selected, extra_layer_match: res.data.extra_layer_match });
+      setExtraMatchDraft({});
+      addToast(t('approval.extra_match_saved'), 'success');
+    } catch (err) {
+      addToast(err instanceof Error ? err.message : t('common.process_error'), 'error');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  // claude 수정 (2026-12-28): P팀 합의 전 확인 — 저장 안 한 매칭이 있거나, P 단계를 끝내는 합의인데 확인할 Layer 가 남았으면
+  // 안내하고 '정규' 탭을 연다. 서버(approve_step)도 같은 규칙으로 막는다.
+  /** 합의를 막았으면 true. */
+  const blockedByExtraMatch = (step: ApprovalStepFrontend): boolean => {
+    if (!selected || !isPTeamStep(step)) return false;
+    const layers = finishesPStage(selected, step, reviewerSelectedIds) ? unresolvedExtraLayers(selected) : [];
+    const hasDraft = Object.keys(extraMatchDraft).length > 0;
+    if (!hasDraft && layers.length === 0) return false;
+    addToast(hasDraft
+      ? t('approval.extra_match_unsaved_block')
+      : t('approval.extra_match_required', { layers: layers.join(', ') }), 'error');
+    pagedDetailViewRef.current?.openExtraMatch();
+    return true;
+  };
+
   // ===== J-ayer 검토 항목 =====
 
   /** 현재 회차의 J 단계 (없으면 undefined) */
@@ -1441,6 +1476,11 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       ? getMasterActCandidates(selected).find((s) => s.id === masterActStepId)
       : undefined;
     if (pendingAction.masterPick && !picked) return;
+    if (picked && pendingAction.type === 'agree' && blockedByExtraMatch(picked)) {
+      setCommentModalOpen(false);
+      setPendingAction(null);
+      return;
+    }
     const agent = picked ? picked.agent : pendingAction.agent;
     const isSalesAgreer = picked ? agent === 'SA' : pendingAction.isSalesAgreer;
     const isPeer = picked ? agent === 'PL' : pendingAction.isPeer;
@@ -1486,8 +1526,10 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
         addToast(pickedToast ?? t('approval.reject_success'), 'error');
         await refreshAndSelect(selected.id);
       }
-    } catch {
-      addToast(t('common.process_error'), 'error');
+    } catch (err) {
+      // claude 수정 (2026-12-28): P팀 합의는 매칭 확인이 남아 서버가 막을 수 있다 — 그 사유를 그대로 보여준다
+      const isPTeamAgree = pendingAction.type === 'agree' && (agent === 'P' || agent === 'PV');
+      addToast(isPTeamAgree && err instanceof Error ? err.message : t('common.process_error'), 'error');
     } finally {
       setProcessing(false);
       setPendingAction(null);
@@ -2992,6 +3034,12 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
         // E(MASK) 합의는 검토자(EV)가 한 명 이상 필요 — 하단 [합의] 버튼의 needsReviewerPick 과 같은 규칙
         const masterNeedsReviewer = pickedStep?.agent === 'E' && isAgree
           && reviewerSelectedIds.length === 0 && existingReviewers.length === 0;
+        // claude 수정 (2026-12-28): P 단계를 끝내지 않는 P팀 합의면 막지 않고, 남은 매칭 확인을 알려준다
+        const extraMatchLayers = isAgree
+          && (pickedStep
+            ? isPTeamStep(pickedStep) && !finishesPStage(selected, pickedStep, reviewerSelectedIds)
+            : pendingAction.agent === 'P' || pendingAction.agent === 'PV')
+          ? unresolvedExtraLayers(selected) : [];
         const title = masterPick
           ? t(isAgree ? 'approval.master_act_title_agree' : 'approval.master_act_title_reject')
           : isAgree
@@ -3065,6 +3113,9 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 placeholder={isAgree ? t('approval.comment_agree_placeholder') : t('approval.comment_reject_placeholder')}
                 style={{ width: '100%', resize: 'vertical' }}
               />
+              {extraMatchLayers.length > 0 && (
+                <p className="extra-match-hint">{t('approval.extra_match_agree_hint', { layers: extraMatchLayers.join(', ') })}</p>
+              )}
             </div>
           </Modal>
         );
@@ -3842,7 +3893,10 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                   <button
                     className="btn btn-primary"
                     disabled={processing || needsReviewerPick}
-                    onClick={() => (masterActsByPick ? openMasterAct('agree') : triggerAgree(actableStep.agent))}
+                    onClick={() => {
+                      if (masterActsByPick) openMasterAct('agree');
+                      else if (!blockedByExtraMatch(actableStep)) triggerAgree(actableStep.agent);
+                    }}
                   >
                     {t('approval.agree')}
                   </button>
@@ -3989,6 +4043,14 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
               onResetJayerColorFilter={() => handleResetColorFilter('J')}
               onResetOayerColorFilter={() => handleResetColorFilter('O')}
               onOpenLayerDrift={isLayerDriftVisible(selected) ? () => openLayerDrift(selected) : undefined}
+              extraMatchEdit={{
+                canEdit: !!selected.extra_layer_match?.can_edit
+                  && selected.withdraw_request == null && selected.pause_request?.state !== 'requested',
+                draft: extraMatchDraft,
+                onDraftChange: setExtraMatchDraft,
+                onSave: handleSaveExtraMatch,
+                saving: processing,
+              }}
             />
           </div>
         )}

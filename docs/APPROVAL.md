@@ -1978,6 +1978,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 상세 모달은 `size="xl"` (max-width 1400px)을 사용한다 (2026-06 확대).
 페이지(탭) 순서(MASTER 기준): 의뢰 상세 · MAP 정보 · J-ayer 정보 · O-ayer 정보 · **XXXXXX**(2026-10-28, 상신 시점 XXXXXX 스냅샷 —
 조회 전용, 회차 이력·export 지원, 상세는 `docs/REQUEST.md` "상세 모달 'XXXXXX' 페이지" 절) · 뼈찜 정보 · 기타 · 결재 경로.
+XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX 를 매칭)가 있다 — 문서 끝 "XXXXXX '정규' 매칭" 절.
 모달 footer는 **본인이 처리 가능한 pending step**을 찾아 버튼을 조건부 렌더한다.
 
 | 액션 | 버튼 노출 조건(프론트) | 호출 API |
@@ -2070,6 +2071,7 @@ MASK[뱃지]          추가후결자[뱃지]  ← PL 이 상신 모달에서 �
 | 후결자 제거 (2026-07) | `remove-post-approver/` | `loginid` |
 | MASK 검토자(EV) 추가 (2026-09) | `add-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, E 담당자 합의 후 |
 | MASK 검토자(EV) 제거 (2026-09) | `remove-ev-reviewer/` | `loginid` — TE_E 팀원/MASTER, pending인 EV만, 최소 1명 유지 |
+| XXXXXX '정규' 매칭 저장 (2026-12-28) | `extra-match/` | `picks`(`{J-ayer 행 key: XXXXXX 행 key 또는 ''}` — 바꾼 행만, `''`=대상 없음) — P 최종 합의 전 TE_P 누구나, 그 뒤 MASTER 만 |
 | Validation System 변경 (2026-08) | `validation-system/` | `value`(`'YES'`/`'NO'`) — 상신자 본인 또는 MASTER, `under_review`/`pause` 에서만, E 단계 완료 전까지. 메일 없음(2026-09) |
 | Partial Shot 변경 (2026-09, 2026-11-30 잠금 폐지) | `partial-shot/` | `value`(`'O'`/`'X'`) — 상신자 본인·공유 그룹 멤버 또는 MASTER, `under_review`/`pause` 에서만. O 합의 이력 잠금(2026-11-05)은 폐지. `under_review` 에서 이번 회차 **합의한 O** 가 있으면 O 를 대기중으로 되돌리고 O팀 도착 메일(`stage_arrival`), 응답 `{message, o_reset: true}`. 그 외 메일 없음 |
 | 이력 바로 등록 (MASTER 전용) | `direct-approve/` | `submitted_at`, `approved_at` — 결재선을 만들지 않고 `draft → approved` |
@@ -3482,3 +3484,59 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
    J/P 등 3구역이 바로 열리면 정상. R·O 가 대기중으로 다시 생기면 실패.
 3. 대조군: X표시 변경 여부 등 다른 MAP 정보는 같은 화면에서 바꿀 수 없어야 한다(잠금 유지).
 4. 상세 모달 '의뢰 상세' 탭 → CC 적용 여부 칩이 빨간 테두리(변경 강조) + 이력 확인으로 이전 값이 보이면 정상.
+
+---
+
+## XXXXXX '정규' 매칭 (2026-12-28)
+
+**의도(사용자)**: 다른 시스템이 XXXXXX 중 **실제로 필요한 행**만 받아 확인할 수 있게, J-ayer 행과 XXXXXX 행을 1:1 로 짝짓는다.
+자동으로 정해지지 않는 것은 P팀이 고른다. J-ayer 정보 탭과 J-ayer 데이터는 바꾸지 않는다(읽기만 한다).
+
+### 규칙
+| 항목 | 내용 |
+|---|---|
+| 켜기 | `.env` `JAYER_EXTRA_MATCH_SD_KEYWORDS`(쉼표 구분, 대소문자 무관·부분 일치). 비우면 하위 탭·합의 차단·외부 전달이 모두 없다. 변경 후 backend 재시작 |
+| 대상 J-ayer 행 | SD 에 키워드가 들어 있고 ST 가 'X' 가 아닌 행. ST 'X' 행은 개수에도 넣지 않는다 |
+| Layer 비교 | 앞뒤 공백만 빼고 완전히 같아야 한다(`10` 과 `010` 은 다르다). 빈 Layer 끼리는 짝짓지 않는다 |
+| 자동 매칭 | 같은 Layer 에 J-ayer·XXXXXX 가 서로 1개씩일 때. P팀이 다른 값('대상 없음')으로 바꿀 수 있다 |
+| P팀 선택 | 한쪽이라도 여러 개면 P팀이 고른다. **1:1 만** — XXXXXX 1개는 J-ayer 1개에만 쓴다(서버도 400 으로 막는다) |
+| 상태 | `자동` / `P 확정` / `P 확인 필요` / `대상 없음`(같은 Layer 의 XXXXXX 가 없거나 P팀이 '대상 없음'을 고름) |
+
+### 합의 차단
+- **P 단계를 끝내는 합의만** 막는다 — 검토자(PV)를 지정하지 않은 담당자(P)의 합의, 또는 마지막으로 남은 검토자의 합의(`views._finishes_p_stage`).
+  검토자를 지정한 담당자와 중간 검토자의 합의는 막지 않고, 합의 창에 남은 Layer 를 안내한다. MASTER 의 대신 합의도 같다. **반려는 막지 않는다.**
+- `P 확인 필요`가 남아 있으면 `approve-step/` 이 어떤 쓰기보다 먼저 400 을 준다. 화면은 같은 판정으로 먼저 안내하고 '정규' 탭을 연다.
+- 저장하지 않은 선택이 있으면 화면이 합의를 막는다(P·PV 모두).
+
+### 수정 권한 (`extra_match.can_edit`)
+- P 단계가 열린 뒤 ~ P 최종 합의 전: **TE_P 누구나**(담당자가 합의한 뒤 검토자도). 고쳐도 담당자 합의는 유지된다.
+- P 최종 합의 뒤: **MASTER 만**. 반려·중단(`pause`) 문서와 철회·중단 요청 확인 대기 중인 문서는 고칠 수 없다.
+- 이력 조회 화면은 조회 전용이다. API 는 MASTER 의 완료 문서 수정을 허용하지만 화면은 없다.
+
+### 확정·재상신
+- P 단계가 끝나는 순간의 결과를 확정해 외부 API `extra_layer_match` 로 내보낸다(`docs/EXTERNAL_API.md` §2). 확정 뒤에는 키워드를 바꿔도 결과가 그대로다.
+- 새 회차를 상신하면(`layer_drift.reset_document_drift`) 확정은 지우고 P팀이 고른 값은 남긴다. **그 Layer 의 행 구성(SP·SD·Layer·PP)이
+  달라진 Layer 만** 다시 확인한다('내용 변경' 표시, Update 날짜는 보지 않는다).
+- 확정 뒤 J-ayer 행이 'X' 가 되면 그 짝만 빠지고 P 합의는 유지된다(남은 행을 새로 자동 매칭하지 않는다).
+- **기능 배포 전(또는 키워드를 켜기 전)에 P 최종 합의가 끝난 문서**는 확정 기록이 없어 외부 API 에 `confirmed: false` 로 나간다.
+  진행 중 문서는 MASTER 가 '정규' 탭에서 저장하면(남은 확인이 없을 때) 그때 확정된다.
+
+### 코드
+| 위치 | 역할 |
+|---|---|
+| `backend/api/extra_match.py` | 매칭 판정·저장·확정·응답 형식 전부 |
+| `RequestDocument.extra_layer_match`(마이그레이션 `0075_requestdocument_extra_layer_match`, JSON, null 허용) | P팀 선택값(`choices`) + 확정 결과(`confirmed`) |
+| `views.update_extra_match` / `views.approve_step` | 저장 API / 차단·확정 |
+| `components/ExtraMatchPanel.tsx`, `utils/extraMatch.ts` | '정규' 표 / 화면·엑셀 공용 규칙 |
+| `utils/detailExport.ts` `addExtraMatchSheet` | XXXXXX export·전체 export 의 'XXXXXX' 시트 바로 뒤 '정규' 시트(기능이 켜져 있을 때만) |
+
+가이드 기능 키는 추가하지 않았다(사용자 결정). 테스트: `api.tests.ExtraMatchTest`, `PagedDetailView.extraMatch.test.tsx`, `ApprovalPage.extraMatch.test.tsx`.
+
+### 수동 검증
+준비: `.env.dev` 에 `JAYER_EXTRA_MATCH_SD_KEYWORDS` 값을 넣고 backend 재시작 → SD 에 그 단어가 든 J-ayer 행이 있고, 한 Layer 에 XXXXXX 가 2개 이상인 의뢰서를 3구역까지 진행.
+1. (TE_P, 검토중 선점 후) 결재 현황 → 의뢰서 → XXXXXX → '정규': 1:1 Layer 는 `자동`, 여러 개인 Layer 는 주황 줄 `P 확인 필요`면 정상.
+2. 검토자 없이 [합의]: 합의 창이 열리지 않고 남은 Layer 번호가 든 빨간 안내가 뜨면 정상. 합의가 되면 실패.
+3. 검토자를 지정하고 [합의]: 합의 창에 남은 Layer 안내가 보이고 합의되면 정상.
+4. (지정된 검토자) '정규'에서 값을 고르고 저장 전 [합의] → '저장하지 않은 매칭' 안내 → [저장] → [합의] 성공이면 정상.
+5. (P 최종 합의 뒤 TE_P) 드롭다운이 없고 '고칠 수 없습니다'가 보이면 정상. MASTER 는 드롭다운이 보인다.
+6. 반려 → 한 Layer 의 J-ayer PP 만 바꿔 재상신 → 3구역 도달: 그 Layer 만 `P 확인 필요`·`내용 변경`이고 나머지는 `P 확정`이면 정상.

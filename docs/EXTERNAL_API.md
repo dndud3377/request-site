@@ -97,12 +97,38 @@ X-API-Key: <EXTERNAL_API_KEY 값>
     "submitted_at": "2026-06-21T00:00:00Z",
     "designated_pl_loginid": "pl001",
     "designated_pl_name": "김검토",
-    "approval_steps": [ /* ApprovalStepSerializer 배열 */ ]
+    "approval_steps": [ /* ApprovalStepSerializer 배열 */ ],
+    "extra_layer_match": {
+      "confirmed": true,
+      "confirmed_at": "2026-12-28T01:00:00+00:00",
+      "round": 1,
+      "items": [
+        {
+          "layer": "20",
+          "source": "P",
+          "extra": { "sp": "CD0021", "sd": "GATE CD EDGE", "layer": "20", "pp": "CD_GATE_E" },
+          "jayer": { "sp": "SP020", "sd": "GATE ADI CD", "layer": "20", "pp": "PP_GATE" }
+        }
+      ]
+    }
   }
 ]
 ```
 
 `approval_steps` 각 항목은 담당자(`assignee_loginid`/`assignee_name`/`assignee_mail`)와 함께 **실제 처리자**(`acted_by_loginid`/`acted_by_name`/`acted_by_mail`, 2026-11-12 추가)를 담는다. 처리자는 합의·반려를 실제로 누른 사람으로, MASTER·같은 팀원이 대신 처리하면 담당자와 다르다. 이 필드 이전에 처리된 단계와 2026-11-20 이전의 시스템 자동 반려는 처리자가 `null`/빈 값이며 그때는 담당자가 처리자다. 2026-11-20 부터 마스터 DB 변경 감지 자동 반려 단계는 `acted_by_name='변경 감지'`, `acted_by_loginid`/`acted_by_mail` 은 `null` 이다(`docs/APPROVAL.md` '마스터 DB 변경 감지 자동 반려').
+
+`extra_layer_match`(2026-12-28 추가)는 **XXXXXX 중 실제로 필요한 행**이다. P팀이 J-ayer 행과 1:1 로 짝지은 결과만 담는다(`docs/APPROVAL.md` "XXXXXX '정규' 매칭").
+
+| 필드 | 뜻 |
+|---|---|
+| `confirmed` | P팀 최종 합의(P 담당자 + 지정된 검토자 전원)로 확정됐는지. `false` 면 `confirmed_at`·`round` 는 `null`, `items` 는 `[]` 이다 — **`true` 일 때만 사용한다** |
+| `confirmed_at` / `round` | 확정 시각(ISO 8601) / 확정된 회차 |
+| `items[].source` | `auto` = 같은 Layer 에 서로 1개씩이라 자동 매칭 / `P` = P팀이 고름 |
+| `items[].extra` / `items[].jayer` | 짝지은 XXXXXX 행 / J-ayer 행의 `sp`·`sd`·`layer`·`pp` |
+
+- '대상 없음' 인 J-ayer 행과 짝이 없는 XXXXXX 행은 `items` 에 없다. `confirmed: true` 인데 `items` 가 비어 있으면 매칭된 행이 없는 것이다.
+- 반려되거나 새 회차로 재상신되면 다시 `confirmed: false` 가 된다. 확정 뒤에도 MASTER 가 매칭을 고치거나 J-ayer 행이 'X' 로 바뀌면 `items` 가 달라질 수 있다.
+- P 단계가 없는 문서(Only MAP), 키워드(`JAYER_EXTRA_MATCH_SD_KEYWORDS`)를 설정하지 않은 상태로 P 합의가 끝난 문서는 `confirmed: false` 다.
 
 `additional_notes`는 위저드(RequestPage)에서 입력된 상세 폼 데이터가 그대로 담긴 JSON **문자열**이다. 외부에서 파싱할 때는 `json.loads()` 등으로 재파싱해야 한다(`RequestDocument.get_detail()`과 동일한 구조).
 
@@ -161,6 +187,7 @@ curl -H "X-API-Key: <키>" \
 | `backend/api/authentication.py` | `ExternalApiKeyAuthentication` — 헤더 검증 |
 | `backend/api/views.py` | `HasExternalApiKey`(permission), `ExternalRequestDocumentViewSet` |
 | `backend/api/serializers.py` | `ExternalRequestDocumentSerializer` |
+| `backend/api/extra_match.py` | `external_payload` — `extra_layer_match` 필드 |
 | `backend/api/urls.py` | `external_router` → `/api/external/v1/documents/` |
 | `backend/config/settings/base.py` | `EXTERNAL_API_KEY` 로드 |
 | `backend/api/tests.py` | `ExternalApiKeyAccessTest`, `PublicEndpointAllowlistTest`(§0 접근 경로 원칙), `AccessChannelPolicyTest` |

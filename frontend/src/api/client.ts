@@ -48,6 +48,7 @@ import {
   ProcessDesignRuleOverride,
   DocumentDesignRuleOverride,
   ValidationSystemValue,
+  ExtraLayerMatch,
   PartialShotValue,
   PartialShotUpdateResponse,
   LayerFilterSet,
@@ -438,6 +439,16 @@ const updateValidationSystem = async (docId: number, value: ValidationSystemValu
   return { data };
 };
 
+// claude 수정 (2026-12-28): XXXXXX '정규' 탭 매칭 저장
+/** P팀이 고른 J-ayer ↔ XXXXXX 매칭을 저장한다. picks = {J-ayer 행 key: XXXXXX 행 key | ''(대상 없음)} — 바꾼 행만 보낸다. */
+const updateExtraMatch = async (docId: number, picks: Record<string, string>) => {
+  const data = await post<{ message: string; extra_layer_match: ExtraLayerMatch }>(
+    `/documents/${docId}/extra-match/`,
+    { picks }
+  );
+  return { data };
+};
+
 // claude 수정 (2026-11-30): O 합의 뒤에도 변경 가능 — 합의한 O 가 대기중으로 돌아가면 응답 o_reset=true
 /**
  * 진행 중 문서의 Partial Shot 계측 필요 값을 상신자 본인이 변경한다.
@@ -698,6 +709,7 @@ export const documentsAPI = {
   approveStep,
   rejectStep,
   updateValidationSystem,
+  updateExtraMatch,
   updatePartialShot,
   assignStep,
   addPostApprover,
