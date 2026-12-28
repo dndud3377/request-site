@@ -378,10 +378,10 @@ request-site/
 │   ├── locales/ (ko.json, en.json)
 │   └── types/
 ├── docs/                       # 기능별 참조 문서
-│   ├── LOGIN.md / REQUEST.md / APPROVAL.md
+│   ├── REQUEST.md / APPROVAL.md
 │   ├── DEPLOY.md               # 무중단(blue/green) 배포·롤백·마이그레이션 호환 원칙
 │   ├── APPROVAL_CASES_VALIDATION.md  # 결재 경우의 수 전수 목록 + 검증 지시
-│   ├── HISTORY.md / VOC.md / PERMISSION.md
+│   ├── HISTORY.md / VOC.md
 │   └── NOTICE.md
 ├── scripts/approval_cases/     # 결재 경우의 수 개발환경 러너(HTTP, 실제 DB 값)
 ├── scripts/deploy/             # 무중단 배포·롤백 스크립트 (deploy.sh / rollback.sh / lib.sh)
