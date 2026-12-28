@@ -55,6 +55,7 @@ from . import rejection_snapshots
 from . import withdraw_snapshots
 from . import layer_drift
 from . import applied_map_option  # claude 수정 (2026-12-07): 공정 탭 '적용된 Map Option' 기록(_advance_to_parallel)
+from . import extra_match  # claude 수정 (2026-12-28): XXXXXX '정규' 매칭(approve_step·update_extra_match)
 from .authentication import ExternalApiKeyAuthentication
 from .serializers import (
     RequestDocumentSerializer, RequestDocumentListSerializer, ExternalRequestDocumentSerializer,
@@ -1911,6 +1912,16 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 if err:
                     return Response({'error': err}, status=status.HTTP_400_BAD_REQUEST)
 
+        # claude 수정 (2026-12-28): P 단계를 끝내는 합의만 XXXXXX '정규' 매칭 확인이 남아 있으면 막는다(사용자 결정, MASTER 포함).
+        # 검토자를 지정한 담당자, 아직 다른 검토자가 남은 검토자의 합의는 막지 않는다. 어떤 쓰기보다 먼저 확인한다.
+        finishes_p_stage = self._finishes_p_stage(document, step, reviewer_users)
+        if finishes_p_stage:
+            layers = extra_match.unresolved_layers(document)
+            if layers:
+                return Response({
+                    'error': f'XXXXXX 매칭을 확인하지 않은 Layer가 있어 최종 합의할 수 없습니다: {", ".join(layers)}',
+                }, status=status.HTTP_400_BAD_REQUEST)
+
         step.action = 'approved'
         step.acted_at = timezone.now()
         # E/EV 의 comment 는 'Validation System 값 변경'(_note_validation_system_change) 이력이
@@ -1929,6 +1940,9 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         if reviewer_users:
             self._create_reviewers(document, step, reviewer_users, max_round)
+
+        if finishes_p_stage:
+            extra_match.confirm(document, max_round)
 
         # 결재가 진행되어 단계가 넘어가면 진행 중이던 중단 요청은 무효 처리
         self._cancel_active_pause_requests(document)
@@ -2877,6 +2891,43 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
         return Response({'message': '변경했습니다.'})
 
+    # claude 수정 (2026-12-28): XXXXXX '정규' 탭 매칭 저장 API 신설
+    @action(detail=True, methods=['post'], url_path='extra-match')
+    @transaction.atomic
+    def update_extra_match(self, request, pk=None):
+        """P팀이 고른 J-ayer ↔ XXXXXX 매칭을 저장한다.
+
+        본문 `picks`: `{J 행 key: XXXXXX 행 key | ''}` — 바꾼 행만 보낸다('' = 대상 없음). 같은 Layer 여부와
+        중복 선택은 서버가 다시 확인한다. 권한은 `extra_match.can_edit`(P 최종 합의 전 TE_P 누구나, 그 뒤 MASTER 만).
+        """
+        document = self.get_object()
+        document = RequestDocument.objects.select_for_update().get(pk=document.pk)
+
+        if document.status != 'approved':
+            blocked = self._blocked_progress_response(document)
+            if blocked:
+                return blocked
+        if not extra_match.can_edit(request.user, document):
+            return Response({'error': '권한이 없습니다.'}, status=status.HTTP_403_FORBIDDEN)
+
+        picks = request.data.get('picks')
+        if not isinstance(picks, dict) or not picks or not all(isinstance(v, str) for v in picks.values()):
+            return Response({'error': '저장할 매칭이 올바르지 않습니다.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        error = extra_match.save_picks(document, picks)
+        if error:
+            return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+
+        # 기능 배포 전에 P 단계가 끝난 문서는 확정 기록이 없다 — MASTER 가 남은 확인을 마치면 그때 확정한다.
+        round_no = self._max_round(document)
+        if not extra_match.active_confirmation(document) and self._stage_reviewers_complete(document, 'P', round_no):
+            extra_match.confirm(document, round_no)
+
+        return Response({
+            'message': '저장했습니다.',
+            'extra_layer_match': extra_match.detail_payload(document, request.user),
+        })
+
     @action(detail=True, methods=['post'], url_path='partial-shot')
     @transaction.atomic
     def update_partial_shot(self, request, pk=None):
@@ -3038,6 +3089,15 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if not reviewer_steps:
             return True
         return all(s.action == 'approved' for s in reviewer_steps)
+
+    # claude 수정 (2026-12-28): XXXXXX '정규' 매칭 차단·확정 시점 판정용
+    def _finishes_p_stage(self, document, step, new_reviewers):
+        """이 합의로 P 단계(담당자 + 지정된 검토자 전원)가 끝나는가 — 합의를 저장하기 전에 부른다."""
+        if step.agent not in ('P', 'PV') or new_reviewers:
+            return False
+        return not ApprovalStep.objects.filter(
+            document=document, agent='PV', round=step.round,
+        ).exclude(pk=step.pk).exclude(action='approved').exists()
 
     def _is_r_zone_complete(self, document, round_no):
         """2구역(R 단계)이 해당 회차에서 완료됐는지 여부 — R 담당자 합의 + RV(지정됐으면) 합의.
