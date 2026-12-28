@@ -23,6 +23,7 @@ import {
   sanitizePresetValues, isPresetActive, hasAnyPresetFilter, buildPresetSummary,
 } from '../components/FilterPresetModals';
 import RouteChangeModal from '../components/RouteChangeModal';
+import MemberSearchSelect from '../components/MemberSearchSelect';
 import { RequestDocument, AgentType, UserRole, UserWithRole, ApprovalStepFrontend, ValidationSystemValue, PartialShotValue, UserGroup, ReviewItem, LayerFilterSet, LayerFilterPreview, PersonalMarkCategory, PersonalFilterPreset, ColorFilterSet, LayerDriftResponse, isPlRole, plRoleFor, MASTER_EDIT_STATUSES } from '../types';
 import { formatDate, formatTime } from '../utils/date';
 import ExportAllButton from '../components/ExportAllButton';
@@ -556,22 +557,21 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   const [evSearchQuery, setEvSearchQuery] = useState('');
   const [evCandidates, setEvCandidates] = useState<UserWithRole[]>([]);
 
-  const [assignDropdownOpen, setAssignDropdownOpen] = useState(false);
-  const [assignReviewerDropdownOpen, setAssignReviewerDropdownOpen] = useState(false); // R단계 검토자 드롭다운
   const [teamMembers, setTeamMembers] = useState<UserWithRole[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
+  const [assignLoadError, setAssignLoadError] = useState(false);
 
   // 결재 경로 변경 모달 (상신 때 지정한 PL·합의자·후결자·통보처 수정)
   const [routeModalOpen, setRouteModalOpen] = useState(false);
 
-  // 검토자 선택 UI (P/E 담당자 본인 — 합의 버튼과 함께 노출, R 담당자지정 드롭다운과 동일한 스타일)
-  // 드롭다운에서 이름을 클릭하면 바로 추가되고(별도 '추가'/'확인' 버튼 없음), '합의' 클릭 시 그 순간
+  // 검토자 선택 UI (P/E 담당자 본인 — 합의 버튼과 함께 노출, R 담당자 지정과 같은 검색 선택 칸)
+  // 목록에서 이름을 클릭하면 바로 추가되고(별도 '추가'/'확인' 버튼 없음), '합의' 클릭 시 그 순간
   // 선택돼 있는 검토자 지정 + 담당자 합의가 한 번의 요청으로 함께 처리된다.
   const [reviewerCandidates, setReviewerCandidates] = useState<UserWithRole[]>([]);
   // 검토 항목의 검토자 후보 (J 권한자 = TE_J + MASTER). 상세 모달을 열 때 1회 적재.
   const [reviewItemCandidates, setReviewItemCandidates] = useState<UserWithRole[]>([]);
+  const [reviewItemCandidatesError, setReviewItemCandidatesError] = useState(false);
   const [reviewerSelectedIds, setReviewerSelectedIds] = useState<string[]>([]);
-  const [reviewerDropdownOpen, setReviewerDropdownOpen] = useState(false);
 
   const handleLoadTeamMembers = async (agent: AgentType): Promise<UserWithRole[]> => {
     // 투어: 실제 API 대신 샘플 팀 인원을 반환(실제 지정 UI와 동일하게 select 채움)
@@ -746,7 +746,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       return el;
     };
 
-    // 문서 C(지정 대기) 상세를 열고 → 실제 지정 UI(드롭다운 버튼→항목→확인)로 담당자를 배정하는 모습까지 시연한다.
+    // 문서 C(지정 대기) 상세를 열고 → 실제 지정 UI(검색 칸→항목→확인)로 담당자를 배정하는 모습까지 시연한다.
     // 각 단계는 실제 DOM 클릭(el.click())을 호출해 운영과 동일한 onClick 동작을 그대로 탄다.
     const runOpenAssign = async (tok: { cancelled: boolean }) => {
       setTourCursor(null);
@@ -754,7 +754,6 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       setModalOpen(false);
       setAssigningOpen(false);
       setAssigningUserId('');
-      setAssignDropdownOpen(false);
       await sleep(300); if (tok.cancelled) return;
       setSelected(TOUR_APPROVAL_ASSIGN_DOC);
       setPageIdx(0);
@@ -764,7 +763,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       const assignBtn = await cursorPress('[data-tour="assign-btn"]', tok); if (tok.cancelled) return;
       assignBtn?.click();
       await sleep(700); if (tok.cancelled) return;
-      // ② 드롭다운 버튼 클릭 → 후보 목록 펼침
+      // ② 담당자 검색 칸 클릭 → 후보 목록 펼침
       const ddBtn = await cursorPress('[data-tour="assign-select"]', tok); if (tok.cancelled) return;
       ddBtn?.click();
       await sleep(600); if (tok.cancelled) return;
@@ -1038,17 +1037,19 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     setRouteModalOpen(false);
     setReviewerSelectedIds([]);
     setReviewerCandidates([]);
-    setReviewerDropdownOpen(false);
+    setReviewerLoadError(false);
     setPaAddOpen(false);
     setPaSearchQuery('');
     setPaCandidates([]);
     // 검토 항목 검토자 후보는 J 권한자에게만 필요하다.
+    setReviewItemCandidatesError(false);
     if (!isTourMode && (currentUser.role === 'TE_J' || currentUser.role === 'MASTER')) {
       try {
         const [teJ, masters] = await Promise.all([usersAPI.list('TE_J'), usersAPI.list('MASTER')]);
         setReviewItemCandidates([...teJ.data, ...masters.data]);
       } catch {
         setReviewItemCandidates([]);
+        setReviewItemCandidatesError(true);
       }
     } else {
       setReviewItemCandidates([]);
@@ -1363,6 +1364,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       canConfirm: stageOpen,
       currentLoginid: currentUser.username,
       candidates: reviewItemCandidates,
+      candidatesError: reviewItemCandidatesError,
       notice,
       claimerName: jStep?.assignee_name ?? '',
       onAdd: (title) => runReviewItemAction(() => documentsAPI.addReviewItem(doc.id, title)),
@@ -1490,7 +1492,6 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
       setProcessing(false);
       setPendingAction(null);
       setReviewerSelectedIds([]);
-      setReviewerDropdownOpen(false);
     }
   };
 
@@ -2015,15 +2016,71 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     setReviewerCandidates([]);
     setReviewerLoadError(false);
     if (!step || type !== 'agree' || !REVIEW_AGENT_OF[step.agent]) return;
+    await loadReviewerCandidates(step.agent);
+  };
+
+  // claude 수정 (2026-12-28): 담당자·검토자 후보 조회를 함수로 분리 — 실패 시 로딩에서 멈추지 않고 오류·다시 시도를 보여 준다
+  const loadReviewerCandidates = async (agent: AgentType) => {
+    setReviewerLoadError(false);
     setLoadingMembers(true);
     try {
-      setReviewerCandidates(await handleLoadTeamMembers(step.agent));
+      setReviewerCandidates(await handleLoadTeamMembers(agent));
     } catch {
       setReviewerLoadError(true);
     } finally {
       setLoadingMembers(false);
     }
   };
+
+  const loadAssignMembers = async (agent: AgentType) => {
+    setAssignLoadError(false);
+    setLoadingMembers(true);
+    try {
+      setTeamMembers(await handleLoadTeamMembers(agent));
+    } catch {
+      setAssignLoadError(true);
+    } finally {
+      setLoadingMembers(false);
+    }
+  };
+
+  // claude 수정 (2026-12-28): 버튼 드롭다운·MASTER 체크박스 → 검색 선택 칸(MemberSearchSelect)으로 통일
+  // 합의와 함께 지정할 P/E 검토자(PV/EV) 선택 — 고른 사람은 칩으로 쌓이고, 검색 칸에서 이어서 추가한다.
+  // 하단 [합의] 옆과 MASTER 대신 합의 창이 함께 쓴다.
+  const renderReviewerPicker = (step: ApprovalStepFrontend, existingLoginids: string[]) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+      {reviewerSelectedIds.map((lid) => (
+        <span
+          key={lid}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '2px 8px', fontSize: '0.82rem' }}
+        >
+          {reviewerCandidates.find((c) => c.loginid === lid)?.name ?? lid}
+          <button
+            type="button"
+            disabled={processing}
+            onClick={() => setReviewerSelectedIds((prev) => prev.filter((x) => x !== lid))}
+            style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: 1, padding: 0 }}
+          >
+            ×
+          </button>
+        </span>
+      ))}
+      <MemberSearchSelect
+        members={reviewerCandidates}
+        excludeIds={[step.assignee_loginid ?? '', ...existingLoginids, ...reviewerSelectedIds]}
+        placeholder={t('approval.assign_reviewer_select_placeholder')}
+        emptyText={t('approval.no_team_members')}
+        loading={loadingMembers}
+        error={reviewerLoadError}
+        disabled={processing}
+        onOpen={() => {
+          if (reviewerCandidates.length === 0 && !loadingMembers) loadReviewerCandidates(step.agent);
+        }}
+        onRetry={() => loadReviewerCandidates(step.agent)}
+        onSelect={(u) => setReviewerSelectedIds((prev) => [...prev, u.loginid])}
+      />
+    </div>
+  );
 
   const openMasterAct = (type: 'agree' | 'reject') => {
     if (!selected) return;
@@ -2923,9 +2980,6 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
         // E(MASK) 합의는 검토자(EV)가 한 명 이상 필요 — 하단 [합의] 버튼의 needsReviewerPick 과 같은 규칙
         const masterNeedsReviewer = pickedStep?.agent === 'E' && isAgree
           && reviewerSelectedIds.length === 0 && existingReviewers.length === 0;
-        const reviewerOptions = reviewerCandidates.filter((u) =>
-          u.loginid !== pickedStep?.assignee_loginid && !existingReviewers.includes(u.loginid)
-        );
         const title = masterPick
           ? t(isAgree ? 'approval.master_act_title_agree' : 'approval.master_act_title_reject')
           : isAgree
@@ -2969,29 +3023,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                       <p style={{ margin: '0 0 6px', fontSize: '0.85rem', fontWeight: 700 }}>
                         {t('approval.master_act_reviewer_label', { team: stepTeamLabel(pickedStep) })}
                       </p>
-                      {loadingMembers ? (
-                        <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{t('common.loading')}</p>
-                      ) : reviewerLoadError ? (
-                        <p style={{ fontSize: '0.82rem', color: 'var(--danger)' }}>{t('approval.master_act_reviewer_load_error')}</p>
-                      ) : reviewerOptions.length === 0 ? (
-                        <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>{t('approval.no_team_members')}</p>
-                      ) : (
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                          {reviewerOptions.map((u) => (
-                            <label key={u.loginid} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: '0.85rem', cursor: 'pointer' }}>
-                              <input
-                                type="checkbox"
-                                checked={reviewerSelectedIds.includes(u.loginid)}
-                                disabled={processing}
-                                onChange={(e) => setReviewerSelectedIds((prev) => (
-                                  e.target.checked ? [...prev, u.loginid] : prev.filter((x) => x !== u.loginid)
-                                ))}
-                              />
-                              {u.name}
-                            </label>
-                          ))}
-                        </div>
-                      )}
+                      {renderReviewerPicker(pickedStep, existingReviewers)}
                       {masterNeedsReviewer && (
                         <p style={{ margin: '6px 0 0', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                           {t('approval.reviewer_required_hint')}
@@ -3711,15 +3743,11 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                   className="btn btn-secondary"
                   data-tour={isTourMode ? 'assign-btn' : undefined}
                   disabled={processing}
-                  onClick={async () => {
+                  onClick={() => {
                     setAssigningOpen(true);
                     setAssigningUserId('');
                     setAssigningReviewerId('');
-                    setAssignReviewerDropdownOpen(false);
-                    setLoadingMembers(true);
-                    const members = await handleLoadTeamMembers(assignableStep.agent);
-                    setTeamMembers(members);
-                    setLoadingMembers(false);
+                    loadAssignMembers(assignableStep.agent);
                   }}
                 >
                   {t('approval.assign_btn')}
@@ -3746,93 +3774,40 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 </button>
               )}
               {/* 단일 담당자 지정 (R·P) */}
+              {/* claude 수정 (2026-12-28): 인원이 많아 고르기 어려워 담당자·검토자를 검색 선택 칸으로 변경 */}
               {assignableStep && assigningOpen && (
                 <>
-                  <div className="assign-dropdown" style={{ position: 'relative' }}>
-                    <button
-                      type="button"
-                      data-tour={isTourMode ? 'assign-select' : undefined}
-                      className="btn btn-secondary btn-sm"
-                      onClick={() => setAssignDropdownOpen((o) => !o)}
-                      style={{ minWidth: 130, display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}
-                    >
-                      {assigningUserId ? (
-                        <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.3 }}>
-                          <span style={{ fontWeight: 600 }}>{teamMembers.find((u) => u.loginid === assigningUserId)?.name}</span>
-                          <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{teamMembers.find((u) => u.loginid === assigningUserId)?.deptname}</span>
-                        </span>
-                      ) : (
-                        <span>{t('approval.assign_select_placeholder')}</span>
-                      )}
-                      <span aria-hidden="true">▾</span>
-                    </button>
-                    {assignDropdownOpen && (
-                      <ul className="assign-dropdown-list">
-                        {loadingMembers ? (
-                          <li className="assign-dropdown-empty">{t('common.loading')}</li>
-                        ) : teamMembers.length === 0 ? (
-                          <li className="assign-dropdown-empty">{t('approval.no_team_members')}</li>
-                        ) : teamMembers.map((u, i) => (
-                          <li
-                            key={u.loginid}
-                            data-tour={isTourMode && i === 0 ? 'assign-option' : undefined}
-                            className="assign-dropdown-item"
-                            onClick={() => {
-                              setAssigningUserId(u.loginid);
-                              setAssignDropdownOpen(false);
-                              // 담당자 = 기존 검토자면 검토자 해제(둘은 서로 달라야 함)
-                              if (assigningReviewerId === u.loginid) setAssigningReviewerId('');
-                            }}
-                          >
-                            <strong>{u.name}</strong>
-                            <span className="assign-dropdown-dept">{u.mail}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </div>
-                  {/* R(RFG) 단계: 검토자 선택 (담당자 지정과 동일한 드롭다운 — '검토자 없음' 가능, 담당자와 달라야 함) */}
+                  <MemberSearchSelect
+                    members={teamMembers}
+                    selectedId={assigningUserId}
+                    placeholder={t('approval.assign_select_placeholder')}
+                    emptyText={t('approval.no_team_members')}
+                    loading={loadingMembers}
+                    error={assignLoadError}
+                    onRetry={() => loadAssignMembers(assignableStep.agent)}
+                    onSelect={(u) => {
+                      setAssigningUserId(u.loginid);
+                      // 담당자 = 기존 검토자면 검토자 해제(둘은 서로 달라야 함)
+                      if (assigningReviewerId === u.loginid) setAssigningReviewerId('');
+                    }}
+                    inputTourId={isTourMode ? 'assign-select' : undefined}
+                    optionTourId={isTourMode ? 'assign-option' : undefined}
+                  />
+                  {/* R(RFG) 단계: 검토자 선택 (담당자와 같은 검색 칸 — '검토자 없음' 가능, 담당자와 달라야 함) */}
                   {assignableStep.agent === 'R' && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                      <div className="assign-dropdown" style={{ position: 'relative' }}>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => setAssignReviewerDropdownOpen((o) => !o)}
-                          style={{ minWidth: 130, display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}
-                        >
-                          {assigningReviewerId ? (
-                            <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.3 }}>
-                              <span style={{ fontWeight: 600 }}>{teamMembers.find((u) => u.loginid === assigningReviewerId)?.name}</span>
-                              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{teamMembers.find((u) => u.loginid === assigningReviewerId)?.deptname}</span>
-                            </span>
-                          ) : (
-                            <span>{t('approval.assign_reviewer_none')}</span>
-                          )}
-                          <span aria-hidden="true">▾</span>
-                        </button>
-                        {assignReviewerDropdownOpen && (
-                          <ul className="assign-dropdown-list">
-                            <li
-                              className="assign-dropdown-item"
-                              onClick={() => { setAssigningReviewerId(''); setAssignReviewerDropdownOpen(false); }}
-                            >
-                              <strong>{t('approval.assign_reviewer_none')}</strong>
-                            </li>
-                            {teamMembers.filter((u) => u.loginid !== assigningUserId).map((u) => (
-                              <li
-                                key={u.loginid}
-                                className="assign-dropdown-item"
-                                onClick={() => { setAssigningReviewerId(u.loginid); setAssignReviewerDropdownOpen(false); }}
-                              >
-                                <strong>{u.name}</strong>
-                                <span className="assign-dropdown-dept">{u.mail}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    </div>
+                    <MemberSearchSelect
+                      members={teamMembers}
+                      selectedId={assigningReviewerId}
+                      excludeIds={[assigningUserId]}
+                      noneLabel={t('approval.assign_reviewer_none')}
+                      onSelectNone={() => setAssigningReviewerId('')}
+                      placeholder={t('approval.assign_reviewer_select_placeholder')}
+                      emptyText={t('approval.no_team_members')}
+                      loading={loadingMembers}
+                      error={assignLoadError}
+                      onRetry={() => loadAssignMembers(assignableStep.agent)}
+                      onSelect={(u) => setAssigningReviewerId(u.loginid)}
+                    />
                   )}
                   <button
                     data-tour={isTourMode ? 'assign-confirm' : undefined}
@@ -3845,8 +3820,6 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                         setAssigningOpen(false);
                         setAssigningUserId('');
                         setAssigningReviewerId('');
-                        setAssignDropdownOpen(false);
-                        setAssignReviewerDropdownOpen(false);
                       }
                     }}
                   >
@@ -3854,7 +3827,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                   </button>
                   <button
                     className="btn btn-secondary btn-sm"
-                    onClick={() => { setAssigningOpen(false); setAssigningUserId(''); setAssigningReviewerId(''); setAssignDropdownOpen(false); setAssignReviewerDropdownOpen(false); }}
+                    onClick={() => { setAssigningOpen(false); setAssigningUserId(''); setAssigningReviewerId(''); }}
                   >
                     {t('common.cancel')}
                   </button>
@@ -3888,77 +3861,12 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
               {/* 일반 단계 액션 */}
               {actableStep && !isPLStep && !isSalesAgreerStep && (
                 <>
-                  {/* 검토자 선택 (P/E 담당자 본인 — R 담당자지정 드롭다운과 동일한 스타일).
-                      드롭다운에서 이름을 클릭하면 바로 추가되고, '합의'를 누르면 그 순간 선택된
+                  {/* 검토자 선택 (P/E 담당자 본인 — R 담당자 지정과 같은 검색 선택 칸).
+                      목록에서 이름을 클릭하면 바로 추가되고, '합의'를 누르면 그 순간 선택된
                       검토자 지정 + 담당자 합의가 한 번의 요청으로 함께 처리된다. */}
                   {reviewerPickStep && (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      {reviewerSelectedIds.map((lid) => {
-                        const u = reviewerCandidates.find((c) => c.loginid === lid);
-                        return (
-                          <span
-                            key={lid}
-                            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: 'var(--bg-secondary)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '2px 8px', fontSize: '0.82rem' }}
-                          >
-                            {u?.name ?? lid}
-                            <button
-                              type="button"
-                              onClick={() => setReviewerSelectedIds((prev) => prev.filter((x) => x !== lid))}
-                              style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)', fontSize: '0.9rem', lineHeight: 1, padding: 0 }}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        );
-                      })}
-                      <div className="assign-dropdown" style={{ position: 'relative' }}>
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          disabled={processing}
-                          onClick={async () => {
-                            if (!reviewerDropdownOpen && reviewerCandidates.length === 0 && !loadingMembers) {
-                              setLoadingMembers(true);
-                              const members = await handleLoadTeamMembers(reviewerPickStep.agent);
-                              setReviewerCandidates(members);
-                              setLoadingMembers(false);
-                            }
-                            setReviewerDropdownOpen((o) => !o);
-                          }}
-                          style={{ minWidth: 110, display: 'inline-flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}
-                        >
-                          <span>{t('approval.assign_reviewer_select_placeholder')}</span>
-                          <span aria-hidden="true">▾</span>
-                        </button>
-                        {reviewerDropdownOpen && (
-                          <ul className="assign-dropdown-list">
-                            {loadingMembers ? (
-                              <li className="assign-dropdown-empty">{t('common.loading')}</li>
-                            ) : (() => {
-                              const options = reviewerCandidates.filter((u) =>
-                                u.loginid !== reviewerPickStep.assignee_loginid &&
-                                !existingReviewerLoginids.includes(u.loginid) &&
-                                !reviewerSelectedIds.includes(u.loginid)
-                              );
-                              return options.length === 0 ? (
-                                <li className="assign-dropdown-empty">{t('approval.no_team_members')}</li>
-                              ) : options.map((u) => (
-                                <li
-                                  key={u.loginid}
-                                  className="assign-dropdown-item"
-                                  onClick={() => {
-                                    setReviewerSelectedIds((prev) => [...prev, u.loginid]);
-                                    setReviewerDropdownOpen(false);
-                                  }}
-                                >
-                                  <strong>{u.name}</strong>
-                                  <span className="assign-dropdown-dept">{u.mail}</span>
-                                </li>
-                              ));
-                            })()}
-                          </ul>
-                        )}
-                      </div>
+                      {renderReviewerPicker(reviewerPickStep, existingReviewerLoginids)}
                       {needsReviewerPick && (
                         <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
                           {t('approval.reviewer_required_hint')}
