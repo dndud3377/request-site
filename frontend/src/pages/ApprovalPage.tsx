@@ -553,9 +553,9 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
   const [paCandidates, setPaCandidates] = useState<UserWithRole[]>([]);
 
   // MASK 검토자(EV) 관리 UI (TE_E 팀원/MASTER — 칩 목록 + 검색 추가, 후결자 관리와 동일한 패턴)
-  const [evAddOpen, setEvAddOpen] = useState(false);
-  const [evSearchQuery, setEvSearchQuery] = useState('');
   const [evCandidates, setEvCandidates] = useState<UserWithRole[]>([]);
+  const [evLoading, setEvLoading] = useState(false);
+  const [evLoadError, setEvLoadError] = useState(false);
 
   const [teamMembers, setTeamMembers] = useState<UserWithRole[]>([]);
   const [loadingMembers, setLoadingMembers] = useState(false);
@@ -1719,13 +1719,25 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
     }
   };
 
+  // claude 수정 (2026-12-28): 후보 조회 실패 시 '로딩 중'에서 멈추던 문제 — 오류·다시 시도 표시, 로딩 상태도 다른 검토자 칸과 분리
+  const loadEvCandidates = async () => {
+    setEvLoadError(false);
+    setEvLoading(true);
+    try {
+      setEvCandidates(await handleLoadTeamMembers('E'));
+    } catch {
+      setEvLoadError(true);
+    } finally {
+      setEvLoading(false);
+    }
+  };
+
   const handleAddEvReviewer = async (loginid: string) => {
     if (!selected) return;
     setProcessing(true);
     try {
       await documentsAPI.addEvReviewer(selected.id, loginid);
       addToast(t('approval.ev_reviewer_add_success'), 'success');
-      setEvSearchQuery('');
       await refreshAndSelect(selected.id);
     } catch (err) {
       addToast(err instanceof Error ? err.message : t('common.process_error'), 'error');
@@ -3525,7 +3537,7 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                 </div>
               )}
               {/* MASK 검토자(EV) 관리: 합의완료된 검토자는 잠금 칩(제거 불가), 대기중인 검토자는 ×로 제거,
-                  '+ 검토자 추가'로 검색해 추가 — 후결자 관리와 동일한 패턴 */}
+                  검색 칸에서 이름을 고르면 바로 추가 */}
               {canManageEv && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)', fontWeight: 600 }}>
@@ -3548,72 +3560,25 @@ export default function ApprovalPage({ variant = 'page' }: ApprovalPageProps): R
                       )}
                     </span>
                   ))}
-                  <div style={{ position: 'relative' }}>
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      disabled={processing}
-                      onClick={async () => {
-                        if (!evAddOpen && evCandidates.length === 0) {
-                          setLoadingMembers(true);
-                          const members = await handleLoadTeamMembers('E');
-                          setEvCandidates(members);
-                          setLoadingMembers(false);
-                        }
-                        setEvAddOpen((o) => !o);
-                      }}
-                    >
-                      + {t('approval.ev_reviewer_add_btn')}
-                    </button>
-                    {evAddOpen && (
-                      <div style={{ position: 'absolute', bottom: 'calc(100% + 4px)', left: 0, width: 240, background: 'var(--bg-modal)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', boxShadow: 'var(--shadow-lg)', zIndex: 9999, padding: 6 }}>
-                        <input
-                          type="text"
-                          className="form-control"
-                          placeholder={t('approval.ev_reviewer_search_placeholder')}
-                          value={evSearchQuery}
-                          onChange={(e) => setEvSearchQuery(e.target.value)}
-                          autoFocus
-                          autoComplete="off"
-                          style={{ fontSize: '0.82rem', padding: '4px 8px', marginBottom: 4 }}
-                        />
-                        <ul style={{ listStyle: 'none', margin: 0, padding: 0, maxHeight: 200, overflowY: 'auto' }}>
-                          {(() => {
-                            if (loadingMembers) {
-                              return <li style={{ padding: '8px 4px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{t('common.loading')}</li>;
-                            }
-                            const eStep = (selected?.approval_steps ?? []).find(
-                              (s) => s.agent === 'E' && (s.round ?? 1) === currentRound
-                            );
-                            const excluded = new Set([
-                              eStep?.assignee_loginid ?? '',
-                              ...evSteps.map((s) => s.assignee_loginid ?? ''),
-                            ]);
-                            const q = evSearchQuery.toLowerCase();
-                            const options = evCandidates.filter((u) =>
-                              !excluded.has(u.loginid) &&
-                              (!q || u.name.toLowerCase().includes(q) || u.loginid.toLowerCase().includes(q) || (u.mail ?? '').toLowerCase().includes(q))
-                            );
-                            if (options.length === 0) {
-                              return <li style={{ padding: '8px 4px', fontSize: '0.8rem', color: 'var(--text-muted)' }}>{t('approval.no_team_members')}</li>;
-                            }
-                            return options.map((u) => (
-                              <li
-                                key={u.loginid}
-                                onMouseDown={(e) => { e.preventDefault(); handleAddEvReviewer(u.loginid); setEvAddOpen(false); }}
-                                style={{ padding: '6px 8px', cursor: 'pointer', borderRadius: 4 }}
-                                onMouseEnter={(ev) => { (ev.currentTarget as HTMLElement).style.background = 'var(--bg-secondary)'; }}
-                                onMouseLeave={(ev) => { (ev.currentTarget as HTMLElement).style.background = 'transparent'; }}
-                              >
-                                <div style={{ fontWeight: 600, fontSize: '0.82rem' }}>{u.name}</div>
-                                <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>{u.loginid}{u.mail ? ` · ${u.mail}` : ''}</div>
-                              </li>
-                            ));
-                          })()}
-                        </ul>
-                      </div>
-                    )}
-                  </div>
+                  <MemberSearchSelect
+                    members={evCandidates}
+                    excludeIds={[
+                      (selected?.approval_steps ?? []).find(
+                        (s) => s.agent === 'E' && (s.round ?? 1) === currentRound
+                      )?.assignee_loginid ?? '',
+                      ...evSteps.map((s) => s.assignee_loginid ?? ''),
+                    ]}
+                    placeholder={t('approval.ev_reviewer_search_placeholder')}
+                    emptyText={t('approval.no_team_members')}
+                    loading={evLoading}
+                    error={evLoadError}
+                    disabled={processing}
+                    onOpen={() => {
+                      if (evCandidates.length === 0 && !evLoading) loadEvCandidates();
+                    }}
+                    onRetry={loadEvCandidates}
+                    onSelect={(u) => handleAddEvReviewer(u.loginid)}
+                  />
                 </div>
               )}
               {/* 중단 요청 (작성자·진행 중) */}
