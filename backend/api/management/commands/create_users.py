@@ -27,6 +27,10 @@ USERS = [
   {'loginid': 'agent_p1',  'name': '원이',  'role': 'TE_P',   'deptname': 'PHPSI',    'mail': 'agent.p1@company.com'},
   {'loginid': 'agent_p2',  'name': '미나미','role': 'TE_P',   'deptname': 'PHPSI',    'mail': 'agent.p2@company.com'},
   {'loginid': 'agent_p3',  'name': '제나',  'role': 'TE_P',   'deptname': 'PHPSI',    'mail': 'agent.p3@company.com'},
+  # claude 수정 (2026-12-28): TE_Q 개발용 계정 추가
+  {'loginid': 'agent_q1',  'name': '카리나','role': 'TE_Q',   'deptname': 'PHPSI',    'mail': 'agent.q1@company.com'},
+  {'loginid': 'agent_q2',  'name': '윈터',  'role': 'TE_Q',   'deptname': 'PHPSI',    'mail': 'agent.q2@company.com'},
+  {'loginid': 'agent_q3',  'name': '닝닝',  'role': 'TE_Q',   'deptname': 'PHPSI',    'mail': 'agent.q3@company.com'},
   {'loginid': 'agent_j1',  'name': '차범근','role': 'TE_J',   'deptname': 'JOB',      'mail': 'agent.j1@company.com'},
   {'loginid': 'agent_j2',  'name': '제니',  'role': 'TE_J',   'deptname': 'JOB',      'mail': 'agent.j2@company.com'},
   {'loginid': 'agent_j3',  'name': '지수',  'role': 'TE_J',   'deptname': 'JOB',      'mail': 'agent.j3@company.com'},
