@@ -1989,9 +1989,10 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
                 new_status = 'approved' if self._is_r_zone_complete(document, current_round) else 'under_review'
             else:
                 # P/PV/Q/QV/J/O — 2구역 단계. R은 아직 존재하지 않으므로 승인 판정은 대상이 아니다.
-                if agent == 'P' and self._stage_reviewers_complete(document, 'P', current_round):
+                # claude 수정 (2026-12-28): 검토자(PV)가 P 단계를 끝낼 때도 P 완료 통보를 보낸다 — 담당자 합의 때만 보내 누락됐다
+                if agent in ('P', 'PV'):
                     # J 는 이미 병렬로 존재하므로 생성하지 않고, 완료 통보만 일반 경로와 동일하게 보낸다.
-                    mailer.enqueue_notify_p_completed(document)
+                    self._notify_after_p_review(document, current_round)
                 if q_step:
                     mailer.enqueue_stage_arrival(document, 'Q', q_step)
                 if self._map_delete_edit_zone2_complete(document, current_round):
