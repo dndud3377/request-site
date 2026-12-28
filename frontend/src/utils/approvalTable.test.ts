@@ -265,7 +265,7 @@ describe('getDocTableRows — 칸 상태 판정', () => {
 
   it('대기중 칸에는 이름을 표시하지 않는다', () => {
     const doc = withParallel([makeStep({ agent: 'P', action: 'pending', assignee_name: '박영희' })]);
-    expect(cellAt(doc, 'P')).toEqual({ slot: 'P', label: 'approval.agent_P', state: 'wait' });
+    expect(cellAt(doc, 'P')).toEqual({ slot: 'P', label: 'approval.agent_P', state: 'wait', next: { slot: 'Q', label: 'approval.agent_Q', state: 'wait' } });
   });
 
   it('완료 칸에는 이름을 표시하지 않는다', () => {
@@ -273,7 +273,7 @@ describe('getDocTableRows — 칸 상태 판정', () => {
       makeStep({ agent: 'P', action: 'approved', assignee_name: '박영희' }),
       makeStep({ agent: 'O', action: 'pending' }),
     ]);
-    expect(cellAt(doc, 'P')).toEqual({ slot: 'P', label: 'approval.agent_P', state: 'done' });
+    expect(cellAt(doc, 'P')).toEqual({ slot: 'P', label: 'approval.agent_P', state: 'done', next: { slot: 'Q', label: 'approval.agent_Q', state: 'na' } });
   });
 
   it('JOB·OVL 은 선점돼도 이름을 노출하지 않는다(기존 비대칭 규칙 유지)', () => {
@@ -303,7 +303,7 @@ describe('getDocTableRows — 검토자 단계에서도 단계명이 유지된�
       makeStep({ agent: 'O', action: 'pending' }),
     ]);
     expect(cellAt(doc, 'P')).toEqual({
-      slot: 'P', label: 'approval.agent_P', state: 'review', name: '최민수 / 정검토',
+      slot: 'P', label: 'approval.agent_P', state: 'review', name: '최민수 / 정검토', next: { slot: 'Q', label: 'approval.agent_Q', state: 'wait' },
     });
   });
 
@@ -345,6 +345,72 @@ describe('getDocTableRows — 검토자 단계에서도 단계명이 유지된�
     };
     expect(cellAt(doc, 'RA_EXTRA')).toEqual({
       slot: 'RA_EXTRA', label: 'approval.stage_post_extra', state: 'review', name: '이순신',
+    });
+  });
+});
+
+// claude 수정 (2026-12-28): Q 는 칸을 따로 두지 않고 P 칸에 `PHPSI → QQQ` 한 줄로 이어 보여준다
+describe('getDocTableRows — P 칸에 이어지는 Q', () => {
+  const qOf = (steps: ApprovalStepFrontend[]) => cellAt(makeDoc([makeStep({ agent: 'R', action: 'approved' }), ...steps]), 'P').next!;
+  const pDone = () => makeStep({ agent: 'P', action: 'approved', assignee_name: '박영희' });
+
+  it('칸은 6칸 그대로이고 Q 는 P 칸에만 붙는다', () => {
+    const cells = gridOf(makeDoc([makeStep({ agent: 'R', action: 'approved' }), makeStep({ agent: 'P' })]));
+    expect(cells).toHaveLength(6);
+    expect(cells.filter((c) => c.next).map((c) => c.slot)).toEqual(['P']);
+  });
+
+  it('P 가 끝나기 전(검토자 PV 가 남은 때 포함)에는 대기중이다', () => {
+    expect(qOf([makeStep({ agent: 'P', assignee_loginid: 'p1' })]).state).toBe('wait');
+    expect(qOf([pDone(), makeStep({ agent: 'PV', assignee_loginid: 'pv1' })]).state).toBe('wait');
+  });
+
+  it('Q 가 열리면 P 는 완료, Q 는 대기중 → 검토중(이름) → 검토자 이름 → 완료로 바뀐다', () => {
+    expect(qOf([pDone(), makeStep({ agent: 'Q' })]).state).toBe('wait');
+    expect(qOf([pDone(), makeStep({ agent: 'Q', assignee_loginid: 'q1', assignee_name: '카리나' })]))
+      .toEqual({ slot: 'Q', label: 'approval.agent_Q', state: 'review', name: '카리나' });
+    const qDone = makeStep({ agent: 'Q', action: 'approved', assignee_name: '카리나' });
+    expect(qOf([pDone(), qDone, makeStep({ agent: 'QV', assignee_loginid: 'q2', assignee_name: '윈터' })]))
+      .toEqual({ slot: 'Q', label: 'approval.agent_Q', state: 'review', name: '윈터' });
+    expect(qOf([pDone(), qDone]).state).toBe('done');
+  });
+
+  it('Q 도입 전에 P 가 끝난 회차와 Only MAP 은 해당없음이고, 그리드 완료 판정을 막지 않는다', () => {
+    expect(qOf([pDone(), makeStep({ agent: 'O' })]).state).toBe('na');
+    expect(qOf([makeStep({ agent: 'RA', assignee_loginid: 'f' })]).state).toBe('na');
+  });
+
+  it('중단이 확정되면 Q 도 PAUSE 로 덮고, 요청중 칩은 대상인 Q 에만 붙는다', () => {
+    const q = makeStep({ agent: 'Q', assignee_loginid: 'q1', assignee_name: '카리나' });
+    const base = makeDoc([makeStep({ agent: 'R', action: 'approved' }), pDone(), q]);
+    expect(cellAt({ ...base, status: 'pause' }, 'P').next).toEqual({ slot: 'Q', label: 'approval.agent_Q', state: 'pause' });
+    const requested = cellAt({
+      ...base,
+      pause_request: {
+        id: 1, state: 'requested', reason: '', requester_name: '요청자', round: 1,
+        target_step_ids: [q.id], confirmed_step_ids: [], created_at: '2026-12-28T00:00:00Z',
+      },
+    }, 'P');
+    expect(requested.pauseRequested).toBeUndefined();
+    expect(requested.next!.pauseRequested).toBe(true);
+  });
+
+  it('Q 는 담당자가 없어도 미지정이 아니고, 기한이 없어 최종 완료예정에 들어가지 않는다', () => {
+    const doc = makeDoc([
+      makeStep({ agent: 'P', action: 'approved', due_date: '2026-08-10' }), makeStep({ agent: 'Q' }),
+    ]);
+    expect(getDisplayStatus(doc)).toBe('under_review');
+    expect(getFinalCompletionDate(doc)).toBe(getFinalCompletionDate(makeDoc([
+      makeStep({ agent: 'P', action: 'approved', due_date: '2026-08-10' }),
+    ])));
+  });
+
+  it('Q·QV 가 진행 중이면 QQQ 탭에만 잡힌다', () => {
+    const q = makeDoc([pDone(), makeStep({ agent: 'Q' })]);
+    const qv = makeDoc([pDone(), makeStep({ agent: 'Q', action: 'approved' }), makeStep({ agent: 'QV' })]);
+    [q, qv].forEach((doc) => {
+      expect(hasActiveStageStep(doc, 'Q')).toBe(true);
+      expect(hasActiveStageStep(doc, 'P')).toBe(false);
     });
   });
 });
