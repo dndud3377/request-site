@@ -14,6 +14,7 @@ from .pop3_mail import TARGET_STATUSES as MAP_BADGE_TARGET_STATUSES
 from . import design_rule_stats
 from .mailer import AUTO_REJECT_COMMENT_PREFIX
 from . import applied_map_option
+from . import extra_match
 
 User = get_user_model()
 
@@ -351,6 +352,8 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
     # claude 수정 (2026-12-09): 공정 탭 적용된 Map Option 을 지금 등록된 규칙으로 다시 매칭해 내려주고, 등록 번호 목록을 함께 준다
     applied_map_option_snapshots = serializers.SerializerMethodField()
     applied_map_option_registered = serializers.SerializerMethodField()
+    # claude 수정 (2026-12-28): XXXXXX '정규' 탭 매칭 결과 — 서버가 계산해 내려주고 변경은 POST documents/{id}/extra-match/ 로만 한다
+    extra_layer_match = serializers.SerializerMethodField()
 
     class Meta:
         model = RequestDocument
@@ -367,7 +370,7 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
             'layer_drift_auto_rejected', 'is_overseas', 'sales_agreer_none_reasons',
             'requires_sales_agreer', 'can_act_as_requester', 'is_shared_with_me', 'round_submitters',
             'extra_layer_snapshot', 'num_check_baseline', 'applied_map_option_snapshots',
-            'applied_map_option_registered',
+            'applied_map_option_registered', 'extra_layer_match',
         ]
         # shared_group 은 전체 저장(PUT/PATCH)에 값이 빠져 초기화되는 일이 없도록 read-only 로 두고,
         # 변경은 전용 액션 POST documents/{id}/set-shared-group/ 으로만 한다.
@@ -401,6 +404,10 @@ class RequestDocumentSerializer(DocPermFieldsMixin, serializers.ModelSerializer)
         except (TypeError, ValueError):
             return []
         return rows if isinstance(rows, list) else []
+
+    def get_extra_layer_match(self, obj):
+        """XXXXXX '정규' 탭 매칭 결과(`extra_match.detail_payload`). 목록 응답에는 싣지 않는다."""
+        return extra_match.detail_payload(obj, self._perm_user())
 
     # claude 수정 (2026-11-30): 편집 화면이 서버와 같은 기준으로 숫자 확인 칸 잠금을 판정하도록 기준값을 내려준다
     def get_num_check_baseline(self, obj):
@@ -629,6 +636,8 @@ class ExternalRequestDocumentSerializer(DynamicFieldsSerializerMixin, serializer
     approval_steps = ApprovalStepSerializer(many=True, read_only=True)
     requester_loginid = serializers.SerializerMethodField()
     designated_pl_loginid = serializers.SerializerMethodField()
+    # claude 수정 (2026-12-28): P팀이 확정한 XXXXXX-J-ayer 매칭 결과 추가 — P 최종 합의 전에는 confirmed=false 다
+    extra_layer_match = serializers.SerializerMethodField()
 
     class Meta:
         model = RequestDocument
@@ -636,9 +645,12 @@ class ExternalRequestDocumentSerializer(DynamicFieldsSerializerMixin, serializer
             'id', 'title', 'requester_name', 'requester_email', 'requester_department',
             'requester_loginid', 'product_name', 'reference_materials', 'additional_notes',
             'status', 'production_date', 'created_at', 'updated_at', 'submitted_at',
-            'designated_pl_loginid', 'designated_pl_name', 'approval_steps',
+            'designated_pl_loginid', 'designated_pl_name', 'approval_steps', 'extra_layer_match',
         ]
         read_only_fields = fields
+
+    def get_extra_layer_match(self, obj):
+        return extra_match.external_payload(obj)
 
     def get_requester_loginid(self, obj):
         return obj.requester.loginid if obj.requester_id else None
