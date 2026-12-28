@@ -4929,36 +4929,56 @@ tr.row-auto-change-flash {
   letter-spacing: 0.04em;
   margin-bottom: 12px;
 }
-/* 담당자 지정 커스텀 드롭다운 (결재 상세 footer) */
-.assign-dropdown-list {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  margin: 0 0 4px;
+/* claude 수정 (2026-12-28): 담당자·검토자 검색 선택 칸(MemberSearchSelect) — 기존 assign-dropdown·ri-dropdown 목록을 대체.
+   칸이 옆 버튼보다 작아 보여 높이·글자 크기를 버튼(.btn)과 맞추고, 너비는 펼친 목록과 같은 260px 로 넓혔다. */
+.member-search-input {
+  width: 260px;
+  max-width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  font-size: 0.875rem;
+}
+/* 테두리 없는 btn-primary 는 40px 이라, 칸과 한 줄에 놓이는 '확인' 버튼 높이를 맞춘다 */
+.member-search-confirm { min-height: 42px; }
+/* 카드 안 작은 줄(JOB 검토 항목) — '+ 항목 추가'(btn-sm) 높이에 맞춘다 */
+.member-search-input-sm {
+  height: 33px;
+  padding: 0 12px;
+  font-size: 0.82rem;
+}
+.member-search-list {
+  position: fixed;
+  margin: 0;
   padding: 4px;
   list-style: none;
-  min-width: 160px;
-  max-height: 200px;
   overflow-y: auto;
-  background: var(--bg-modal, #fff);
-  border: 1px solid var(--border, #e2e8f0);
+  background: var(--bg-modal);
+  border: 1px solid var(--border);
   border-radius: 6px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
-  z-index: 50;
+  box-shadow: var(--shadow-lg);
+  z-index: 9999;
 }
-.assign-dropdown-item {
+.member-search-item {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 2px;
   padding: 7px 10px;
   border-radius: 4px;
   font-size: 0.85rem;
   cursor: pointer;
 }
-.assign-dropdown-item:hover { background: var(--bg-secondary, #f1f5f9); }
-.assign-dropdown-dept { color: var(--text-muted, #718096); font-size: 0.72rem; }
-.assign-dropdown-empty { padding: 8px 10px; color: var(--text-muted, #718096); font-size: 0.8rem; }
+.member-search-item:hover { background: var(--bg-secondary); }
+.member-search-sub { color: var(--text-muted); font-size: 0.72rem; }
+.member-search-message {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+.member-search-error { color: var(--danger); }
 
 /* 페이지별 탭 (모달 상단) — 아무 탭이나 눌러 해당 단계로 이동 */
 .guide-tour-tabs {
@@ -5836,37 +5856,6 @@ tr.row-auto-change-flash {
 .ri-chip-ok.ri-chip-me { background: var(--success-light); border-color: var(--success); color: var(--success); }
 .ri-chip-x { cursor: pointer; color: var(--text-muted); font-size: 0.9rem; line-height: 1; }
 .ri-chip-lock { font-size: 0.7rem; opacity: 0.65; }
-
-.ri-add-rv { position: relative; }
-.ri-add-rv-btn {
-  font-size: 0.78rem;
-  padding: 3px 10px;
-  border: 1px dashed var(--border);
-  border-radius: 999px;
-  background: var(--bg-card);
-  color: var(--accent);
-  cursor: pointer;
-}
-.ri-dropdown {
-  position: absolute;
-  top: 100%;
-  left: 0;
-  margin-top: 4px;
-  z-index: 20;
-  background: var(--bg-card);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  min-width: 230px;
-  max-height: 220px;
-  overflow-y: auto;
-  padding: 4px 0;
-}
-.ri-dd-item { padding: 7px 12px; cursor: pointer; font-size: 0.83rem; display: flex; justify-content: space-between; gap: 10px; }
-.ri-dd-item:hover { background: var(--bg-card-hover); }
-.ri-dd-disabled { opacity: 0.45; cursor: not-allowed; }
-.ri-dd-mail { color: var(--text-muted); font-size: 0.75rem; }
-.ri-dd-empty { padding: 8px 12px; color: var(--text-muted); font-size: 0.8rem; }
 
 .ri-confirm-bar {
   margin-top: 10px;

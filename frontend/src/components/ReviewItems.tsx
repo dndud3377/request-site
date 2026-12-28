@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ReviewItem, UserWithRole } from '../types';
+import MemberSearchSelect from './MemberSearchSelect';
 
 /** 단계 상태별 안내 배너 종류 — 어떤 배너를 띄울지는 호출부가 판정해 넘긴다. */
 export type ReviewItemsNotice = 'edit' | 'unclaimed' | 'approved' | 'rejected' | null;
@@ -15,6 +16,8 @@ export interface ReviewItemsProps {
   currentLoginid: string;
   /** 검토자 지정 후보 (J 권한자) */
   candidates: UserWithRole[];
+  /** 후보를 불러오지 못했는지 */
+  candidatesError?: boolean;
   notice: ReviewItemsNotice;
   /** 'edit' 배너에 표시할 검토중 선점자 이름 */
   claimerName?: string;
@@ -33,14 +36,13 @@ export interface ReviewItemsProps {
  * 결재 경로(ApprovalStep)와 무관해 결재 현황 목록·결재 경로 탭에는 나타나지 않는다.
  */
 export default function ReviewItems({
-  items, canEdit, canConfirm, currentLoginid, candidates, notice, claimerName,
+  items, canEdit, canConfirm, currentLoginid, candidates, candidatesError = false, notice, claimerName,
   onAdd, onRename, onDelete, onAddReviewer, onRemoveReviewer, onConfirm,
 }: ReviewItemsProps): React.ReactElement {
   const { t } = useTranslation();
   const [newTitle, setNewTitle] = useState('');
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editingTitle, setEditingTitle] = useState('');
-  const [dropdownFor, setDropdownFor] = useState<number | null>(null);
 
   const submitNew = (): void => {
     const title = newTitle.trim();
@@ -87,7 +89,6 @@ export default function ReviewItems({
         <div className="ri-items">
           {items.map((item, idx) => {
             const mine = item.reviewers.find((r) => r.loginid === currentLoginid);
-            const assigned = new Set(item.reviewers.map((r) => r.loginid));
             return (
               <div
                 key={item.id}
@@ -146,39 +147,16 @@ export default function ReviewItems({
                     </span>
                   ))}
                   {canEdit && (
-                    <span className="ri-add-rv">
-                      <button
-                        type="button"
-                        className="ri-add-rv-btn"
-                        onClick={() => setDropdownFor(dropdownFor === item.id ? null : item.id)}
-                      >
-                        {t('request.ri_add_reviewer')}
-                      </button>
-                      {dropdownFor === item.id && (
-                        <div className="ri-dropdown">
-                          {candidates.length === 0 && (
-                            <div className="ri-dd-empty">{t('request.ri_no_candidate')}</div>
-                          )}
-                          {candidates.map((c) => (
-                            <div
-                              key={c.loginid}
-                              className={`ri-dd-item${assigned.has(c.loginid) ? ' ri-dd-disabled' : ''}`}
-                              onClick={() => {
-                                if (assigned.has(c.loginid)) return;
-                                setDropdownFor(null);
-                                onAddReviewer(item.id, c.loginid);
-                              }}
-                            >
-                              <span>
-                                {c.name || c.loginid}
-                                {assigned.has(c.loginid) ? ` · ${t('request.ri_already_assigned')}` : ''}
-                              </span>
-                              <span className="ri-dd-mail">{c.mail}</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </span>
+                    // claude 수정 (2026-12-28): 검토자 지정을 버튼+전체 목록 → 검색 선택 칸으로 변경(이미 지정된 사람은 목록에서 제외)
+                    <MemberSearchSelect
+                      small
+                      members={candidates}
+                      excludeIds={item.reviewers.map((r) => r.loginid)}
+                      placeholder={t('request.ri_add_reviewer')}
+                      emptyText={t('request.ri_no_candidate')}
+                      error={candidatesError}
+                      onSelect={(u) => onAddReviewer(item.id, u.loginid)}
+                    />
                   )}
                 </div>
 
