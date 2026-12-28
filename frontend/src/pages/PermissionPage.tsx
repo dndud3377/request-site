@@ -12,14 +12,18 @@ import { OPTION_LINE } from './RequestPage/constants';
 
 const PERMISSION_GUIDE_KEY: GuideFeatureKey = 'permission_user_group';
 
-const ALL_ROLES: UserRole[] = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE'];
+// claude 수정 (2026-12-28): TE_Q 추가 — TE_P 와 같은 설정(라인 메일·'상신 받기')을 쓴다
+const ALL_ROLES: UserRole[] = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE'];
 
 // 라인별 메일 수신 설정('이메일 설정' 컬럼)을 쓰는 역할.
 // 백엔드 UserProfile.MAIL_LINE_FILTER_ROLES 와 같아야 한다 — PL·PL_GL·NONE 은 이 설정을 쓰지 않는다.
-const MAIL_LINE_ROLES: UserRole[] = ['TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER'];
+const MAIL_LINE_ROLES: UserRole[] = ['TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER'];
+
+/** '상신 받기' 토글을 쓰는 역할 — 백엔드 UserProfile.P_TEAM_ROLES 와 같다 */
+const SUBMIT_MAIL_ROLES: UserRole[] = ['TE_P', 'TE_Q'];
 
 // 사용자 추가 시 배정 가능한 실제 역할(NONE 제외) — MASTER 역할 선택 드롭다운에 사용
-const ADD_ROLES: UserRole[] = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER'];
+const ADD_ROLES: UserRole[] = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER'];
 
 // claude 수정 (2026-10-26): SSE 대신 사용자 목록을 주기적으로 다시 조회한다 — 조회 간격
 const USERS_POLL_INTERVAL_MS = 30 * 1000;
@@ -51,7 +55,7 @@ const tdStyle: React.CSSProperties = {
 
 // ===== User Table =====
 
-const ASSIGNABLE_ROLES: UserRole[] = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE'];
+const ASSIGNABLE_ROLES: UserRole[] = ['PL', 'PL_GL', 'TE_R', 'TE_P', 'TE_Q', 'TE_J', 'TE_O', 'TE_E', 'MASTER', 'NONE'];
 
 interface UserTableProps {
   users: UserWithRole[];
@@ -73,7 +77,7 @@ interface UserTableProps {
   showVocMail: boolean;
   onToggleVocMail: (user: UserWithRole) => void;
   savingVocMailId: number | null;
-  /** '상신 받기' 토글 표시 여부 — TE_P 탭에서만 true */
+  /** '상신 받기' 토글 표시 여부 — TE_P·TE_Q 탭에서만 true */
   showSubmitMail: boolean;
   onToggleSubmitMail: (user: UserWithRole) => void;
   savingSubmitMailId: number | null;
@@ -1442,7 +1446,7 @@ export default function PermissionPage(): React.ReactElement {
                 showVocMail={activeTab === 'MASTER'}
                 onToggleVocMail={handleToggleVocMail}
                 savingVocMailId={savingVocMailId}
-                showSubmitMail={activeTab === 'TE_P'}
+                showSubmitMail={SUBMIT_MAIL_ROLES.includes(activeTab)}
                 onToggleSubmitMail={handleToggleSubmitMail}
                 savingSubmitMailId={savingSubmitMailId}
               />
