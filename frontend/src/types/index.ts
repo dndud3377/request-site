@@ -441,6 +441,8 @@ export interface RequestDocument {
   layer_drift_auto_rejected?: boolean;
   // claude 수정 (2026-10-28): 상세 모달 XXXXXX 페이지용 — 상신 시점 XXXXXX 스냅샷 행 (상세 응답만, 읽기 전용)
   extra_layer_snapshot?: ExtraLayerSnapshotRow[];
+  // claude 수정 (2026-12-28): XXXXXX '정규' 탭 — J-ayer ↔ XXXXXX 매칭 결과 (상세 응답만, 읽기 전용)
+  extra_layer_match?: ExtraLayerMatch;
   // 해외 의뢰서 여부 (읽기 전용). 의뢰자 역할로 최초 상신 시 서버가 확정한다.
   // 결재선 후보(지정 PL·영업합의자·후결자) 목록을 어느 역할로 부를지 이 값으로 고른다 — plRoleFor.
   is_overseas?: boolean;
@@ -791,6 +793,35 @@ export interface ExtraLayerSnapshotRow {
   areaname: string;
   layerid: string;
   updated: string;
+}
+
+// claude 수정 (2026-12-28): XXXXXX '정규' 탭 매칭 — backend extra_match.detail_payload 형식 그대로
+/** auto=1:1 자동 / done=P팀 확정 / need=P팀 확인 필요 / none=대상 없음 */
+export type ExtraMatchStatus = 'auto' | 'done' | 'need' | 'none';
+
+export interface ExtraMatchExtraRow {
+  key: string;
+  layer: string;
+  sp: string;
+  sd: string;
+  pp: string;
+}
+
+/** 매칭 대상 J-ayer 행 */
+export interface ExtraMatchRow extends ExtraMatchExtraRow {
+  options: string[];    // 같은 Layer 의 XXXXXX 행 key
+  pick: string;         // 짝지은 XXXXXX 행 key ('' = 없음)
+  status: ExtraMatchStatus;
+  changed: boolean;     // 고른 뒤 내용이 바뀌어 다시 확인해야 하는 행
+}
+
+export interface ExtraLayerMatch {
+  enabled: boolean;     // 키워드(.env)가 설정돼 있는지 — false 면 '정규' 탭이 없다
+  keywords: string[];
+  rows: ExtraMatchRow[];
+  extras: ExtraMatchExtraRow[];
+  confirmed: boolean;   // P팀 최종 합의로 확정됐는지
+  can_edit: boolean;
 }
 
 // claude 수정 (2026-10-28): 상세 모달 XXXXXX 표의 한 행 — 스냅샷을 J-layer 앞 6개 컬럼 이름으로 옮긴 표시용 행
