@@ -1064,6 +1064,7 @@ export default function PermissionPage(): React.ReactElement {
     setSelectedUsers((prev) => prev.filter((u) => u.id !== userId));
   };
 
+  // claude 수정 (2026-12-28): 추가에 실패하면 실패한 사람마다 이름과 서버가 알려 준 이유(예: 처리할 결재가 남은 의뢰서)를 보여 준다
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedUsers.length === 0) {
@@ -1093,9 +1094,15 @@ export default function PermissionPage(): React.ReactElement {
         const failedUsers = selectedUsers.filter((_, i) => results[i].status === 'rejected');
         setSelectedUsers(failedUsers);
         addToast(t('permission.add_partial_success', { succeeded, failed }), 'error');
-      } else {
-        addToast(t('permission.add_error'), 'error');
       }
+      results.forEach((result, i) => {
+        if (result.status !== 'rejected') return;
+        const user = selectedUsers[i];
+        addToast(t('permission.add_fail_reason', {
+          name: user.display_name || user.username,
+          reason: result.reason instanceof Error ? result.reason.message : t('permission.add_error'),
+        }), 'error');
+      });
     } finally {
       setSubmitting(false);
     }
