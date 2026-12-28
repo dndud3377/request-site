@@ -2656,9 +2656,10 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 - 이 변경 이전에 담당자 없이 남은 단계는 풀리지 않는다 — PL 검토 단계는 작성자의 '수정 후 재상신', 그 밖에는 MASTER 대리 합의로 푼다.
   '결재 경로 변경'으로 새 PL 을 추가하는 것만으로는 담당자 없는 단계가 남아 진행되지 않는다.
 - 구현: `backend/api/views.py` `pending_approval_documents`·`pending_approval_block_response`. **사용자 삭제·역할 변경 경로를 새로 만들면
-  같은 검사를 반드시 거쳐야 한다.** 마이그레이션·화면 코드 변경 없음(서버 문구를 토스트로 표시).
-- ⚠️ MASTER 가 '+ 사용자 추가'로 다른 역할의 사람을 옮길 때도 막히지만, 그 창은 서버 문구 대신 '사용자 추가에 실패했습니다.'만 보여 준다.
-- 테스트: `backend/api/tests.py::PendingApprovalUserGuardTest`
+  같은 검사를 반드시 거쳐야 한다.** 마이그레이션 없음. 화면은 서버 문구를 토스트로 보여 준다.
+- MASTER 가 '+ 사용자 추가'로 다른 역할의 사람을 옮길 때도 같은 검사를 거치며, 실패한 사람마다 `이름: 이유` 알림을 띄운다
+  (`PermissionPage.tsx` `handleSubmit`, `permission.add_fail_reason`). 일부만 실패하면 성공·실패 인원 알림도 함께 나오고, 실패한 사람만 선택된 채 창이 남는다.
+- 테스트: `backend/api/tests.py::PendingApprovalUserGuardTest`, `frontend/src/pages/PermissionPage.addUserReason.test.tsx`
 
 ### 9-5. 회차별 실제 상신자 (2026-10-27 추가)
 
