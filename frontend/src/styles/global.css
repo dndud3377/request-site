@@ -5693,6 +5693,34 @@ tr.row-auto-change-flash {
   display: flex; align-items: center; gap: 6px; margin-top: 10px; font-size: 0.82rem;
 }
 
+/* ===== XXXXXX '정규' 탭 (ExtraMatchPanel) ===== */
+/* claude 수정 (2026-12-28): J-ayer ↔ XXXXXX 매칭 표 — 행 하나에 드롭다운 하나만 두는 간단한 표 */
+.extra-match-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  margin-bottom: 8px; font-size: 0.82rem;
+}
+.extra-match-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.extra-match-muted { color: var(--text-muted); font-size: 0.82rem; }
+.extra-match-count-need { color: var(--warning); }
+.extra-match-count-done { color: var(--success); }
+.extra-match-dirty { color: var(--accent); }
+.extra-match-rule { margin: 0 0 10px; font-size: 0.75rem; line-height: 1.5; color: var(--text-muted); }
+.extra-match-table { min-width: 720px; }
+.extra-match-table .extra-match-need-row td { background: var(--warning-light); }
+.form-control.extra-match-select { width: 170px; height: 26px; padding: 2px 6px; font-size: 0.7rem; }
+.form-control.extra-match-select.dirty { border-color: var(--accent); }
+.extra-match-badge {
+  display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 0.68rem; font-weight: 600; white-space: nowrap;
+  background: var(--border-light); color: var(--text-muted);
+}
+.extra-match-badge.auto { background: var(--accent-light); color: var(--accent); }
+.extra-match-badge.done { background: var(--success-light); color: var(--success); }
+.extra-match-badge.need { background: var(--warning-light); color: var(--warning); }
+.extra-match-changed { margin-left: 6px; font-weight: 600; color: var(--danger); white-space: nowrap; }
+.extra-match-unused { margin-top: 10px; font-size: 0.75rem; color: var(--text-muted); }
+.extra-match-unused summary { cursor: pointer; }
+.extra-match-hint { margin: 10px 0 0; font-size: 0.85rem; color: var(--warning); }
+
 /* ===== J-ayer 검토 항목 (ReviewItems) ===== */
 /* 서브탭 — 'JOB Layer 목록' / '검토 항목' */
 .ri-subtabs {
