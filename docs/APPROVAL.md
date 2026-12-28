@@ -2654,8 +2654,8 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 | PL·SA·PA | 막음 | 본인 합의, 또는 '결재 경로 변경'으로 교체 |
 | R | 막음 | 본인 합의, 또는 MASTER 재지정(`assign-step`) |
 | EV | 막음 | 본인 합의, 또는 MASK 검토자 교체 |
-| RV·PV·RA | 막음 | 본인 합의, 또는 MASTER 대리 합의 |
-| P·J·O·E(검토중 선점) | 막지 않음 | 같은 팀이 이어서 처리할 수 있다 |
+| RV·PV·QV·RA | 막음 | 본인 합의, 또는 MASTER 대리 합의 |
+| P·Q·J·O·E(검토중 선점) | 막지 않음 | 같은 팀이 이어서 처리할 수 있다 |
 
 - **아직 단계가 열리지 않은 제품 후결자**(`detail.post_approvers`)도 막는다 — 계정이 없으면 `mailer.product_post_approver_users` 가
   조용히 빼서 필수 후결 단계(PA)가 아예 생기지 않았다. MAP 삭제·ADI CD 변경은 후결자가 없어 제외한다.
@@ -2664,10 +2664,24 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 - 이 변경 이전에 담당자 없이 남은 단계는 풀리지 않는다 — PL 검토 단계는 작성자의 '수정 후 재상신', 그 밖에는 MASTER 대리 합의로 푼다.
   '결재 경로 변경'으로 새 PL 을 추가하는 것만으로는 담당자 없는 단계가 남아 진행되지 않는다.
 - 구현: `backend/api/views.py` `pending_approval_documents`·`pending_approval_block_response`. **사용자 삭제·역할 변경 경로를 새로 만들면
-  같은 검사를 반드시 거쳐야 한다.** 마이그레이션 없음. 화면은 서버 문구를 토스트로 보여 준다.
+  같은 검사를 반드시 거쳐야 한다. 담당자·검토자 단계(agent)를 새로 만들면 `PENDING_APPROVAL_STAGE_LABEL` 에도 추가한다**
+  (Q 단계와 동시에 개발돼 QV 가 한 번 빠졌다). 마이그레이션 없음. 화면은 서버 문구를 토스트로 보여 준다.
 - MASTER 가 '+ 사용자 추가'로 다른 역할의 사람을 옮길 때도 같은 검사를 거치며, 실패한 사람마다 `이름: 이유` 알림을 띄운다
   (`PermissionPage.tsx` `handleSubmit`, `permission.add_fail_reason`). 일부만 실패하면 성공·실패 인원 알림도 함께 나오고, 실패한 사람만 선택된 채 창이 남는다.
 - 테스트: `backend/api/tests.py::PendingApprovalUserGuardTest`, `frontend/src/pages/PermissionPage.addUserReason.test.tsx`
+
+### 9-3c. 마지막 MASTER 의 삭제·역할 변경 차단 (2026-12-28 추가)
+
+MASTER 역할은 MASTER 만 줄 수 있어, 하나뿐인 MASTER 가 자기 역할을 바꾸거나 계정을 지우면 화면에서 되돌릴 수 없었다(DB 직접 수정 필요).
+이제 MASTER 가 한 명뿐이면 그 사람의 **삭제**와 **역할 변경**을 **400** 으로 막고, 먼저 다른 사용자를 MASTER 로 지정하라고 안내한다.
+두 명 이상이면 그대로 허용한다.
+
+- 처리할 결재가 남은 MASTER 는 §9-3b 안내가 먼저 나온다.
+- 구현: `backend/api/views.py` `last_master_block_response`. 트랜잭션 안에서 MASTER 행을 `select_for_update` 로 잠그고 세므로,
+  두 MASTER 가 동시에 서로를 내려도 한쪽만 성공한다(sqlite 는 행 잠금이 없어 자동 테스트로는 확인되지 않는다 —
+  MariaDB 10.11 에서 동시 요청 80회로 확인: 잠금이 없으면 70회 0명, 있으면 모두 1명).
+- 계정이 회사에서 사라지는 경우까지 막지는 못하므로 MASTER 는 두 명 이상 두는 것을 권장한다.
+- 테스트: `backend/api/tests.py::LastMasterGuardTest`
 
 ### 9-5. 회차별 실제 상신자 (2026-10-27 추가)
 
