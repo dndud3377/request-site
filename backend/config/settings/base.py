@@ -196,6 +196,11 @@ LAYER_DRIFT_NO_REJECT_KEYWORDS = {
     'layerid': _keyword_list('LAYER_DRIFT_NO_REJECT_LAYERID_KEYWORDS'),
 }
 
+# claude 수정 (2026-12-28): 상세 XXXXXX '정규' 탭 매칭 대상 — J-ayer 행의 SD 가 이 문구를 포함하면(대소문자 무관·부분 일치) 같은 Layer 의
+# XXXXXX 행과 짝짓는다. 쉼표 구분, 비우면 기능 꺼짐(하위 탭·P 최종 합의 차단·외부 API 확정 모두 없음). 변경 후 backend 재시작 필요.
+# 판정은 api/extra_match.py, 상세는 docs/APPROVAL.md.
+JAYER_EXTRA_MATCH_SD_KEYWORDS = _keyword_list('JAYER_EXTRA_MATCH_SD_KEYWORDS')
+
 # claude 수정 (2026-12-07): 상세 '공정' 탭 '적용된 Map Option' — MapName.AAA5 값('|' 구분)의 키워드 → Map Option 번호(1~11) 규칙.
 # 형식 '키워드:번호,키워드:번호'(예: XYZ:3,ABC:5). 키워드 하나에 번호 하나, 대소문자 무관·'|' 로 나눈 값과 정확히 같을 때만 매칭.
 # 해석·검증은 api/applied_map_option.py 가 한다(잘못된 항목은 경고 로그 후 무시). 비우면 매칭 없음. 변경 후 backend 재시작 필요.

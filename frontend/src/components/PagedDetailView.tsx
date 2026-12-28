@@ -21,6 +21,7 @@ import {
 import { isValidationKeywordRow, isValidationTarget, deriveMergeKind, balanceAdiCdRows, matchLayerColor, formatFlowStepText, toExtraLayerRows, formatNumCheckValue } from '../pages/RequestPage/helpers';
 import { ValidationSystemBadge, ValidationSystemToggle, useValidationSystemLabel } from './ValidationSystem';
 import ReviewItems, { ReviewItemsProps } from './ReviewItems';
+import ExtraMatchPanel, { ExtraMatchEditProps } from './ExtraMatchPanel';
 import {
   exportJayer as exportJayerXlsx,
   exportOayer as exportOayerXlsx,
@@ -807,6 +808,7 @@ const ETC_PAGE_KEY = 'etc';
 // claude 수정 (2026-12-07): P팀용 '공정' 탭 신설 — 전체 export 가 공정 탭도 캡처하도록 탭 위치를 key 로 찾는다
 /** 탭 목록에서 '공정' 탭을 찾는 식별자(전체 export 캡처용). */
 const PROCESS_PAGE_KEY = 'process';
+const EXTRA_PAGE_KEY = 'extra';
 // claude 수정 (2026-11-13): 전체 export 가 결재 경로 탭도 캡처하도록 탭 위치를 key 로 찾는다
 /** 탭 목록에서 '결재 경로' 탭을 찾는 식별자(전체 export 캡처용). */
 const ROUTE_PAGE_KEY = 'route';
@@ -1751,6 +1753,8 @@ export interface PagedDetailViewProps {
   onResetOayerColorFilter?: () => void;
   /** '변경 감지' 뱃지 클릭 시 diff 모달을 여는 호출부(ApprovalPage) 핸들러. 넘기지 않으면 뱃지 자체가 뜨지 않는다. */
   onOpenLayerDrift?: () => void;
+  // claude 수정 (2026-12-28): XXXXXX '정규' 탭 수정용 — 넘기지 않으면 조회 전용
+  extraMatchEdit?: ExtraMatchEditProps;
 }
 
 /** 전체 export(제목 옆 버튼)가 상세 정보/MAP 정보 탭을 화면 그대로 캡처할 때 쓰는 핸들. */
@@ -1760,6 +1764,9 @@ export interface PagedDetailViewHandle {
    * 호출 전의 탭·전체화면 상태로 복원한 뒤 캡처된 이미지를 반환한다.
    */
   captureAllScreenshots: () => Promise<ExportAllScreenshots>;
+  // claude 수정 (2026-12-28): 매칭 확인이 남아 합의를 막을 때 그 화면으로 보낸다
+  /** XXXXXX 탭의 '정규' 하위 탭을 연다. */
+  openExtraMatch: () => void;
 }
 
 const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(function PagedDetailView({
@@ -1775,7 +1782,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   onToggleJayerColorFilter, onToggleOayerColorFilter,
   onOpenJayerColorFilterManage, onOpenOayerColorFilterManage,
   onResetJayerColorFilter, onResetOayerColorFilter,
-  onOpenLayerDrift,
+  onOpenLayerDrift, extraMatchEdit,
 }, ref) {
   const { t } = useTranslation();
   const { isFullscreen, setIsFullscreen } = useModalFullscreen();
@@ -1814,6 +1821,7 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   };
   // J-ayer 정보 안의 서브탭. 검토 항목은 J 권한자에게만 열리므로 기본은 기존 표다.
   const [jayerSubtab, setJayerSubtab] = useState<'table' | 'items'>('table');
+  const [extraSubtab, setExtraSubtab] = useState<'table' | 'match'>('table');
   let detail: Partial<DetailFormState> = {};
   let jayer: JayerRow[] = [];
   let oayer: OayerRow[] = [];
@@ -2778,6 +2786,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
   // R 탭(1번)을 차례로 전체화면 전환→캡처하고, 호출 전 탭·전체화면
   // 상태로 되돌린다.
   useImperativeHandle(ref, () => ({
+    openExtraMatch: () => {
+      setExtraSubtab('match');
+      setPageIdx(pages.findIndex((page) => page.key === EXTRA_PAGE_KEY));
+    },
     captureAllScreenshots: async (): Promise<ExportAllScreenshots> => {
       const originalPageIdx = pageIdx;
       const wasFullscreen = isFullscreen;
@@ -3603,7 +3615,10 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     });
   }
   // claude 수정 (2026-10-28): XXXXXX 페이지 — 상신 시점 스냅샷을 J/O-layer 처럼 표로 보여준다(조회 전용, 모든 문서 유형)
+  // claude 수정 (2026-12-28): 매칭 기능이 켜져 있으면(.env 키워드) 하위 탭 '정규'(J-ayer ↔ XXXXXX 매칭)를 함께 보여준다
+  const extraMatch = doc.extra_layer_match?.enabled ? doc.extra_layer_match : undefined;
   pages.push({
+    key: EXTRA_PAGE_KEY,
     label: t('request.extra_li'),
     content: (
       <div style={cardStyle}>
@@ -3628,7 +3643,30 @@ type Page = { label: string; content: React.ReactNode; key?: string };
             </button>
           </div>
         )}
-        <ExtraLayerTable rows={extra} changedRowIds={changedExtraIds} prevRowMap={prevExtraMap} historyMode={historyMode} rounds={extraRoundSnaps} />
+        {extraMatch && (
+          <div className="ri-subtabs">
+            <button
+              type="button"
+              className={`ri-subtab${extraSubtab === 'table' ? ' active' : ''}`}
+              onClick={() => setExtraSubtab('table')}
+            >
+              {t('request.extra_li')}
+            </button>
+            <button
+              type="button"
+              className={`ri-subtab${extraSubtab === 'match' ? ' active' : ''}`}
+              onClick={() => setExtraSubtab('match')}
+            >
+              {t('request.extra_match_tab')}
+              <span className={`ri-dot ${extraMatch.rows.some((r) => r.status === 'need') ? 'ri-dot-open' : 'ri-dot-done'}`} />
+            </button>
+          </div>
+        )}
+        {extraMatch && extraSubtab === 'match' ? (
+          <ExtraMatchPanel match={extraMatch} edit={extraMatchEdit} />
+        ) : (
+          <ExtraLayerTable rows={extra} changedRowIds={changedExtraIds} prevRowMap={prevExtraMap} historyMode={historyMode} rounds={extraRoundSnaps} />
+        )}
       </div>
     ),
   });
