@@ -149,6 +149,7 @@ export default function ReviewItems({
                   {canEdit && (
                     // claude 수정 (2026-12-28): 검토자 지정을 버튼+전체 목록 → 검색 선택 칸으로 변경(이미 지정된 사람은 목록에서 제외)
                     <MemberSearchSelect
+                      small
                       members={candidates}
                       excludeIds={item.reviewers.map((r) => r.loginid)}
                       placeholder={t('request.ri_add_reviewer')}
