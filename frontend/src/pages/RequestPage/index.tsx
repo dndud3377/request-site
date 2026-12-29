@@ -54,6 +54,9 @@ import GuideSlidePanel from '../../components/GuideSlidePanel';
 import {
   OPTION_LINE,
   CRegion,
+  C_REGIONS,
+  PRODC_MIDDLE_USED,
+  PRODC_MIDDLE_UNUSED,
   ProdcScope,
   genId,
   makeRow,
@@ -78,6 +81,7 @@ import {
   isEaDefaultValue,
   eaDefaultValue,
   MAP_NO_CHANGE,
+  MAP_HAS_CHANGE,
   MAP_TYPE_EXISTING,
   isMapRegisteredType,
   regionMapChangeDefault,
@@ -829,6 +833,7 @@ export default function RequestPage(): React.ReactElement {
         prodc_bottom_line: '', prodc_bottom_process: '', prodc_bottom_product: '',
         map_change_top: regionMapChangeDefault(prev.map_type),
         map_value_x_top: '', map_value_y_top: '',
+        map_change_middle: MAP_NO_CHANGE, map_value_x_middle: '', map_value_y_middle: '',
         map_change_bottom: regionMapChangeDefault(prev.map_type),
         map_value_x_bottom: '', map_value_y_bottom: '',
         final_yn: '', final_entries: [],
@@ -2189,10 +2194,13 @@ export default function RequestPage(): React.ReactElement {
   /** 게이트 + ONLY 스코프 + CLONE/EXISTING 을 합친 리전 최종 잠금 판정 */
   const prodcLocked = (region: CRegion) =>
     isMapRegistered || !prodcScopeSet || prodcRegionOff(region);
+  // claude 수정 (2026-12-29): 지도 편차에 '중간' 추가 — 중간은 사용 여부가 '사용'일 때만 입력할 수 있다
   /** 리전 지도편차가 실제로 '변경 있음'으로 살아있는가(X/Y 입력·필수 판정의 기준) */
-  const regionHasMapChange = (region: 'top' | 'bottom') =>
-    !prodcRegionOff(region) && detail[`map_change_${region}`] === '변경 있음';
-  const anyRegionMapChange = regionHasMapChange('top') || regionHasMapChange('bottom');
+  const regionHasMapChange = (region: CRegion, d: DetailFormState = detail) =>
+    !prodcRegionOff(region)
+    && (region !== 'middle' || d.prodc_middle_use === PRODC_MIDDLE_USED)
+    && d[`map_change_${region}`] === MAP_HAS_CHANGE;
+  const anyRegionMapChange = C_REGIONS.some((r) => regionHasMapChange(r));
   const mshotDeleteMode = detail.mshot_change === '삭제';
   const mshotEditAddMode = detail.mshot_change === '추가' || detail.mshot_change === '수정';
   // claude 수정 (2026-11-10): '숫자 확인 필수' — PPPP 판정으로 해당 여부 자동 고정 · 숫자 ≥ 기준값이면 사진 필수 · 조건 해제 시 초기화
@@ -2617,6 +2625,31 @@ export default function RequestPage(): React.ReactElement {
     return [];
   };
 
+  // claude 수정 (2026-12-29): 중간 지도 편차 추가 — 중간 사용 여부가 바뀔 때 함께 바뀌는 값
+  /** 중간 사용 여부를 use 로 바꿀 때의 변경분. '사용'이 되면 편차 기본값을 넣고, 아니면 편차 값(다른 리전 변경이 없으면 공용 사유도)을 비운다. */
+  const middleUsePatch = (prev: DetailFormState, use: string): Partial<DetailFormState> => {
+    if (use === PRODC_MIDDLE_USED) {
+      return prev.prodc_middle_use === PRODC_MIDDLE_USED
+        ? {}
+        : { prodc_middle_use: use, map_change_middle: regionMapChangeDefault(prev.map_type) };
+    }
+    const reasonUnused = regionHasMapChange('middle', prev)
+      && !regionHasMapChange('top', prev) && !regionHasMapChange('bottom', prev);
+    return {
+      prodc_middle_use: use,
+      map_change_middle: MAP_NO_CHANGE, map_value_x_middle: '', map_value_y_middle: '',
+      ...(reasonUnused ? { map_reason: '' } : {}),
+    };
+  };
+
+  /** 중간 사용 여부 선택 */
+  const handleProdcMiddleUseChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    isLoadingEditRef.current = false;
+    const use = e.target.value;
+    setDetail((prev) => ({ ...prev, ...middleUsePatch(prev, use) }));
+    setErrors((prev) => ({ ...prev, map_value_x_middle: '', map_value_y_middle: '', map_reason: '' }));
+  };
+
   /** 스코프를 next 로 바꿀 때 지워질 사용자 입력이 실제로 존재하는가(확인 모달 노출 판단) */
   const prodcScopeWouldClear = (next: ProdcScope): boolean => {
     const prev = scopePrimaryRegion(detail.prodc_scope);
@@ -2627,12 +2660,13 @@ export default function RequestPage(): React.ReactElement {
       !!(detail[`prodc_${r}_line` as keyof DetailFormState]
         || detail[`prodc_${r}_process` as keyof DetailFormState]
         || detail[`prodc_${r}_product` as keyof DetailFormState]
-        || (r !== 'middle' && (detail[`map_value_x_${r}` as keyof DetailFormState]
-          || detail[`map_value_y_${r}` as keyof DetailFormState]
-          || detail[`mshot_image_copy_${r}` as keyof DetailFormState])))
+        || detail[`map_value_x_${r}` as keyof DetailFormState]
+        || detail[`map_value_y_${r}` as keyof DetailFormState]
+        || (r !== 'middle' && detail[`mshot_image_copy_${r}` as keyof DetailFormState]))
     );
   };
 
+  // claude 수정 (2026-12-29): 중간 지도 편차 값도 중간 사용 여부에 맞춰 함께 비우거나 기본값을 넣는다
   /** 스코프 실제 적용 — 초기화·복사를 단일 setDetail 로 원자 처리한다. */
   const applyProdcScope = (next: ProdcScope) => {
     isLoadingEditRef.current = false;
@@ -2650,7 +2684,7 @@ export default function RequestPage(): React.ReactElement {
         patch[`prodc_${r}_line`] = '';
         patch[`prodc_${r}_process`] = '';
         patch[`prodc_${r}_product`] = '';
-        if (r === 'middle') patch.prodc_middle_use = '미사용';
+        if (r === 'middle') Object.assign(patch, middleUsePatch(prev, PRODC_MIDDLE_UNUSED));
         else {
           patch[`map_value_x_${r}`] = '';
           patch[`map_value_y_${r}`] = '';
@@ -2661,7 +2695,7 @@ export default function RequestPage(): React.ReactElement {
         // 주 리전에는 메인 라인·조합법을 복사한다(기존 '적용 위치' 동작).
         // 제품은 여기서 넣지 않는다 — 아래 handleProdcProcessChange 가 리전 제품을 ''로 비우므로
         // 그 뒤에 handleDetailSet 으로 넣어야 값이 살아남는다(기존 핸들러의 호출 순서와 동일).
-        if (nextPrimary === 'middle') patch.prodc_middle_use = '사용';
+        if (nextPrimary === 'middle') Object.assign(patch, middleUsePatch(prev, PRODC_MIDDLE_USED));
         patch[`prodc_${nextPrimary}_line`] = prev.line;
         patch[`prodc_${nextPrimary}_process`] = prev.process_selection;
       }
@@ -2681,11 +2715,9 @@ export default function RequestPage(): React.ReactElement {
         nextErrors[`prodc_${r}_line`] = '';
         nextErrors[`prodc_${r}_process`] = '';
         nextErrors[`prodc_${r}_product`] = '';
-        if (r !== 'middle') {
-          nextErrors[`map_value_x_${r}`] = '';
-          nextErrors[`map_value_y_${r}`] = '';
-          nextErrors[`mshot_image_copy_${r}`] = '';
-        }
+        nextErrors[`map_value_x_${r}`] = '';
+        nextErrors[`map_value_y_${r}`] = '';
+        if (r !== 'middle') nextErrors[`mshot_image_copy_${r}`] = '';
       });
       return nextErrors;
     });
@@ -2699,16 +2731,15 @@ export default function RequestPage(): React.ReactElement {
     else applyProdcScope(next);
   };
 
+  // claude 수정 (2026-12-29): 중간 추가 — 나머지 리전이 모두 '변경 없음'일 때만 공용 사유를 비운다
   /** 리전별 지도 편차 변경 — '변경 없음' 전환 시 그 리전 X/Y 를 비운다. */
-  const handleRegionMapChangeChange = (region: 'top' | 'bottom', value: string) => {
+  const handleRegionMapChangeChange = (region: CRegion, value: string) => {
     isLoadingEditRef.current = false;
     setDetail((prev) => {
       if (value !== '변경 없음') return { ...prev, [`map_change_${region}`]: value };
       const next = { ...prev, [`map_change_${region}`]: value, [`map_value_x_${region}`]: '', [`map_value_y_${region}`]: '' };
-      // 양쪽 다 '변경 없음'이 되면 공용 사유도 비운다(숨은 값이 저장되지 않도록).
-      const other = region === 'top' ? 'bottom' : 'top';
-      const otherOff = (isOnlyTopScope && other !== 'top') || (isOnlyBottomScope && other !== 'bottom');
-      if (otherOff || prev[`map_change_${other}`] === '변경 없음') next.map_reason = '';
+      // 모든 리전이 '변경 없음'이 되면 공용 사유도 비운다(숨은 값이 저장되지 않도록).
+      if (!C_REGIONS.some((r) => r !== region && regionHasMapChange(r, prev))) next.map_reason = '';
       return next;
     });
     if (value === '변경 없음') {
@@ -2739,6 +2770,7 @@ export default function RequestPage(): React.ReactElement {
         only_prodc: value,
         ...(isMapRegisteredType(prev.map_type) ? {} : { mshot_change: '수정' }),
         map_change_top: regionMapChangeDefault(prev.map_type),
+        map_change_middle: MAP_NO_CHANGE,
         map_change_bottom: regionMapChangeDefault(prev.map_type),
         ...(prev.ea_change === EA_NO_CHANGE ? { ea_value: eaDefaultValue(value) } : {}),
       }));
@@ -2755,6 +2787,7 @@ export default function RequestPage(): React.ReactElement {
       prodc_bottom_line: '', prodc_bottom_process: '', prodc_bottom_product: '',
       map_change_top: regionMapChangeDefault(prev.map_type),
       map_value_x_top: '', map_value_y_top: '',
+      map_change_middle: MAP_NO_CHANGE, map_value_x_middle: '', map_value_y_middle: '',
       map_change_bottom: regionMapChangeDefault(prev.map_type),
       map_value_x_bottom: '', map_value_y_bottom: '',
       // Yes 전환 시 자동으로 넣었던 '수정'과 그때 붙여넣은 이미지를 함께 되돌린다
@@ -2772,7 +2805,8 @@ export default function RequestPage(): React.ReactElement {
     setErrors((prev) => ({
       ...prev,
       only_prodc: '', py_apply: '', prodc_scope: '', prodc_top_line: '', prodc_top_process: '', prodc_bottom_line: '', prodc_bottom_process: '',
-      map_value_x_top: '', map_value_y_top: '', map_value_x_bottom: '', map_value_y_bottom: '', map_reason: '',
+      map_value_x_top: '', map_value_y_top: '', map_value_x_middle: '', map_value_y_middle: '',
+      map_value_x_bottom: '', map_value_y_bottom: '', map_reason: '',
       mshot_image_copy: '', mshot_image_copy_top: '', mshot_image_copy_bottom: '', mshot_change_cc: '',
     }));
   };
@@ -4932,20 +4966,20 @@ export default function RequestPage(): React.ReactElement {
           errorMessages.push('제품 해당 위치: 필수 선택 항목입니다.');
         }
         // C가문 Yes: 살아있는(ONLY 로 죽지 않은) 리전 중 '변경 있음'인 곳만 X/Y 필수.
-        const REGION_LABEL = { top: '북쪽', bottom: '남쪽' } as const;
+        // claude 수정 (2026-12-29): 중간 추가(필수·숫자 형식만 확인, 아래 북·남 상호검증 대상 아님) / 리전 이름은 i18n 사용
         // claude 수정 (2026-10-15): 값이 있어도 숫자로 읽히지 않으면('.'·'-' 등) 막는다
-        (['top', 'bottom'] as const).forEach((region) => {
+        C_REGIONS.forEach((region) => {
           if (!regionHasMapChange(region)) return;
           if (!detail[`map_value_x_${region}`]?.trim()) {
             newErrors[`map_value_x_${region}`] = t('request.required');
-            errorMessages.push(`MAP 변경 X (${REGION_LABEL[region]}): 필수 입력 항목입니다.`);
+            errorMessages.push(`MAP 변경 X (${t(`request.prodc_${region}`)}): 필수 입력 항목입니다.`);
           } else if (!isNumericValue(detail[`map_value_x_${region}`])) {
             newErrors[`map_value_x_${region}`] = t('request.invalid_number');
             errorMessages.push(`${t('request.map_value_x')} (${t(`request.prodc_${region}`)}): ${t('request.invalid_number')}`);
           }
           if (!detail[`map_value_y_${region}`]?.trim()) {
             newErrors[`map_value_y_${region}`] = t('request.required');
-            errorMessages.push(`MAP 변경 Y (${REGION_LABEL[region]}): 필수 입력 항목입니다.`);
+            errorMessages.push(`MAP 변경 Y (${t(`request.prodc_${region}`)}): 필수 입력 항목입니다.`);
           } else if (!isNumericValue(detail[`map_value_y_${region}`])) {
             newErrors[`map_value_y_${region}`] = t('request.invalid_number');
             errorMessages.push(`${t('request.map_value_y')} (${t(`request.prodc_${region}`)}): ${t('request.invalid_number')}`);
@@ -6213,6 +6247,7 @@ export default function RequestPage(): React.ReactElement {
           anyRegionMapChange={anyRegionMapChange}
           handleProdcScopeSelect={handleProdcScopeSelect}
           handleRegionMapChangeChange={handleRegionMapChangeChange}
+          handleProdcMiddleUseChange={handleProdcMiddleUseChange}
           finalGds={finalGds}
           setFinalGds={setFinalGds}
           isProdc={isProdc}
