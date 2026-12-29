@@ -332,6 +332,8 @@ export const isRowInactive = (st?: string): boolean => (st ?? '').trim() === ST_
 
 // ===== Shared Types =====
 export type CRegion = 'top' | 'middle' | 'bottom';
+// claude 수정 (2026-12-29): 지도 편차에 중간이 추가돼 리전 전체를 도는 곳에서 쓰는 목록(화면 순서)
+export const C_REGIONS: readonly CRegion[] = ['top', 'middle', 'bottom'];
 /** C가문 '제품 해당 위치'. '' = 미선택(게이트), 'only_*' = 그 리전 하나만 사용. */
 export type ProdcScope = DetailFormState['prodc_scope'];
 /** 라디오 표시 순서 — 기존 3개 뒤에 ONLY 2개를 이어붙인다. */
@@ -473,6 +475,10 @@ export const INITIAL_DETAIL: DetailFormState = {
   map_change_top: regionMapChangeDefault(),
   map_value_x_top: '',
   map_value_y_top: '',
+  // claude 수정 (2026-12-29): 중간은 사용 여부가 '사용'이 될 때 regionMapChangeDefault 로 바뀐다 — 쓰지 않는 동안은 '변경 없음'
+  map_change_middle: MAP_NO_CHANGE,
+  map_value_x_middle: '',
+  map_value_y_middle: '',
   map_change_bottom: regionMapChangeDefault(),
   map_value_x_bottom: '',
   map_value_y_bottom: '',
@@ -555,6 +561,9 @@ export const mapInfoDefaults = (): Partial<DetailFormState> => ({
   map_change_top: INITIAL_DETAIL.map_change_top,
   map_value_x_top: INITIAL_DETAIL.map_value_x_top,
   map_value_y_top: INITIAL_DETAIL.map_value_y_top,
+  map_change_middle: INITIAL_DETAIL.map_change_middle,
+  map_value_x_middle: INITIAL_DETAIL.map_value_x_middle,
+  map_value_y_middle: INITIAL_DETAIL.map_value_y_middle,
   map_change_bottom: INITIAL_DETAIL.map_change_bottom,
   map_value_x_bottom: INITIAL_DETAIL.map_value_x_bottom,
   map_value_y_bottom: INITIAL_DETAIL.map_value_y_bottom,
@@ -605,15 +614,25 @@ export const mapInfoDefaults = (): Partial<DetailFormState> => ({
 // 무조건 "없음"으로 가리지 않고, 기본값일 때만 "없음"·아니면 저장값을 보여주도록(오류로 들어간 값 노출)
 // 이 판정 함수들을 쓴다. 3번(inter)·Map Option 은 저장값 그대로가 이미 "기본값이면 없음"이라 호출부에서 판정한다.
 const isBlankValue = (v: unknown): boolean => typeof v !== 'string' || v.trim() === '';
-/** C가문 중판 사용 여부(prodc_middle_use)의 '미사용' 저장값 */
-const PRODC_MIDDLE_UNUSED = '미사용';
+/** C가문 중판 사용 여부(prodc_middle_use)의 저장값 */
+export const PRODC_MIDDLE_USED = '사용';
+export const PRODC_MIDDLE_UNUSED = '미사용';
 
-/** 지도 편차가 기본값인가 — 화면과 같이 C가문이면 북/남 리전 값, 아니면 일반 값을 본다. 빈 선택값은 '변경 없음'으로 본다. */
+// claude 수정 (2026-12-29): 중간 지도 편차 추가 — 상세 보기·내보내기가 중간 줄을 보여줄지 함께 쓰는 판정
+/** 중간 지도 편차 줄을 보여줄 문서인가 — 중간을 쓰거나, 쓰지 않는데 값이 남아 있을 때(도입 전 의뢰서는 키가 없어 false). */
+export const hasMiddleMapValue = (d: Partial<DetailFormState>): boolean =>
+  !isBlankValue(d.map_change_middle)
+  && (d.prodc_middle_use === PRODC_MIDDLE_USED || d.map_change_middle !== MAP_NO_CHANGE
+    || ![d.map_value_x_middle, d.map_value_y_middle].every(isBlankValue));
+
+// claude 수정 (2026-12-29): C가문 판정에 중간 값 추가
+/** 지도 편차가 기본값인가 — 화면과 같이 C가문이면 북/중간/남 리전 값, 아니면 일반 값을 본다. 빈 선택값은 '변경 없음'으로 본다. */
 export const isLockedMapDefault = (d: Partial<DetailFormState>): boolean => {
   const isNoChange = (v?: string): boolean => isBlankValue(v) || v === MAP_NO_CHANGE;
   if (d.only_prodc === 'Yes') {
-    return isNoChange(d.map_change_top) && isNoChange(d.map_change_bottom)
-      && [d.map_value_x_top, d.map_value_y_top, d.map_value_x_bottom, d.map_value_y_bottom, d.map_reason].every(isBlankValue);
+    return isNoChange(d.map_change_top) && isNoChange(d.map_change_middle) && isNoChange(d.map_change_bottom)
+      && [d.map_value_x_top, d.map_value_y_top, d.map_value_x_middle, d.map_value_y_middle,
+        d.map_value_x_bottom, d.map_value_y_bottom, d.map_reason].every(isBlankValue);
   }
   return isNoChange(d.map_change) && [d.map_value_x, d.map_value_y, d.map_reason].every(isBlankValue);
 };
