@@ -211,3 +211,44 @@ describe('MAP 정보 export — CLONE/EXISTING 잠금 항목 표시', () => {
     expect(withEcc).toContain(`${WARNING} — ${TSV_LABEL}, ${ECC_LABEL}`);
   });
 });
+
+// claude 수정 (2026-12-29): 지도 편차 '중간' 추가 — 상세 보기·내보내기의 중간 줄 표시
+describe('C가문 지도 편차 — 중간 줄 표시', () => {
+  const MIDDLE = `[${i18n.t('request.prodc_middle')}]`;
+  const newProdc = {
+    ...cloneDefaults, map_type: 'NEW', prodc_scope: 'middle',
+    map_change_top: '변경 있음', map_value_x_top: '1', map_value_y_top: '2',
+    map_change_bottom: '변경 있음', map_value_x_bottom: '-1', map_value_y_bottom: '2', map_reason: '사유',
+  };
+  const middleValues = { prodc_middle_use: '사용', map_change_middle: '변경 있음', map_value_x_middle: '7', map_value_y_middle: '8' };
+
+  it('중간을 쓰면 북쪽과 남쪽 사이에 중간 X/Y 가 상세·내보내기 모두에 보인다', async () => {
+    const doc = makeDoc({ ...newProdc, ...middleValues });
+    render(<Harness doc={doc} />);
+    const text = itemBox('request.map').textContent ?? '';
+    expect(text).toContain(`${MIDDLE} X: 7um / Y: 8um`);
+    expect(text.indexOf(i18n.t('request.prodc_top'))).toBeLessThan(text.indexOf(MIDDLE));
+    expect(text.indexOf(MIDDLE)).toBeLessThan(text.indexOf(i18n.t('request.prodc_bottom')));
+    const cells = await exportedCells(doc);
+    expect(cells.some((c) => c.includes(`${MIDDLE} X: 7um / Y: 8um`))).toBe(true);
+  });
+
+  it('중간 미사용 의뢰서와 도입 전 의뢰서(키 없음)는 중간 줄이 없다', async () => {
+    const unused = makeDoc({ ...newProdc, prodc_middle_use: '미사용', map_change_middle: '변경 없음', map_value_x_middle: '', map_value_y_middle: '' });
+    const legacy = makeDoc({ ...newProdc, prodc_middle_use: '사용' });
+    for (const doc of [unused, legacy]) {
+      const { unmount } = render(<Harness doc={doc} />);
+      expect(itemBox('request.map').textContent).not.toContain(MIDDLE);
+      unmount();
+      // eslint-disable-next-line no-await-in-loop
+      const cells = await exportedCells(doc);
+      expect(cells.some((c) => c.includes(`${MIDDLE} X:`) || c.includes(`${MIDDLE} ${i18n.t('request.map_no_change')}`))).toBe(false);
+    }
+  });
+
+  it('CLONE 에 중간 값만 남아 있어도 "없음"으로 가리지 않고 경고와 함께 보여준다', () => {
+    render(<Harness doc={makeDoc({ ...cloneDefaults, map_change_middle: '변경 있음', map_value_x_middle: '7' })} />);
+    expect(itemBox('request.map').textContent).toContain(`${MIDDLE} X: 7um`);
+    expect(itemBox('request.map').textContent).toContain(WARNING);
+  });
+});
