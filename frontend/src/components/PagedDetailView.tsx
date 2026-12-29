@@ -16,7 +16,7 @@ import { diffBaseSnapshot, historyRoundLabels } from '../utils/historyRounds';
 import AdiCdTargetsCell from './AdiCdTargetsCell';
 import {
   VALIDATION_CELL_COLOR, VS_TARGET, VS_NONTARGET, VS_NA, isMapDeleteEditType, isOverlayOnlyPurpose, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
-  isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
+  isLockedMapDefault, hasMiddleMapValue, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
   NUM_CHECK_APPLIES, MAP_TYPE_EXISTING,
 } from '../pages/RequestPage/constants';
 import { isValidationKeywordRow, isValidationTarget, deriveMergeKind, balanceAdiCdRows, matchLayerColor, formatFlowStepText, toExtraLayerRows, formatNumCheckValue } from '../pages/RequestPage/helpers';
@@ -2262,15 +2262,17 @@ const PagedDetailView = forwardRef<PagedDetailViewHandle, PagedDetailViewProps>(
   /** 지도 편차 — C가문(상/하판 리전별)인지 여부를 스냅샷 자체의 only_prodc 로 판별한다. */
   const buildMapValue = (d: Partial<DetailFormState>): string => {
     if (d.only_prodc === PRODC_YES) {
-      const regionLine = (region: 'top' | 'bottom'): string => {
-        const label = t(region === 'top' ? 'request.prodc_top' : 'request.prodc_bottom');
+      // claude 수정 (2026-12-29): 중간 추가 — 중간을 쓰지 않거나 도입 전 의뢰서면 중간 줄을 넣지 않는다
+      const regionLine = (region: 'top' | 'middle' | 'bottom'): string => {
+        const label = t(`request.prodc_${region}`);
         if (d[`map_change_${region}`] === MAP_NO_CHANGE) return `[${label}] ${t('request.map_no_change')}`;
         const x = d[`map_value_x_${region}`];
         const y = d[`map_value_y_${region}`];
         return `[${label}] X: ${x ? `${x}um` : '-'} / Y: ${y ? `${y}um` : '-'}`;
       };
       const reasonPart = d.map_reason ? t('request.reason_suffix', { reason: d.map_reason }) : '';
-      return `${regionLine('top')}\n${regionLine('bottom')}${reasonPart}`;
+      const middleLine = hasMiddleMapValue(d) ? `${regionLine('middle')}\n` : '';
+      return `${regionLine('top')}\n${middleLine}${regionLine('bottom')}${reasonPart}`;
     }
     if (!d.map_change) return '';
     return t('request.change_prefix', { value: d.map_change })
@@ -2926,7 +2928,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 const isPlainMap = !isProdc && !!detail.map_change;
                 if (!isProdcMap && !isPlainMap) return null;
                 const mapChanged = (isProdcMap
-                  ? ['map_change_top','map_value_x_top','map_value_y_top','map_change_bottom','map_value_x_bottom','map_value_y_bottom','map_reason']
+                  ? ['map_change_top','map_value_x_top','map_value_y_top','map_change_middle','map_value_x_middle','map_value_y_middle','map_change_bottom','map_value_x_bottom','map_value_y_bottom','map_reason']
                   : ['map_change','map_value_x','map_value_y','map_reason']
                 ).some(k => changedFields.has(k));
                 // 숫자 강조는 회차 간 변경 여부(mapChanged)가 아니라, 리전별 값이거나
