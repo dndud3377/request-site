@@ -1,5 +1,5 @@
 /**
- * claude 수정 (2026-12-28): 상세 모달 XXXXXX '정규' 하위 탭 — 매칭 표 표시, P팀 선택(저장 전 상태), 조회 전용, 엑셀 시트.
+ * claude 수정 (2026-12-29): 상세 모달 XXXXXX '정규' 하위 탭 — 매칭 표 표시(선택 필요 행 먼저, J-ayer SP 순), P팀 선택(저장 전 상태), 조회 전용, 엑셀 시트.
  * 매칭 판정은 서버가 하므로(backend ExtraMatchTest) 여기서는 응답을 그대로 그리는지만 본다.
  */
 import React, { useState } from 'react';
@@ -54,6 +54,9 @@ const tabName = () => i18n.t('request.extra_match_tab');
 const openMatch = () => fireEvent.click(screen.getByRole('button', { name: tabName() }));
 const bodyRows = (): string[][] => Array.from(document.querySelectorAll('.extra-match-table tbody tr'))
   .map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => td.textContent ?? ''));
+const tableSps = (): string[][] => Array.from(document.querySelectorAll('.extra-match-table'))
+  .map((table) => Array.from(table.querySelectorAll('tbody tr td:nth-child(2)')).map((td) => td.textContent ?? ''));
+const titles = () => Array.from(document.querySelectorAll('.extra-match-title')).map((h) => h.textContent);
 const selectOf = (key: string) =>
   screen.getByLabelText(i18n.t('request.extra_match_select_label', { sp: `SP_${key}` })) as HTMLSelectElement;
 const draft = () => JSON.parse(screen.getByTestId('draft').textContent ?? '');
@@ -70,11 +73,11 @@ describe("XXXXXX '정규' 하위 탭", () => {
     render(<Harness match={MATCH} />);
     expect(document.querySelector('.ri-dot-open')).not.toBeNull();
     openMatch();
-    expect(Array.from(document.querySelectorAll('.extra-match-table th')).map((th) => th.textContent))
+    expect(Array.from(document.querySelectorAll('.extra-match-table')[0].querySelectorAll('th')).map((th) => th.textContent))
       .toEqual(['Layer', 'J-ayer SP', 'J-ayer SD', 'XXXXXX-SP', 'XXXXXX-SD', '상태']);
     expect(bodyRows()).toEqual([
-      ['10', 'SP_j1', 'j1 ADI CD', 'CD10', 'ACT', '자동'],
       ['20', 'SP_j2', 'j2 ADI CD', '-', '-', 'P 확인 필요내용 변경'],
+      ['10', 'SP_j1', 'j1 ADI CD', 'CD10', 'ACT', '자동'],
       ['30', 'SP_j3', 'j3 ADI CD', 'CD30', 'CONT', 'P 확정'],
       ['30', 'SP_j4', 'j4 ADI CD', '대상 없음', '-', '대상 없음'],
       ['50', 'SP_j5', 'j5 ADI CD', '대상 없음', '-', '대상 없음'],
@@ -84,13 +87,46 @@ describe("XXXXXX '정규' 하위 탭", () => {
     expect(screen.getByText(/J-ayer SD에 'ADI'가 들어가고/)).toBeTruthy();
   });
 
-  it('고르면 XXXXXX-SD 가 채워지고 저장 전 선택으로 남으며, 변경 취소로 되돌린다', () => {
+  it('선택이 필요한 행만 위 표에 모으고, 고르는 중에는 옮기지 않으며, 저장되면 아래 표로 내려간다', () => {
+    const { rerender } = render(<Harness match={MATCH} canEdit />);
+    openMatch();
+    expect(titles()).toEqual(['선택 필요 1건', '그 외 4건']);
+    expect(tableSps()).toEqual([['SP_j2'], ['SP_j1', 'SP_j3', 'SP_j4', 'SP_j5']]);
+    fireEvent.change(selectOf('j2'), { target: { value: 'x3' } });
+    expect(tableSps()[0]).toEqual(['SP_j2']);
+    const saved = MATCH.rows.map((r) => (r.key === 'j2' ? j('j2', '20', ['x2', 'x3'], 'x3', 'done') : r));
+    rerender(<Harness match={{ ...MATCH, rows: saved }} canEdit />);
+    expect(titles()).toEqual([]);
+    expect(tableSps()).toEqual([['SP_j1', 'SP_j2', 'SP_j3', 'SP_j4', 'SP_j5']]);
+  });
+
+  it('모든 행이 선택 필요면 아래 표를 만들지 않는다', () => {
+    render(<Harness match={{ ...MATCH, rows: [MATCH.rows[1]] }} canEdit />);
+    openMatch();
+    expect(titles()).toEqual(['선택 필요 1건']);
+    expect(tableSps()).toEqual([['SP_j2']]);
+  });
+
+  it('두 표 모두 Layer 가 아니라 J-ayer SP 순이다', () => {
+    const at = (key: string, sp: string, layer: string, status: ExtraMatchRow['status']) =>
+      ({ ...j(key, layer, status === 'need' ? ['x2', 'x3'] : [], '', status), sp });
+    render(<Harness match={{ ...MATCH, rows: [
+      at('a', 'AA0300', '10', 'none'), at('b', 'AA0200', '20', 'need'), at('c', 'AA0100', '30', 'none'), at('d', 'AA0050', '40', 'need'),
+    ] }} canEdit />);
+    openMatch();
+    expect(tableSps()).toEqual([['AA0050', 'AA0200'], ['AA0100', 'AA0300']]);
+  });
+
+  it('수정 화면은 SP·SD 를 한 칸으로 합치고, 고른 뒤에도 SD 가 함께 보이며, 변경 취소로 되돌린다', () => {
     render(<Harness match={MATCH} canEdit />);
     openMatch();
     expect((screen.getByRole('button', { name: '저장' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(selectOf('j2'), { target: { value: 'x3' } });
     expect(draft()).toEqual({ j2: 'x3' });
-    expect(bodyRows()[1][4]).toBe('GATE');
+    expect(Array.from(document.querySelectorAll('.extra-match-table')[0].querySelectorAll('th')).map((th) => th.textContent))
+      .toEqual(['Layer', 'J-ayer SP', 'J-ayer SD', 'XXXXXX-SP · SD', '상태']);
+    expect(selectOf('j2').selectedOptions[0].textContent).toBe('CD20 · GATE · PP_x3');
+    expect(selectOf('j1').selectedOptions[0].textContent).toBe('CD10 · ACT');
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     expect(onSave).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: '변경 취소' }));
@@ -148,6 +184,11 @@ describe("XXXXXX export — '정규' 시트", () => {
     await wb.xlsx.load(buffer);
     return wb;
   };
+
+  it('시트의 행도 J-ayer SP 순이다', async () => {
+    const ws = (await run({ ...MATCH, rows: [...MATCH.rows].reverse() })).getWorksheet('정규');
+    expect([2, 3, 4, 5, 6].map((n) => ws?.getRow(n).getCell(2).value)).toEqual(['SP_j1', 'SP_j2', 'SP_j3', 'SP_j4', 'SP_j5']);
+  });
 
   it('화면과 같은 값으로 시트를 추가하고, 기능이 꺼져 있으면 만들지 않는다', async () => {
     const ws = (await run(MATCH)).getWorksheet('정규');
