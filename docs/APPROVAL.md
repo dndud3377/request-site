@@ -2259,7 +2259,7 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
   `isMapDeleteEdit` 판정으로 '해당없음'(na) 표시한다(§6-9, Case O 참조).
 - **(2026-08) 합성 값 항목의 '이력 확인' 비교 불가 버그 수정**: `FieldHistoryModal` 은 과거 회차 값을 `snap.detail[fieldKey]` **단일 필드**로만 만들고 현재 행만 칩의 **합성 문자열**을 그대로 썼다. 그래서 지도 편차처럼 여러 필드를 합쳐 보여주는 항목은 `초기: 변경있음` / `현재: 변경있음 / X: 555um / Y: 444um` 처럼 **형식이 달라 값 비교가 불가능**했다.
   - `FieldHistoryModal` · `Chip` 에 `buildValue?: (d: Partial<DetailFormState>) => string` 을 추가했다. 넘기면 **회차 스냅샷과 현재 값을 모두 같은 함수**로 만들어 형식이 일치한다(`fieldKey` 는 단일 필드 항목 전용으로 선택 인자화).
-  - 칩 표시값과 이력 값을 한 함수로 공유하도록 생성기를 분리했다 — `buildPurposeValue`(의뢰 목적 + `other_purpose`) / `buildMapValue`(지도 편차: C가문 상·하판 리전별 + 일반, X·Y·사유 포함) / `buildEaValue`(EA 변경 + 값 + 합의자 미지정 사유 — Case P 참조) / `buildBbValue`(뼈찜 항목 목록).
+  - 칩 표시값과 이력 값을 한 함수로 공유하도록 생성기를 분리했다 — `buildPurposeValue`(의뢰 목적 + `other_purpose`) / `buildMapValue`(지도 편차: C가문 상·중간(2026-12-29, 쓰는 의뢰서만)·하판 리전별 + 일반, X·Y·사유 포함) / `buildEaValue`(EA 변경 + 값 + 합의자 미지정 사유 — Case P 참조) / `buildBbValue`(뼈찜 항목 목록).
   - `buildMapValue` 는 C가문 여부를 **현재 문서가 아니라 각 스냅샷 자신의 `only_prodc`** 로 판별한다(회차 중간에 C가문 Yes/No 가 바뀐 문서도 그 회차 형식대로 보인다).
   - 저장값 판정 문자열은 상수화했다(`MAP_NO_CHANGE = '변경 없음'`, `PRODC_YES = 'Yes'`). 표시 문구 자체는 위 2026-07 항목의 관례대로 하드코딩 유지.
 - **(2026-08) Validation System 판정 주체를 상신자로 단일화**: 대상/비대상을 정하는 주체는 **상신자 하나**다. MASK(E) 합의 모달의 확정 토글을 제거하고(`approve-step` 의 `validation_system` 수용도 삭제), 결재현황 상세보기 J-layer 탭에 **상신자 본인에게만** 활성화되는 토글을 뒀다(`POST /documents/<id>/validation-system/`). 수정 창은 상신 직후부터 **지정된 EV 전원이 합의하기 전**까지(AND 재전환 이후 기준 — 아래 항목 참고). E 담당자 합의 후 값이 바뀌어도 **되감지 않고**, 값 변경 사실을 E step `comment` 에 note 로 남긴다.
@@ -2389,7 +2389,7 @@ XXXXXX 탭에는 하위 탭 **'정규'**(2026-12-28, P팀이 J-ayer ↔ XXXXXX �
 
       | 항목 | 기본값("없음") 조건 | 함수 |
       |---|---|---|
-      | 지도 편차 | C가문 No: `map_change` 빈 값/변경 없음 + X·Y·사유 빈 값 · C가문 Yes: 북/남 모두 빈 값/변경 없음 + 리전 X·Y·사유 빈 값 | `isLockedMapDefault` |
+      | 지도 편차 | C가문 No: `map_change` 빈 값/변경 없음 + X·Y·사유 빈 값 · C가문 Yes: 북/중간(2026-12-29)/남 모두 빈 값/변경 없음 + 리전 X·Y·사유 빈 값 | `isLockedMapDefault` |
       | 예외 구역 | `ea_change` 빈 값/변경 없음 + `ea_value` 빈 값 또는 기본값(300/500, 숫자 비교 — `isEaDefaultValue`) | `isLockedEaDefault` |
       | X표시 | `mshot_change` 빈 값/없음 + 이미지 3개 빈 값 | `isLockedMshotDefault` |
       | C가문 세부 | 제품 위치·상/중/하판 값 전부 빈 값(중판 사용 여부는 빈 값/미사용) | `isLockedProdcDetailDefault` |
