@@ -11353,6 +11353,28 @@ class MapInfoLockedFieldCoverageTest(TestCase):
         changed = {'detail': {'mshot_change_cc': 'exists'}, 'jayerRows': [], 'oayerRows': []}
         self.assertTrue(RequestDocument.o_review_content_same(prev, changed))
 
+    # claude 수정 (2026-12-29): C가문 중간 지도 편차 — 잠금·재합의 비교 대상, 도입 전 의뢰서(키 없음)는 그대로 통과
+    def test_middle_map_deviation_is_locked_and_compared(self):
+        """중간 지도 편차 3개는 MAP 정보 잠금과 O 재합의 비교 대상이다."""
+        base = {'map_change_middle': '변경 있음', 'map_value_x_middle': '7', 'map_value_y_middle': '8'}
+        doc = self._make_locked_doc(base)
+        for field, value in (('map_change_middle', '변경 없음'), ('map_value_x_middle', '9'), ('map_value_y_middle', '9')):
+            with self.subTest(field=field):
+                res = self._patch_detail(doc, base, {field: value})
+                self.assertEqual(res.status_code, 400, res.content)
+                prev = {'detail': base, 'jayerRows': [], 'oayerRows': []}
+                curr = {'detail': {**base, field: value}, 'jayerRows': [], 'oayerRows': []}
+                self.assertFalse(RequestDocument.o_review_content_same(prev, curr))
+
+    def test_middle_map_deviation_missing_keys_is_same(self):
+        """도입 전 의뢰서는 키가 없고 화면도 만들지 않는다 — 잠긴 문서 저장이 통과하고 O 재합의 비교도 같아야 한다."""
+        base = {'only_prodc': 'Yes', 'prodc_scope': 'top', 'prodc_middle_use': '사용'}
+        doc = self._make_locked_doc(base)
+        res = self._patch_detail(doc, base, {'customer_requirement': 'B'})
+        self.assertEqual(res.status_code, 200, res.content)
+        data = {'detail': base, 'jayerRows': [], 'oayerRows': []}
+        self.assertTrue(RequestDocument.o_review_content_same(data, data))
+
     # claude 수정 (2026-11-10): '숫자 확인 필수' 사진(num_check_images) 잠금·O 재합의 비교 회귀 테스트
     def test_num_check_images_is_rejected_when_locked(self):
         """이 테스트가 실패한다면 MAP_INFO_FIELDS 에서 'num_check_images' 가 빠진 것이다."""
