@@ -5,7 +5,7 @@ import { ST_CELL_COLOR } from './stCellColor';
 import { bbTabColor } from './bbTabColors';
 import { formatAppliedMapOptionView, resolveAppliedMapOptionView } from './appliedMapOption';
 import { richNoteToText } from './richNote';
-import { EXTRA_MATCH_STATUS_KEYS, extrasByKey } from './extraMatch';
+import { EXTRA_MATCH_STATUS_KEYS, extrasByKey, sortMatchRows } from './extraMatch';
 import {
   VALIDATION_CELL_COLOR, EA_HAS_CHANGE, isMapDeleteEditType, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
   isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
@@ -186,7 +186,7 @@ function addExtraSheet(wb: ExcelJS.Workbook, t: TFunction, rows: ExtraLayerRow[]
   });
 }
 
-// claude 수정 (2026-12-28): XXXXXX '정규' 매칭 시트 — 기능이 꺼진(키워드 미설정) 문서에는 만들지 않는다
+// claude 수정 (2026-12-29): XXXXXX '정규' 매칭 시트 — 기능이 꺼진(키워드 미설정) 문서에는 만들지 않는다. 행은 화면처럼 J-ayer SP 순
 function addExtraMatchSheet(wb: ExcelJS.Workbook, t: TFunction, match: ExtraLayerMatch | undefined): void {
   if (!match?.enabled) return;
   const ws = wb.addWorksheet(t('request.extra_match_tab'));
@@ -199,7 +199,7 @@ function addExtraMatchSheet(wb: ExcelJS.Workbook, t: TFunction, match: ExtraLaye
     { header: t('request.extra_match_col_status'), key: 'status', width: 14 },
   ];
   const extras = extrasByKey(match);
-  match.rows.forEach((r) => {
+  sortMatchRows(match.rows).forEach((r) => {
     const picked = extras.get(r.pick);
     const status = t(EXTRA_MATCH_STATUS_KEYS[r.status]);
     ws.addRow({

@@ -2,6 +2,7 @@
  * claude 수정 (2026-12-28): 신설 — 상세 XXXXXX '정규' 탭(J-ayer ↔ XXXXXX 매칭)의 화면·엑셀 공용 규칙.
  * 매칭 판정은 서버(backend/api/extra_match.py)가 하고 여기서는 응답을 읽기만 한다.
  */
+import { sortRowsBySp } from '../pages/RequestPage/helpers';
 import { ApprovalStepFrontend, ExtraLayerMatch, ExtraMatchExtraRow, ExtraMatchRow, RequestDocument } from '../types';
 
 /** '대상 없음' 을 고른 값 — backend extra_match.NO_MATCH 와 같다 */
@@ -28,7 +29,12 @@ export const effectivePick = (row: ExtraMatchRow, draft: ExtraMatchDraft): strin
 export const extrasByKey = (match: ExtraLayerMatch): Map<string, ExtraMatchExtraRow> =>
   new Map(match.extras.map((x) => [x.key, x]));
 
-/** P팀 확인이 남은 Layer (중복 없이 표 순서) */
+// claude 수정 (2026-12-29): '정규' 표·엑셀을 J-ayer SP 순으로 보여주기 위해 추가 — 서버 응답(Layer 순)과 외부 API 순서는 그대로 둔다
+/** 매칭 행을 J-ayer SP 순으로 정렬한 새 배열. 비교 규칙은 의뢰서 작성 J-ayer 표(sortRowsBySp)와 같다. */
+export const sortMatchRows = (rows: readonly ExtraMatchRow[]): ExtraMatchRow[] =>
+  sortRowsBySp(rows.map((row, idx) => ({ ...row, sortOrder: idx })), (row) => row.sp);
+
+/** P팀 확인이 남은 Layer (중복 없이 Layer 순서) */
 export const unresolvedExtraLayers = (doc: RequestDocument): string[] =>
   Array.from(new Set((doc.extra_layer_match?.rows ?? []).filter((r) => r.status === 'need').map((r) => r.layer)));
 
