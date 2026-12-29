@@ -943,6 +943,10 @@ export interface DetailFormState {
   map_change_top: string;
   map_value_x_top: string;
   map_value_y_top: string;
+  // claude 수정 (2026-12-29): C가문 중간 지도 편차 — 도입 전 의뢰서에는 키가 없다(없으면 '변경 없음'으로 본다)
+  map_change_middle?: string;
+  map_value_x_middle?: string;
+  map_value_y_middle?: string;
   map_change_bottom: string;
   map_value_x_bottom: string;
   map_value_y_bottom: string;
