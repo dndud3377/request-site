@@ -151,6 +151,10 @@ const DETAIL_FIELDS: DetailFieldSpec[] = [
   { key: 'map_change_top', step: STEP_MAP, labelKey: 'request.map', prefixKey: 'request.prodc_top' },
   { key: 'map_value_x_top', step: STEP_MAP, labelKey: 'request.map_value_x', prefixKey: 'request.prodc_top' },
   { key: 'map_value_y_top', step: STEP_MAP, labelKey: 'request.map_value_y', prefixKey: 'request.prodc_top' },
+  // claude 수정 (2026-12-29): 중간 지도 편차 추가
+  { key: 'map_change_middle', step: STEP_MAP, labelKey: 'request.map', prefixKey: 'request.prodc_middle' },
+  { key: 'map_value_x_middle', step: STEP_MAP, labelKey: 'request.map_value_x', prefixKey: 'request.prodc_middle' },
+  { key: 'map_value_y_middle', step: STEP_MAP, labelKey: 'request.map_value_y', prefixKey: 'request.prodc_middle' },
   { key: 'map_change_bottom', step: STEP_MAP, labelKey: 'request.map', prefixKey: 'request.prodc_bottom' },
   { key: 'map_value_x_bottom', step: STEP_MAP, labelKey: 'request.map_value_x', prefixKey: 'request.prodc_bottom' },
   { key: 'map_value_y_bottom', step: STEP_MAP, labelKey: 'request.map_value_y', prefixKey: 'request.prodc_bottom' },
