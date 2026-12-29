@@ -737,10 +737,12 @@ class RequestDocument(models.Model):
     # StepMap(2단계)이 소유한 모든 DetailFormState 필드 — 프론트 `RequestPage/constants.ts` 의
     # mapInfoDefaults() 와 반드시 같은 키 목록이어야 한다(2026-09, MAP 정보 잠금 판정에 재사용).
     # claude 수정 (2026-11-10): '숫자 확인 필수'(num_check·num_check_value·num_check_images) 추가 — MAP 정보 잠금·O 재합의 생략 비교에 포함
+    # claude 수정 (2026-12-29): C가문 중간 지도 편차 3개 추가 — 도입 전 의뢰서는 키가 없고 화면도 채워 보내지 않으므로 보정이 필요 없다
     MAP_INFO_FIELDS = (
         'source_line', 'source_partid', 'map_type', 'map_change',
         'map_value_x', 'map_value_y', 'map_reason', 'map_change_reason',
         'map_change_top', 'map_value_x_top', 'map_value_y_top',
+        'map_change_middle', 'map_value_x_middle', 'map_value_y_middle',
         'map_change_bottom', 'map_value_x_bottom', 'map_value_y_bottom',
         'ea_change', 'ea_value', 'only_prodc', 'py_apply',
         'prodc_scope', 'prodc_top_line', 'prodc_top_process', 'prodc_top_product',
