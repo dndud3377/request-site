@@ -5,7 +5,7 @@ import AutocompleteInput from '../../../components/AutocompleteInput';
 import RichTextEditor from '../../../components/RichTextEditor';
 import { DetailFormState, GuideFeatureKey, MapInfo, NumCheckConfig } from '../../../types';
 import {
-  CRegion, ProdcScope, PRODC_SCOPE_OPTIONS, MAP_TYPE_DELETE_REQ, MAP_TYPE_EXISTING, isMapRegisteredType,
+  CRegion, C_REGIONS, MAP_NO_CHANGE, PRODC_MIDDLE_USED, ProdcScope, PRODC_SCOPE_OPTIONS, MAP_TYPE_DELETE_REQ, MAP_TYPE_EXISTING, isMapRegisteredType,
   EA_NO_CHANGE, EA_HAS_CHANGE, eaDefaultValue, INITIAL_DETAIL, isMapOptionLockedWhenRegistered,
   NUM_CHECK_NONE, NUM_CHECK_APPLIES, NUM_CHECK_PP_KEYWORD, NUM_CHECK_OVER, NUM_CHECK_UNDER, NUM_CHECK_MIN_IMAGES,
 } from '../constants';
@@ -90,10 +90,12 @@ interface StepMapProps {
   /** ONLY 스코프에서 쓰지 않는 리전인가(필수 표기 제거용) */
   prodcRegionOff: (region: CRegion) => boolean;
   /** 리전 지도편차가 '변경 있음'으로 살아있는가 */
-  regionHasMapChange: (region: 'top' | 'bottom') => boolean;
+  regionHasMapChange: (region: CRegion) => boolean;
   anyRegionMapChange: boolean;
   handleProdcScopeSelect: (scope: ProdcScope) => void;
-  handleRegionMapChangeChange: (region: 'top' | 'bottom', value: string) => void;
+  handleRegionMapChangeChange: (region: CRegion, value: string) => void;
+  /** 중간 사용 여부 선택 — 중간 지도 편차 값도 함께 바꾼다 */
+  handleProdcMiddleUseChange: (e: React.ChangeEvent<HTMLSelectElement>) => void;
   finalGds: string;
   setFinalGds: React.Dispatch<React.SetStateAction<string>>;
   isProdc: boolean;
@@ -163,6 +165,7 @@ const StepMap: React.FC<StepMapProps> = ({
   anyRegionMapChange,
   handleProdcScopeSelect,
   handleRegionMapChangeChange,
+  handleProdcMiddleUseChange,
   finalGds,
   setFinalGds,
   isProdc,
@@ -534,7 +537,7 @@ const StepMap: React.FC<StepMapProps> = ({
                 </span>
               )}
               <ProdcRow region="top"    detail={detail} onChange={handleDetailChange} onSetValue={handleDetailSet} onLineChange={handleProdcLineChange} lineOptions={lineOptions} processOptions={topProcessOptions}    productOptions={topProductOptions}    onProcessChange={handleProdcProcessChange} errors={errors} disabled={prodcLocked('top')} />
-              <ProdcRow region="middle" detail={detail} onChange={handleDetailChange} onSetValue={handleDetailSet} onLineChange={handleProdcLineChange} lineOptions={lineOptions} processOptions={middleProcessOptions} productOptions={middleProductOptions}  onProcessChange={handleProdcProcessChange} errors={errors} disabled={prodcLocked('middle')} />
+              <ProdcRow region="middle" detail={detail} onChange={handleProdcMiddleUseChange} onSetValue={handleDetailSet} onLineChange={handleProdcLineChange} lineOptions={lineOptions} processOptions={middleProcessOptions} productOptions={middleProductOptions}  onProcessChange={handleProdcProcessChange} errors={errors} disabled={prodcLocked('middle')} />
               <ProdcRow region="bottom" detail={detail} onChange={handleDetailChange} onSetValue={handleDetailSet} onLineChange={handleProdcLineChange} lineOptions={lineOptions} processOptions={bottomProcessOptions} productOptions={bottomProductOptions}  onProcessChange={handleProdcProcessChange} errors={errors} disabled={prodcLocked('bottom')} />
             </div>
           )}
@@ -544,10 +547,12 @@ const StepMap: React.FC<StepMapProps> = ({
         {isProdc ? (
           <div className="full-width" data-tour="map-deviation" style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
             <label className="form-label">{t('request.map')}<GuideBadge fk="step2_map_deviation" tk={t('guide.feat.step2_map_deviation' as never)} /></label>
-            {(['top', 'bottom'] as const).map((region) => {
+            {/* claude 수정 (2026-12-29): '중간' 추가 — 중간 사용 여부가 '사용'일 때만 열린다. 도입 전 의뢰서는 키가 없어 '변경 없음'으로 보인다 */}
+            {C_REGIONS.map((region) => {
               // 리전 지도편차는 '변경 없음/있음'을 개별 선택한다(고정값이 아니다).
               // X/Y 는 그 리전이 살아있고 '변경 있음'일 때만 입력·필수.
-              const selectLocked = prodcLocked(region);
+              const selectLocked = prodcLocked(region)
+                || (region === 'middle' && detail.prodc_middle_use !== PRODC_MIDDLE_USED);
               const valueLocked = selectLocked || !regionHasMapChange(region);
               const required = regionHasMapChange(region);
               return (
@@ -557,7 +562,7 @@ const StepMap: React.FC<StepMapProps> = ({
                     <select
                       className="form-control"
                       name={`map_change_${region}`}
-                      value={detail[`map_change_${region}`]}
+                      value={detail[`map_change_${region}`] ?? MAP_NO_CHANGE}
                       onChange={(e) => handleRegionMapChangeChange(region, e.target.value)}
                       disabled={selectLocked}
                     >
@@ -570,7 +575,7 @@ const StepMap: React.FC<StepMapProps> = ({
                     <input
                       className={`form-control${errors[`map_value_x_${region}`] ? ' error' : ''}`}
                       name={`map_value_x_${region}`}
-                      value={detail[`map_value_x_${region}` as keyof DetailFormState] as string}
+                      value={detail[`map_value_x_${region}`] ?? ''}
                       onChange={(e) => handleDetailSet(`map_value_x_${region}`, sanitizeSignedDecimal(e.target.value))}
                       inputMode="decimal"
                       disabled={valueLocked}
@@ -582,7 +587,7 @@ const StepMap: React.FC<StepMapProps> = ({
                     <input
                       className={`form-control${errors[`map_value_y_${region}`] ? ' error' : ''}`}
                       name={`map_value_y_${region}`}
-                      value={detail[`map_value_y_${region}` as keyof DetailFormState] as string}
+                      value={detail[`map_value_y_${region}`] ?? ''}
                       onChange={(e) => handleDetailSet(`map_value_y_${region}`, sanitizeSignedDecimal(e.target.value))}
                       inputMode="decimal"
                       disabled={valueLocked}
