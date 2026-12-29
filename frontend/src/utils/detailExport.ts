@@ -8,7 +8,7 @@ import { richNoteToText } from './richNote';
 import { EXTRA_MATCH_STATUS_KEYS, extrasByKey, sortMatchRows } from './extraMatch';
 import {
   VALIDATION_CELL_COLOR, EA_HAS_CHANGE, isMapDeleteEditType, ADI_CD_STEP_ID_LABEL, ADI_CD_STEP_DESC_LABEL, isRowInactive,
-  isLockedMapDefault, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
+  isLockedMapDefault, hasMiddleMapValue, isLockedEaDefault, isLockedMshotDefault, isLockedProdcDetailDefault, isMapOptionLockedWhenRegistered,
   NUM_CHECK_APPLIES, VS_TARGET, VS_NONTARGET, VS_NA,
 } from '../pages/RequestPage/constants';
 import {
@@ -301,15 +301,17 @@ function buildPurposeValue(d: Partial<DetailFormState>): string {
 /** 지도 편차 — C가문(상/하판 리전별)인지 여부를 스냅샷 자체의 only_prodc 로 판별한다. */
 function buildMapValue(d: Partial<DetailFormState>, t: TFunction): string {
   if (d.only_prodc === PRODC_YES) {
-    const regionLine = (region: 'top' | 'bottom'): string => {
-      const label = t(region === 'top' ? 'request.prodc_top' : 'request.prodc_bottom');
+    // claude 수정 (2026-12-29): 중간 추가 — 중간을 쓰지 않거나 도입 전 의뢰서면 중간 줄을 넣지 않는다
+    const regionLine = (region: 'top' | 'middle' | 'bottom'): string => {
+      const label = t(`request.prodc_${region}`);
       if (d[`map_change_${region}`] === MAP_NO_CHANGE) return `[${label}] ${t('request.map_no_change')}`;
       const x = d[`map_value_x_${region}`];
       const y = d[`map_value_y_${region}`];
       return `[${label}] X: ${x ? `${x}um` : '-'} / Y: ${y ? `${y}um` : '-'}`;
     };
     const reasonPart = d.map_reason ? t('request.reason_suffix', { reason: d.map_reason }) : '';
-    return `${regionLine('top')}\n${regionLine('bottom')}${reasonPart}`;
+    const middleLine = hasMiddleMapValue(d) ? `${regionLine('middle')}\n` : '';
+    return `${regionLine('top')}\n${middleLine}${regionLine('bottom')}${reasonPart}`;
   }
   if (!d.map_change) return '';
   return t('request.change_prefix', { value: d.map_change })
