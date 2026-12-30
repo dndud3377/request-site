@@ -8,9 +8,12 @@ claude 수정 (2026-12-28): 신설 — 다른 시스템이 XXXXXX 중 실제로 
 - 같은 Layer 에 서로 1개씩이면 자동 매칭, 한쪽이라도 여러 개면 P팀이 고른다. XXXXXX 1개는 J-ayer 1개에만 쓴다.
 - 저장(RequestDocument.extra_layer_match):
   `{"choices": {Layer: {"jayer": [행 key], "extra": [행 key], "picks": {J 행 key: XXXXXX 행 key | ""}}},
-    "confirmed": {"round", "at", "keywords", "pairs": [{"jayer": 행, "extra": 행 | null, "source": "P"|"auto"}]}}`
+    "confirmed": {"round", "at", "keywords", "pairs": [{"jayer": 행, "extra": 행 | null, "source": "P"|"auto"}],
+                  "baseline": [pairs 와 같은 형식], "last_change": {"by", "at"}}}`
   - choices: P팀이 고른 값. 재상신해도 남고, 그 Layer 의 행 구성(SP·SD·Layer·PP)이 달라지면 쓰지 않는다(다시 확인).
   - confirmed: P 단계가 끝난 시점의 결과. 새 회차를 상신하면 지운다(`clear_confirmation`).
+  - confirmed.baseline: P 합의 당시 pairs. 확정 뒤 처음 고칠 때 남긴다(없으면 pairs 가 곧 당시 값).
+  - confirmed.last_change: 확정 뒤 매칭이 마지막으로 바뀐 때와 바꾼 사람(`record_change`).
 - 행 key 는 내용(Layer·SP·SD·PP)으로 만든다 — J-ayer 행 id 는 재상신 때 새로 붙을 수 있어 쓰지 않는다. Update 날짜는 넣지 않는다.
 - J-ayer 정보는 읽기만 하고 바꾸지 않는다. 상세는 docs/APPROVAL.md "XXXXXX '정규' 매칭".
 """
@@ -243,7 +246,10 @@ def save_picks(document, picks):
         extras = {x['key']: x for x in result['extras']}
         kept = [p for p in confirmed['pairs'] if p['jayer']['key'] not in picks]
         changed = [_pair(rows[key], extras.get(pick), SOURCE_P) for key, pick in picks.items()]
-        updated['confirmed'] = {**confirmed, 'pairs': kept + changed}
+        # claude 수정 (2026-12-30): P 합의 당시 값과 비교해 보여주려고 처음 고칠 때 원래 결과를 남긴다
+        updated['confirmed'] = {
+            **confirmed, 'baseline': confirmed.get('baseline', confirmed['pairs']), 'pairs': kept + changed,
+        }
     document.extra_layer_match = updated
     document.save(update_fields=['extra_layer_match'])
     return None
@@ -283,11 +289,68 @@ def clear_confirmation(document):
     document.extra_layer_match = {k: v for k, v in _stored(document).items() if k != 'confirmed'}
 
 
+# claude 수정 (2026-12-30): P 합의 뒤 바뀐 매칭을 상세 모달에 표시하기 위해 추가 — 변경 시점 기록(record_change)과 당시 값 비교
+def current_matches(document):
+    """확정된 문서의 지금 매칭 {J 행 key: (고른 XXXXXX key, 확인 필요 여부)}. 확정 전이면 None."""
+    if not active_confirmation(document):
+        return None
+    return {r['key']: (r['pick'], r['status'] == STATUS_NEED)
+            for r in evaluate(document)['rows'] if r['pick'] or r['status'] == STATUS_NEED}
+
+
+def record_change(document, before, user):
+    """확정 뒤 매칭이 바뀌었으면 바꾼 사람과 때를 남긴다. before = 바꾸기 전 `current_matches`."""
+    if before is None or current_matches(document) in (None, before):
+        return
+    data = _stored(document)
+    by = getattr(user, 'username', '') or getattr(user, 'loginid', '')
+    document.extra_layer_match = {
+        **data,
+        'confirmed': {**data['confirmed'], 'last_change': {'by': by, 'at': timezone.now().isoformat()}},
+    }
+    document.save(update_fields=['extra_layer_match'])
+
+
+def _shown(row):
+    return row['layer'], row['sp'], row['sd']
+
+
+def _changes_after_confirm(rows, confirmed):
+    """P 합의 당시와 달라진 매칭. 없으면 None.
+
+    반환 `{'count', 'by', 'at', 'rows': {J 행 key: 당시 pair | None}, 'removed': [당시 pair]}`.
+    - rows 의 None 은 당시에 없던 행이다. J-ayer 내용이 바뀌어 key 가 달라진 행은 SP 로 당시 행을 찾는다.
+    - removed: 당시 짝이 있었는데 매칭 대상에서 빠진 행(ST 'X'·행 삭제·SD 키워드 없음).
+    """
+    baseline = {p['jayer']['key']: p for p in confirmed.get('baseline', confirmed['pairs'])}
+    row_keys = {r['key'] for r in rows}
+    left = [p for key, p in baseline.items() if key not in row_keys]
+    changed = {}
+    for row in rows:
+        before = baseline.get(row['key'])
+        if before is None:
+            before = next((p for p in left if p['jayer']['sp'] == row['sp']), None)
+            if before:
+                left.remove(before)
+        extra = before['extra'] if before else None
+        if (row['status'] == STATUS_NEED or row['pick'] != (extra['key'] if extra else NO_MATCH)
+                or (extra and _shown(before['jayer']) != _shown(row))):
+            changed[row['key']] = before
+    removed = [p for p in left if p['extra']]
+    if not changed and not removed:
+        return None
+    last = confirmed.get('last_change') or {}
+    return {'count': len(changed) + len(removed), 'by': last.get('by', ''), 'at': last.get('at'),
+            'rows': changed, 'removed': removed}
+
+
 def detail_payload(document, user):
     """상세 응답용 — 화면이 그대로 그리는 매칭 결과."""
     confirmed = active_confirmation(document)
+    result = evaluate(document)
     return {
-        **evaluate(document),
+        **result,
+        'changes': _changes_after_confirm(result['rows'], confirmed) if confirmed else None,
         'confirmed': bool(confirmed),
         'can_edit': bool(user) and can_edit(user, document),
     }
