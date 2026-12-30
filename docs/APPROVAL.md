@@ -3580,13 +3580,34 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
 - **기능 배포 전(또는 키워드를 켜기 전)에 P 최종 합의가 끝난 문서**는 확정 기록이 없어 외부 API 에 `confirmed: false` 로 나간다.
   진행 중 문서는 MASTER 가 '정규' 탭에서 저장하면(남은 확인이 없을 때) 그때 확정된다.
 
+### P 합의 뒤 변경 표시 (2026-12-30)
+의도(사용자): P 합의가 끝난 뒤 정규 매칭이 바뀌면 J·O 등이 상세 모달에서 바로 알아볼 수 있게 한다. **화면 표시만** 한다 —
+메일·엑셀·외부 API·J/O 합의 상태는 바꾸지 않는다(알림 방법은 사용자가 따로 정한다).
+
+| 위치 | 표시 |
+|---|---|
+| 상세 모달 탭 위(어느 탭에서나, 모든 사용자) | 파란 띠 'P 합의 후 정규 매칭 변경 N건 · 최근 변경: 이름 · 일시' + `변경 내용 보기`('정규' 탭으로 이동) |
+| `XXXXXX` 탭 이름 | 파란 점 |
+| '정규' 표 | 바뀐 행을 **SP 순 제자리에서** J/O/뼈찜 표와 같은 방식(빨간 테두리·연한 빨간 배경·맨 앞 `이력 확인`)으로 표시. 값은 현재 값만 보인다. 맨 앞 칸은 바뀐 행이 있을 때만 생긴다 |
+| `이력 확인` | J/O/뼈찜과 같은 창(`RowDiffModal`) — `변경 전` = P 합의 당시, `변경 후` = 현재 |
+
+- **비교 기준은 P 합의 당시 값**이다. 여러 번 바뀌어도 당시와 현재만 비교하고, 원래 값으로 되돌리면 표시가 모두 사라진다.
+- 바뀐 것으로 보는 경우: 고른 XXXXXX 가 다름('대상 없음' 포함) / 짝의 J-ayer Layer·SP·SD 가 다름 / J-ayer 내용이 바뀌거나 새로 생겨 `P 확인 필요`가 됨 /
+  당시 짝이 있던 J-ayer 행이 대상에서 빠짐(ST 'X' 등). 빠진 행은 서버 `rows` 에 없지만 화면이 제자리에 상태 `제외됨` 으로 남긴다.
+  매칭과 무관한 J-ayer 수정(ITEM ID 등)과 '대상 없음'이던 행이 빠진 것은 표시하지 않는다.
+- 최근 변경자·일시를 남기는 경로: MASTER 의 '정규' 탭 저장, 의뢰서 수정 저장(MASTER `수정 (결재 유지)`·작성자의 중단 중 수정),
+  J-layer 공유 필터 저장(J 합의 전 문서의 행을 'X' 로 바꾼다).
+- 새 회차를 상신하면 확정과 함께 지워진다. 이력 조회 화면에도 똑같이 나온다.
+- 이 기능 배포 전에 '정규' 탭에서 고친 것은 당시 값이 없어 표시할 수 없다. 배포 전 J-ayer 수정으로 바뀐 것은 표시되지만 변경자·일시가 없다.
+
 ### 코드
 | 위치 | 역할 |
 |---|---|
-| `backend/api/extra_match.py` | 매칭 판정·저장·확정·응답 형식 전부 |
-| `RequestDocument.extra_layer_match`(마이그레이션 `0075_requestdocument_extra_layer_match`, JSON, null 허용) | P팀 선택값(`choices`) + 확정 결과(`confirmed`) |
+| `backend/api/extra_match.py` | 매칭 판정·저장·확정·응답 형식 전부. P 합의 뒤 변경은 `record_change`(기록)·`_changes_after_confirm`(비교, 상세 응답 `extra_layer_match.changes`) |
+| `RequestDocument.extra_layer_match`(마이그레이션 `0075_requestdocument_extra_layer_match`, JSON, null 허용) | P팀 선택값(`choices`) + 확정 결과(`confirmed`, 그 안에 P 합의 당시 값 `baseline`·마지막 변경 `last_change`) |
 | `views.update_extra_match` / `views.approve_step` | 저장 API / 차단·확정 |
 | `components/ExtraMatchPanel.tsx`, `utils/extraMatch.ts` | '정규' 표 / 화면·엑셀 공용 규칙 |
+| `components/RowDiffModal.tsx` | 변경 행 표시·`이력 확인` 창 — J/O/XXXXXX/뼈찜/'정규' 표 공용 |
 | `utils/detailExport.ts` `addExtraMatchSheet` | XXXXXX export·전체 export 의 'XXXXXX' 시트 바로 뒤 '정규' 시트(기능이 켜져 있을 때만) |
 
 가이드 기능 키는 추가하지 않았다(사용자 결정). 테스트: `api.tests.ExtraMatchTest`, `PagedDetailView.extraMatch.test.tsx`, `ApprovalPage.extraMatch.test.tsx`.
@@ -3601,6 +3622,11 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
 4. (지정된 검토자) '정규'에서 값을 고르고 저장 전 [합의] → '저장하지 않은 매칭' 안내 → [저장] → [합의] 성공이면 정상.
 5. (P 최종 합의 뒤 TE_P) 드롭다운이 없고 '고칠 수 없습니다'가 보이면 정상. MASTER 는 드롭다운이 보인다.
 6. 반려 → 한 Layer 의 J-ayer PP 만 바꿔 재상신 → 3구역 도달: 그 Layer 만 `P 확인 필요`·`내용 변경`이고 나머지는 `P 확정`이면 정상.
+7. (P 최종 합의 뒤 MASTER) '정규'에서 한 행을 다른 XXXXXX 로 바꾸고 [저장]: 파란 띠와 `XXXXXX` 탭 점이 생기고, 그 행이 제자리에서 빨갛게 표시되면 정상.
+   행이 위로 올라가거나 이전 값이 표에 보이면 실패. `이력 확인`은 `변경 전`(P 합의 당시)·`변경 후` 두 줄.
+8. (TE_J) 같은 의뢰서를 열면 '의뢰 상세' 탭에서도 파란 띠가 보이고, `변경 내용 보기`가 '정규' 탭을 열면 정상.
+9. (MASTER) 원래 값으로 되돌려 저장: 띠·점·빨간 표시가 모두 사라지면 정상.
+10. (MASTER) `수정 (결재 유지)`에서 짝이 있는 J-ayer 의 ST 를 X 로 저장: 그 행이 `제외됨`으로 빨갛게 남고 J·O 합의 상태가 그대로면 정상.
 
 ---
 
