@@ -1,7 +1,8 @@
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
-    RequestDocumentViewSet, ExternalRequestDocumentViewSet, RejectionSnapshotViewSet, WithdrawSnapshotViewSet,
+    RequestDocumentViewSet, ExternalRequestDocumentViewSet, ExternalExtraMatchListView,
+    RejectionSnapshotViewSet, WithdrawSnapshotViewSet,
     VOCViewSet, LineViewSet, LayerFilterSetViewSet, AdminNoticeViewSet, VocHistoryViewSet,
     UserViewSet, GuideViewSet, UserGroupViewSet, AddressBookViewSet,
     ProcessDesignRuleOverrideViewSet, DocumentDesignRuleOverrideViewSet, PersonalMarkCategoryViewSet,
@@ -47,6 +48,8 @@ external_router.register(r'documents', ExternalRequestDocumentViewSet, basename=
 urlpatterns = [
     path('', include(router.urls)),
     path('external/v1/', include(external_router.urls)),
+    # claude 수정 (2026-12-30): '정규' 매칭 전용 외부 조회 — 위 고정 키가 아니라 loginid 별 토큰으로만 열린다
+    path('external/v1/extra-matches/', ExternalExtraMatchListView.as_view()),
     path('health/', health_check),
     path('upload-image/', upload_image),
     path('upload-video/', upload_video),
