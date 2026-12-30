@@ -48,7 +48,7 @@ external_router.register(r'documents', ExternalRequestDocumentViewSet, basename=
 urlpatterns = [
     path('', include(router.urls)),
     path('external/v1/', include(external_router.urls)),
-    # claude 수정 (2026-12-30): '정규' 매칭 전용 외부 조회 — 의뢰서 전체 API 와 다른 키로 열린다
+    # claude 수정 (2026-12-30): '정규' 매칭 전용 외부 조회 — 키에 extra-matches 가 허용된 사람만 열 수 있다
     path('external/v1/extra-matches/', ExternalExtraMatchListView.as_view()),
     path('health/', health_check),
     path('upload-image/', upload_image),
