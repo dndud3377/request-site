@@ -57,7 +57,9 @@ from . import withdraw_snapshots
 from . import layer_drift
 from . import applied_map_option  # claude 수정 (2026-12-07): 공정 탭 '적용된 Map Option' 기록(_advance_to_parallel)
 from . import extra_match  # claude 수정 (2026-12-28): XXXXXX '정규' 매칭(approve_step·update_extra_match)
-from .authentication import ExternalApiKeyAuthentication, ExternalMatchKeyAuthentication, external_api_keys
+from .authentication import (
+    ExternalApiKeyAuthentication, ExternalDocumentsAuthentication, ExternalExtraMatchesAuthentication, external_api_keys,
+)
 from .serializers import (
     RequestDocumentSerializer, RequestDocumentListSerializer, ExternalRequestDocumentSerializer,
     DocumentReviewItemSerializer,
@@ -146,7 +148,7 @@ class IsAuthenticatedOrMasterDelete(BasePermission):
 
 
 class HasExternalApiKey(BasePermission):
-    """ExternalApiKeyAuthentication 이 X-API-Key 검증에 성공했을 때만 허용.
+    """외부 API 인증(ExternalApiKeyAuthentication 의 API 별 하위 클래스)이 성공했을 때만 허용.
 
     로그인 계정 인증이 아니므로 request.user.is_authenticated 를 보지 않고,
     request.successful_authenticator 가 ExternalApiKeyAuthentication 인지로 판단한다.
@@ -154,14 +156,6 @@ class HasExternalApiKey(BasePermission):
 
     def has_permission(self, request, view):
         return isinstance(request.successful_authenticator, ExternalApiKeyAuthentication)
-
-
-# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API — loginid 별 키 검증을 통과한 요청만 허용
-class HasExternalMatchKey(BasePermission):
-    """ExternalMatchKeyAuthentication 이 loginid·API Key 검증에 성공했을 때만 허용."""
-
-    def has_permission(self, request, view):
-        return isinstance(request.successful_authenticator, ExternalMatchKeyAuthentication)
 
 
 class GuideWritePermission(BasePermission):
@@ -4845,7 +4839,7 @@ class ExternalRequestDocumentViewSet(viewsets.ReadOnlyModelViewSet):
     """
     queryset = RequestDocument.objects.select_related('requester', 'designated_pl').all()
     serializer_class = ExternalRequestDocumentSerializer
-    authentication_classes = [ExternalApiKeyAuthentication]
+    authentication_classes = [ExternalDocumentsAuthentication]
     permission_classes = [HasExternalApiKey]
     pagination_class = None
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
@@ -4909,14 +4903,14 @@ class ExternalRequestDocumentViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(serializer.data)
 
 
-# claude 수정 (2026-12-30): '정규' 매칭만 외부로 보내는 API 추가 — 키를 받은 loginid 만, 의뢰 상세·이메일 없이 조회한다
+# claude 수정 (2026-12-30): '정규' 매칭만 외부로 보내는 API 추가 — 이 API 의 키에 등록된 loginid 만, 의뢰 상세·이메일 없이 조회한다
 class ExternalExtraMatchListView(APIView):
     """GET /api/external/v1/extra-matches/ — 결재 현황에 있는 의뢰서의 '정규' 탭 정보 전체(읽기 전용).
 
     임시저장과 결재 완료 문서는 보내지 않는다(사용자 결정). 응답 형식은 docs/EXTERNAL_API.md §6.
     """
-    authentication_classes = [ExternalMatchKeyAuthentication]
-    permission_classes = [HasExternalMatchKey]
+    authentication_classes = [ExternalExtraMatchesAuthentication]
+    permission_classes = [HasExternalApiKey]
 
     EXCLUDED_STATUSES = ('draft', 'approved')
 
@@ -5687,8 +5681,8 @@ def _popybara_secret_values():
     raw = [getattr(settings, name, '') for name in POPYBARA_SECRET_SETTING_NAMES]
     raw.append(settings.DATABASES.get('default', {}).get('PASSWORD', ''))
     # claude 수정 (2026-12-30): EXTERNAL_API_KEY 에 키가 여러 개 들어가므로 문장 전체가 아니라 키마다 대조한다
-    full_key, match_keys = external_api_keys()
-    raw.extend([full_key, *match_keys.values()])
+    legacy_key, api_keys = external_api_keys()
+    raw.extend([legacy_key, *(key for key, _ in api_keys.values())])
     raw.extend(os.environ.get(name, '') for name in POPYBARA_SECRET_ENV_NAMES)
     values = {_popybara_compact(str(v or '')) for v in raw}
     return [v for v in values if len(v) >= POPYBARA_SECRET_MIN_LENGTH]
