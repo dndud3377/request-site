@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ExtraLayerMatch, ExtraMatchExtraRow, ExtraMatchRow } from '../types';
+import RowDiffModal, { changedRowStyle, DiffField, histBtnStyle } from './RowDiffModal';
 import { EXTRA_MATCH_NONE, EXTRA_MATCH_STATUS_KEYS, effectivePick, ExtraMatchDraft, extrasByKey, sortMatchRows } from '../utils/extraMatch';
 
 /** '정규' 탭 수정용 props — 호출부(ApprovalPage)가 저장 전 선택값을 들고 있다(탭을 옮겨도 남는다). */
@@ -24,6 +25,10 @@ const UNSET_OPTION_VALUE = '';
 const EMPTY_CELL = '-';
 const NO_DRAFT: ExtraMatchDraft = {};
 
+// claude 수정 (2026-12-30): P 합의 뒤 바뀐 행을 J/O/뼈찜 표와 같은 빨간 표시 + '이력 확인'(변경 전/후)으로 보여준다(사용자 요청)
+/** 화면에 그리는 행. removed = P 합의 뒤 매칭 대상에서 빠져 서버 rows 에는 없지만 제자리에 남겨 보여주는 행 */
+type DisplayRow = ExtraMatchRow & { removed?: boolean };
+
 const pairName = (x: ExtraMatchExtraRow): string => `${x.sp} · ${x.sd}`;
 
 // claude 수정 (2026-12-29): 선택이 필요한 행만 위 표로 모으고, 드롭다운을 SP·SD 두 칸 폭으로 넓히고, J-ayer SP 순으로 정렬했다(사용자 요청)
@@ -36,7 +41,12 @@ const ExtraMatchPanel: React.FC<ExtraMatchPanelProps> = ({ match, edit }) => {
   const editable = !!edit?.canEdit;
   const draft = edit?.draft ?? NO_DRAFT;
   const extras = extrasByKey(match);
-  const rows = sortMatchRows(match.rows);
+  const [historyKey, setHistoryKey] = useState<string | null>(null);
+  const changes = match.changes ?? undefined;
+  const removedRows: DisplayRow[] = (changes?.removed ?? []).map(({ jayer }) => ({
+    ...jayer, options: [], pick: EXTRA_MATCH_NONE, status: 'none', changed: false, removed: true,
+  }));
+  const rows = sortMatchRows<DisplayRow>([...match.rows, ...removedRows]);
   const needRows = rows.filter((r) => r.status === 'need');
   const restRows = rows.filter((r) => r.status !== 'need');
   const needCount = needRows.length;
@@ -86,18 +96,57 @@ const ExtraMatchPanel: React.FC<ExtraMatchPanelProps> = ({ match, edit }) => {
     );
   };
 
-  const renderExtraSp = (row: ExtraMatchRow) => {
+  const isChangedRow = (row: DisplayRow): boolean => !!changes && (!!row.removed || row.key in changes.rows);
+
+  const historyFields: DiffField[] = [
+    { key: 'layer', label: t('request.col_layer') },
+    { key: 'sp', label: t('request.extra_match_col_jayer_sp') },
+    { key: 'sd', label: t('request.extra_match_col_jayer_sd') },
+    { key: 'extraSp', label: t('request.extra_match_col_extra_sp') },
+    { key: 'extraSd', label: t('request.extra_match_col_extra_sd') },
+  ];
+  /** 이력 창 한 줄. 짝이 없으면 그 이유(대상 없음·P 확인 필요·제외됨)를 SP 칸에 적는다. */
+  const historyRow = (jayer: ExtraMatchExtraRow, extra: ExtraMatchExtraRow | null | undefined, other: ExtraMatchExtraRow | null | undefined, emptyLabel: string) => {
+    // SP·SD 가 같고 PP 만 다른 XXXXXX 로 바뀌면 PP 까지 적어 구분한다(드롭다운과 같은 방식)
+    const needsPp = !!extra && !!other && extra.key !== other.key && pairName(extra) === pairName(other);
+    return {
+      layer: jayer.layer, sp: jayer.sp, sd: jayer.sd,
+      extraSp: extra ? extra.sp : emptyLabel,
+      extraSd: extra ? `${extra.sd}${needsPp ? ` · ${extra.pp}` : ''}` : EMPTY_CELL,
+    };
+  };
+
+  const renderHistory = () => {
+    const row = rows.find((r) => r.key === historyKey);
+    if (!changes || !row) return null;
+    const before = row.removed ? changes.removed.find((p) => p.jayer.key === row.key) : changes.rows[row.key];
+    const after = extras.get(row.pick);
+    const afterEmpty = row.removed ? t('request.extra_match_removed') : t(EXTRA_MATCH_STATUS_KEYS[row.status]);
+    return (
+      <RowDiffModal
+        title={t('request.extra_match_history')}
+        fields={historyFields}
+        prevRow={before ? historyRow(before.jayer, before.extra, after, t('request.extra_match_status_none')) : null}
+        curRow={historyRow(row, after, before?.extra, afterEmpty)}
+        onClose={() => setHistoryKey(null)}
+      />
+    );
+  };
+
+  const renderExtraSp = (row: DisplayRow) => {
+    if (row.removed) return EMPTY_CELL;
     if (row.options.length === 0) return t('request.extra_match_status_none');
     if (editable) return renderSelect(row);
     if (row.status === 'none') return t('request.extra_match_status_none');
     return extras.get(row.pick)?.sp ?? EMPTY_CELL;
   };
 
-  const renderTable = (tableRows: ExtraMatchRow[]) => (
+  const renderTable = (tableRows: DisplayRow[]) => (
     <div style={{ overflowX: 'auto' }}>
-      <table className="table table-compact extra-match-table">
+      <table className={`table table-compact extra-match-table${changes ? ' with-history' : ''}`}>
         <thead>
           <tr>
+            {changes && <th className="extra-match-col-history"></th>}
             <th className="extra-match-col-layer">{t('request.col_layer')}</th>
             <th className="extra-match-col-jayer-sp">{t('request.extra_match_col_jayer_sp')}</th>
             <th className="extra-match-col-jayer-sd">{t('request.extra_match_col_jayer_sd')}</th>
@@ -114,14 +163,25 @@ const ExtraMatchPanel: React.FC<ExtraMatchPanelProps> = ({ match, edit }) => {
         </thead>
         <tbody>
           {tableRows.map((row) => (
-            <tr key={row.key} className={row.status === 'need' ? 'extra-match-need-row' : undefined}>
+            <tr
+              key={row.key}
+              className={row.status === 'need' ? 'extra-match-need-row' : undefined}
+              style={isChangedRow(row) ? changedRowStyle : undefined}
+            >
+              {changes && (
+                <td>
+                  {isChangedRow(row) && (
+                    <button type="button" style={histBtnStyle} onClick={() => setHistoryKey(row.key)}>{t('request.history_check_btn')}</button>
+                  )}
+                </td>
+              )}
               <td>{row.layer}</td>
               <td>{row.sp}</td>
               <td>{row.sd}</td>
               <td>{renderExtraSp(row)}</td>
               {!editable && <td>{extras.get(row.pick)?.sd ?? EMPTY_CELL}</td>}
               <td>
-                <span className={`extra-match-badge ${row.status}`}>{t(EXTRA_MATCH_STATUS_KEYS[row.status])}</span>
+                <span className={`extra-match-badge ${row.status}`}>{t(row.removed ? 'request.extra_match_removed' : EXTRA_MATCH_STATUS_KEYS[row.status])}</span>
                 {row.changed && <span className="extra-match-changed">{t('request.extra_match_changed')}</span>}
               </td>
             </tr>
@@ -133,6 +193,7 @@ const ExtraMatchPanel: React.FC<ExtraMatchPanelProps> = ({ match, edit }) => {
 
   return (
     <div>
+      {renderHistory()}
       <div className="extra-match-bar">
         <span>
           {t('request.extra_match_need_label')}{' '}
@@ -140,6 +201,7 @@ const ExtraMatchPanel: React.FC<ExtraMatchPanelProps> = ({ match, edit }) => {
             {t('request.extra_match_need_count', { count: needCount })}
           </strong>{' '}
           <span className="extra-match-muted">{t('request.extra_match_total', { count: match.rows.length })}</span>
+          {changes && <>{' '}<strong className="extra-match-count-changed">{t('request.extra_match_change_count', { count: changes.count })}</strong></>}
         </span>
         <span className="extra-match-actions">
           {edit && editable ? (
@@ -162,7 +224,7 @@ const ExtraMatchPanel: React.FC<ExtraMatchPanelProps> = ({ match, edit }) => {
       <p className="extra-match-rule">
         <strong>{t('request.extra_match_rule_title')}</strong> · {t('request.extra_match_rule', { keywords: match.keywords.map((w) => `'${w}'`).join(', ') })}
       </p>
-      {match.rows.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="extra-match-muted">{t('request.extra_match_empty')}</p>
       ) : (
         <>
