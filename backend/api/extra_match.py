@@ -356,6 +356,12 @@ def detail_payload(document, user):
     }
 
 
+# claude 수정 (2026-12-30): '정규' 전용 외부 API 도 함께 쓰도록 external_payload 안에서 밖으로 뺐다
+def _public_row(row):
+    """외부로 내보내는 행 — 내부 key 는 뺀다."""
+    return {'sp': row['sp'], 'sd': row['sd'], 'layer': row['layer'], 'pp': row['pp']}
+
+
 def external_payload(document):
     """외부 API 응답용 — P팀 최종 합의 전에는 미확정, 뒤에는 짝이 있는 행만 내보낸다."""
     confirmed = active_confirmation(document)
@@ -363,9 +369,6 @@ def external_payload(document):
         return {'confirmed': False, 'confirmed_at': None, 'round': None, 'items': []}
     result = evaluate(document)
     extras = {x['key']: x for x in result['extras']}
-
-    def _public(row):
-        return {'sp': row['sp'], 'sd': row['sd'], 'layer': row['layer'], 'pp': row['pp']}
 
     return {
         'confirmed': True,
@@ -375,9 +378,38 @@ def external_payload(document):
             {
                 'layer': r['layer'],
                 'source': SOURCE_AUTO if r['status'] == STATUS_AUTO else SOURCE_P,
-                'extra': _public(extras[r['pick']]),
-                'jayer': _public(r),
+                'extra': _public_row(extras[r['pick']]),
+                'jayer': _public_row(r),
             }
             for r in result['rows'] if r['pick']
+        ],
+    }
+
+
+# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API(/api/external/v1/extra-matches/) — 결재 진행 중 문서의 '정규' 탭 행 전부를 보낸다
+def external_tab_payload(document):
+    """'정규' 전용 외부 API 의 의뢰서 한 건.
+
+    `external_payload` 와 달리 확정 전 문서와 짝이 없는 행도 보낸다 — 확정 여부는 `confirmed`, 행 상태는 `status` 로 구분한다.
+    """
+    confirmed = active_confirmation(document)
+    result = evaluate(document)
+    extras = {x['key']: x for x in result['extras']}
+    return {
+        'id': document.id,
+        'title': document.title,
+        'product_name': document.product_name,
+        'status': document.status,
+        'confirmed': bool(confirmed),
+        'confirmed_at': confirmed['at'] if confirmed else None,
+        'round': confirmed['round'] if confirmed else None,
+        'rows': [
+            {
+                'layer': r['layer'],
+                'status': r['status'],
+                'jayer': _public_row(r),
+                'extra': _public_row(extras[r['pick']]) if r['pick'] else None,
+            }
+            for r in result['rows']
         ],
     }

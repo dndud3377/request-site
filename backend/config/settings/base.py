@@ -284,6 +284,11 @@ if AUTH_MODE == 'dev':
 # ============================================
 EXTERNAL_API_KEY = os.environ.get('EXTERNAL_API_KEY', '')
 
+# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API(/api/external/v1/extra-matches/)의 loginid 별 토큰 — 받은 사람만 자기 토큰으로 쓰게 한다.
+# 형식 'loginid:토큰,loginid:토큰'. 해석·검증은 api/authentication.py 가 한다(잘못되거나 겹치는 항목은 경고 로그 후 무시).
+# 비우면 아무도 쓸 수 없다. 변경 후 backend 재시작 필요. 상세는 docs/EXTERNAL_API.md.
+EXTERNAL_MATCH_API_TOKENS = os.environ.get('EXTERNAL_MATCH_API_TOKENS', '')
+
 SESSION_COOKIE_HTTPONLY = True
 CSRF_USE_SESSIONS = True
 
