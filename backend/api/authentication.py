@@ -20,8 +20,8 @@ INVALID_TOKEN_MESSAGE = '유효하지 않은 토큰입니다.'
 AUTH_ERROR_MESSAGE = '인증 오류가 발생했습니다.'
 # claude 수정 (2026-12-18): refresh 토큰의 type 값 — 로그인 확인(access)에는 받지 않는다
 REFRESH_TOKEN_TYPE = 'refresh'
-# claude 수정 (2026-12-30): '정규' 매칭 외부 API 거부 문구 — loginid·토큰 중 어느 쪽이 틀렸는지 알려 주지 않는다
-EXTERNAL_MATCH_AUTH_MESSAGE = '유효하지 않은 loginid 또는 토큰입니다.'
+# claude 수정 (2026-12-30): '정규' 매칭 외부 API 거부 문구 — loginid·API Key 중 어느 쪽이 틀렸는지 알려 주지 않는다
+EXTERNAL_MATCH_AUTH_MESSAGE = '유효하지 않은 loginid 또는 API Key입니다.'
 
 
 class CookieJWTAuthentication(BaseAuthentication):
@@ -110,17 +110,57 @@ class CookieJWTAuthentication(BaseAuthentication):
         return self.keyword
 
 
+# claude 수정 (2026-12-30): EXTERNAL_API_KEY 하나에 의뢰서 전체용 키와 '정규' 전용 loginid 별 키를 함께 적을 수 있게 해석
+@lru_cache(maxsize=1)
+def _parse_external_api_keys(raw):
+    """'기존키,loginid:key,loginid:key' 를 (의뢰서 전체용 키, {loginid: '정규' 전용 키}) 로 나눈다(설정값이 같으면 한 번만 해석한다).
+
+    - loginid 없는 키는 **맨 앞 1개만** 의뢰서 전체용으로 인정한다. 뒤에 있으면 loginid 를 빠뜨린 것으로 보고 무시한다
+      (실수로 의뢰서 전체가 열리지 않게 한다).
+    - loginid 나 키가 겹치면 누구 것인지 정할 수 없으므로 겹친 loginid 항목을 모두 무시한다. 의뢰서 전체용 키는 영향받지 않는다.
+    - 키 값은 로그에 남기지 않는다.
+    """
+    full_key = ''
+    pairs = []
+    for order, item in enumerate((i.strip() for i in raw.split(',')), start=1):
+        if not item:
+            continue
+        if order == 1 and ':' not in item:
+            full_key = item
+            continue
+        loginid, _, key = (part.strip() for part in item.partition(':'))
+        if loginid and key:
+            pairs.append((loginid, key))
+        else:
+            logger.warning('[ExternalAPI] EXTERNAL_API_KEY %d번째 항목이 loginid:key 형식이 아니어서 무시합니다', order)
+
+    loginid_counts = Counter(loginid for loginid, _ in pairs)
+    key_counts = Counter([full_key, *(key for _, key in pairs)])
+    match_keys = {}
+    for loginid, key in pairs:
+        if loginid_counts[loginid] > 1 or key_counts[key] > 1:
+            logger.warning('[ExternalAPI] EXTERNAL_API_KEY 의 loginid=%s 항목은 loginid 나 키가 겹쳐 무시합니다', loginid)
+        else:
+            match_keys[loginid] = key
+    return full_key, match_keys
+
+
+def external_api_keys():
+    """지금 설정된 (의뢰서 전체용 키, {loginid: '정규' 전용 키})."""
+    return _parse_external_api_keys(getattr(settings, 'EXTERNAL_API_KEY', '') or '')
+
+
 class ExternalApiKeyAuthentication(BaseAuthentication):
     """외부 읽기 전용 API용 고정 키 인증.
 
-    요청 헤더 `X-API-Key` 값을 settings.EXTERNAL_API_KEY 와 상수시간 비교(hmac.compare_digest)한다.
+    요청 헤더 `X-API-Key` 값을 settings.EXTERNAL_API_KEY 맨 앞의 의뢰서 전체용 키와 상수시간 비교(hmac.compare_digest)한다.
     로그인 계정과 무관하므로 인증 성공 시 AnonymousUser 를 반환하고, 권한 판단은
     이 인증 성공 여부만 보는 별도 permission 클래스(views.HasExternalApiKey)에 위임한다.
     """
 
     def authenticate(self, request):
         provided = request.headers.get('X-API-Key', '')
-        expected = getattr(settings, 'EXTERNAL_API_KEY', '')
+        expected, _ = external_api_keys()
 
         if not provided:
             return None  # 헤더 없음 → 인증 시도 안 함(permission 에서 403 처리)
@@ -141,44 +181,11 @@ class ExternalApiKeyAuthentication(BaseAuthentication):
         return 'X-API-Key'
 
 
-# claude 수정 (2026-12-30): '정규' 매칭 외부 API 용 loginid 별 토큰 — 토큰을 받은 loginid 만 쓸 수 있게 추가
-@lru_cache(maxsize=1)
-def _parse_external_match_tokens(raw):
-    """'loginid:토큰,loginid:토큰' 을 {loginid: 토큰} 으로 바꾼다(설정값이 같으면 한 번만 해석한다).
+# claude 수정 (2026-12-30): '정규' 매칭 외부 API 용 loginid 별 키 — 키를 받은 loginid 만 쓸 수 있게 추가
+class ExternalMatchKeyAuthentication(BaseAuthentication):
+    """'정규' 매칭 외부 API 용 loginid + API Key 인증.
 
-    형식이 틀린 항목은 무시한다. loginid 나 토큰이 겹치면 누구 것인지 정할 수 없으므로 겹친 항목을 **모두** 무시한다.
-    토큰 값은 로그에 남기지 않는다.
-    """
-    pairs = []
-    for order, item in enumerate((i.strip() for i in raw.split(',')), start=1):
-        if not item:
-            continue
-        loginid, _, token = (part.strip() for part in item.partition(':'))
-        if loginid and token:
-            pairs.append((loginid, token))
-        else:
-            logger.warning('[ExternalAPI] EXTERNAL_MATCH_API_TOKENS %d번째 항목의 형식이 잘못돼 무시합니다', order)
-
-    loginid_counts = Counter(loginid for loginid, _ in pairs)
-    token_counts = Counter(token for _, token in pairs)
-    tokens = {}
-    for loginid, token in pairs:
-        if loginid_counts[loginid] > 1 or token_counts[token] > 1:
-            logger.warning('[ExternalAPI] EXTERNAL_MATCH_API_TOKENS 의 loginid=%s 항목은 loginid 나 토큰이 겹쳐 무시합니다', loginid)
-        else:
-            tokens[loginid] = token
-    return tokens
-
-
-def external_match_tokens():
-    """지금 설정된 '정규' 매칭 외부 API 의 {loginid: 토큰}."""
-    return _parse_external_match_tokens(getattr(settings, 'EXTERNAL_MATCH_API_TOKENS', '') or '')
-
-
-class ExternalMatchTokenAuthentication(BaseAuthentication):
-    """'정규' 매칭 외부 API 용 loginid + 토큰 인증.
-
-    `X-Login-Id` 의 loginid 에 발급된 토큰과 `X-API-Key` 값이 같을 때만 통과한다 — 다른 사람의 토큰은 쓸 수 없다.
+    `X-Login-Id` 의 loginid 에 발급된 키와 `X-API-Key` 값이 같을 때만 통과한다 — 다른 사람의 키는 쓸 수 없다.
     사이트 로그인 계정과 무관하므로 AnonymousUser 를 돌려주고, 통과한 loginid 는 request.auth 에 담는다.
     """
 
@@ -188,7 +195,8 @@ class ExternalMatchTokenAuthentication(BaseAuthentication):
         if not loginid and not provided:
             return None  # 인증 시도 안 함(permission 에서 401 처리)
 
-        expected = external_match_tokens().get(loginid, '')
+        _, match_keys = external_api_keys()
+        expected = match_keys.get(loginid, '')
         # 헤더에 ASCII 가 아닌 글자가 오면 str 비교는 예외가 나므로 bytes 로 비교한다
         matched = hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8'))
         if not expected or not matched:

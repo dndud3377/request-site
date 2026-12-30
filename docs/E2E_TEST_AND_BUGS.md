@@ -986,8 +986,9 @@ A = 이미 결재완료된 **참조 요청서**, B = **지금 작성 중인 요�
 > `frontend/src/components/PagedDetailView.roundSubmitter.test.tsx`
 
 #### T-P5 외부 API
+(2026-12-30) `EXTERNAL_API_KEY` 에 `loginid:key` 를 함께 적었으면 아래에는 맨 앞의 의뢰서 전체용 키만 넣는다(`docs/EXTERNAL_API.md` §1).
 ```bash
-curl -H "X-API-Key: $EXTERNAL_API_KEY" 'http://localhost:10011/api/external/v1/documents/?p_approved=true&fields=id,title,status'
+curl -H "X-API-Key: <의뢰서 전체용 키>" 'http://localhost:10011/api/external/v1/documents/?p_approved=true&fields=id,title,status'
 ```
 - ✅ 키 없음 → 403 / 잘못된 키 → 인증 실패 / 올바른 키 → **draft 포함 전체** 반환
 - ✅ 쓰기 메서드 미노출(ReadOnly), 내부 `/api/documents/` 는 `X-API-Key` 로 접근 불가

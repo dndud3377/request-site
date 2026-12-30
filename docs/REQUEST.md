@@ -748,7 +748,7 @@ Jayer·Oayer 표의 "요청 기준"(`new_or_copy`) 값을 근거로 이 요청�
   `{status:'fallback'}` 을 준다. 화면은 답 대신 'AI 분석이 답하지 못했어요. [새 채팅]에서 LLM을 골라 다시 물어보세요.'(`request.popy.agent_failed`)를
   보여 준다(2026-12-13 #721 이후 — LLM 으로 자동으로 다시 묻지 않는다). 기존 코드 유출 검사(`POPYBARA_CODE_LEAK_PATTERNS`)는 그대로 그 뒤에 이어서 본다.
   1. **실제 비밀값 대조**(`value`) — backend 가 가진 값과 대조한다. 대상은 settings 의 `SECRET_KEY`·DB 비밀번호·`EMAIL_HOST_PASSWORD`·
-     `EXTERNAL_DB_PASSWORD`·`LLM_API_KEY`·`X_API_KEY`·`DXHUB_API_KEY`·`OIDC_RP_CLIENT_SECRET`·`SERVICE_JWT_SECRET_KEY`·`EXTERNAL_API_KEY`·`EXTERNAL_MATCH_API_TOKENS`(loginid 별 토큰 각각, 2026-12-30),
+     `EXTERNAL_DB_PASSWORD`·`LLM_API_KEY`·`X_API_KEY`·`DXHUB_API_KEY`·`OIDC_RP_CLIENT_SECRET`·`SERVICE_JWT_SECRET_KEY`·`EXTERNAL_API_KEY`(적힌 키마다 따로 대조, 2026-12-30),
      그리고 환경변수 `MYSQL_ROOT_PASSWORD`·`DCQ_PASSWORD`·`RTDB_PASSWORD`·`BDQ_PASSWORD` 다. 답과 값 모두 영문·숫자만 남긴 소문자로 비교하므로
      띄어 쓰기·구분자로 쪼갠 값도 잡힌다. 그렇게 남긴 길이가 **8자 미만**인 값은 오탐을 막으려고 대조하지 않는다(`POPYBARA_SECRET_MIN_LENGTH`).
   2. **비밀 형식**(`format`) — PEM 머리글 `-----BEGIN`, 대문자 환경변수 이름(`LLM_API_KEY` 형태), 괄호·따옴표 안을 포함한 `.env`,
