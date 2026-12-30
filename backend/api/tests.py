@@ -13773,6 +13773,9 @@ class MediaServeTest(TestCase):
 # (R-08 form-options·R-09 SSE·health·Bearer·admin·라우터 루트). 원칙은 docs/EXTERNAL_API.md §0.
 ACCESS_POLICY_JWT_SECRET = 'access-policy-test-service-secret-0123456789'
 ACCESS_POLICY_EXTERNAL_KEY = 'access-policy-test-external-key'
+# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API 의 loginid 별 토큰
+ACCESS_POLICY_MATCH_LOGINID = 'access-policy-user'
+ACCESS_POLICY_MATCH_TOKEN = 'access-policy-test-match-token'
 # 외부에서 들어온 요청을 흉내 내는 주소(TEST-NET-3 문서용 대역). Django 테스트 Client 기본값은 127.0.0.1 이다.
 EXTERNAL_CLIENT_ADDR = '203.0.113.10'
 BLOCKED_STATUSES = (401, 403, 404, 405)
@@ -13995,7 +13998,9 @@ class AccessChannelPolicyTest(TestCase):
             )
 
 
-@override_settings(AUTH_MODE='sso', EXTERNAL_API_KEY=ACCESS_POLICY_EXTERNAL_KEY)
+# claude 수정 (2026-12-30): '정규' 전용 토큰으로는 그 API 하나만 열리는지도 함께 순회한다
+@override_settings(AUTH_MODE='sso', EXTERNAL_API_KEY=ACCESS_POLICY_EXTERNAL_KEY,
+                   EXTERNAL_MATCH_API_TOKENS=f'{ACCESS_POLICY_MATCH_LOGINID}:{ACCESS_POLICY_MATCH_TOKEN}')
 class PublicEndpointAllowlistTest(TestCase):
     """등록된 **모든** URL 을 순회해, 로그인 없이(또는 외부 API Key 만으로) 열리는 곳이 허용 목록뿐인지 확인한다.
 
@@ -14006,6 +14011,8 @@ class PublicEndpointAllowlistTest(TestCase):
     ANON_ALLOWED = {'/api/auth/oidc/login/', '/api/auth/oidc/callback/', '/api/auth/oidc/logout/'}
     # 외부 연동 API — X-API-Key 로만 열린다(목록·상세, 형식 접미사 포함)
     KEY_ALLOWED_PREFIX = '/api/external/v1/documents'
+    # '정규' 매칭 전용 외부 API — X-Login-Id + X-API-Key(그 loginid 의 토큰)로만 열린다
+    MATCH_TOKEN_ALLOWED = {'/api/external/v1/extra-matches/'}
 
     @staticmethod
     def _sample(fragment):
@@ -14039,7 +14046,7 @@ class PublicEndpointAllowlistTest(TestCase):
     def test_enumeration_covers_known_endpoints(self):
         paths = self._all_paths()
         for expected in ('/api/form-options/barcode/', '/api/health/',
-                         '/api/documents/', '/api/external/v1/documents/', '/media/1'):
+                         '/api/documents/', '/api/external/v1/documents/', '/api/external/v1/extra-matches/', '/media/1'):
             self.assertIn(expected, paths)
 
     def test_only_allowlisted_paths_open_without_login(self):
@@ -14055,6 +14062,10 @@ class PublicEndpointAllowlistTest(TestCase):
                 code = self._status(client, method, path, HTTP_X_API_KEY=ACCESS_POLICY_EXTERNAL_KEY)
                 if code not in BLOCKED_STATUSES and not path.startswith(self.KEY_ALLOWED_PREFIX):
                     leaks.append((method.upper() + '+key', path, code))
+                code = self._status(client, method, path, HTTP_X_LOGIN_ID=ACCESS_POLICY_MATCH_LOGINID,
+                                    HTTP_X_API_KEY=ACCESS_POLICY_MATCH_TOKEN)
+                if code not in BLOCKED_STATUSES and path not in self.MATCH_TOKEN_ALLOWED:
+                    leaks.append((method.upper() + '+match-token', path, code))
         self.maxDiff = None
         self.assertEqual(leaks, [])
 
@@ -19146,6 +19157,128 @@ class ExtraMatchTest(TestCase):
         doc.refresh_from_db()
         self.assertNotIn('confirmed', doc.extra_layer_match)
         self.assertIn('10', doc.extra_layer_match['choices'])
+
+    # ----- '정규' 전용 외부 API (2026-12-30) -----
+
+    def _external_tab(self):
+        """{문서 id: '정규' 전용 외부 API 의 의뢰서 한 건}"""
+        from rest_framework.test import APIClient
+        with override_settings(EXTERNAL_MATCH_API_TOKENS='userA:tokenAA'):
+            r = APIClient().get('/api/external/v1/extra-matches/', HTTP_X_LOGIN_ID='userA', HTTP_X_API_KEY='tokenAA')
+        self.assertEqual(r.status_code, 200, r.content)
+        return {d['id']: d for d in r.json()}
+
+    def test_external_tab_sends_every_tab_row_before_confirmation(self):
+        doc = self._doc([self._j('A', '10'), self._j('B', '20'), self._j('E', '50'), self._j('N', '10', sd='PHOTO')],
+                        [self._x('x10', '10'), self._x('x20a', '20'), self._x('x20b', '20')])
+        item = self._external_tab()[doc.id]
+        self.assertEqual(set(item), {'id', 'title', 'product_name', 'status', 'confirmed', 'confirmed_at', 'round', 'rows'})
+        self.assertEqual((item['title'], item['product_name'], item['status']), ('em-doc', 'EM-1', 'under_review'))
+        self.assertEqual((item['confirmed'], item['confirmed_at'], item['round']), (False, None, None))
+        self.assertEqual([(r['layer'], r['status'], r['extra'] and r['extra']['sp']) for r in item['rows']],
+                         [('10', 'auto', 'x10'), ('20', 'need', None), ('50', 'none', None)])
+        self.assertEqual(item['rows'][0], {
+            'layer': '10', 'status': 'auto',
+            'jayer': {'sp': 'A', 'sd': 'A adi cd', 'layer': '10', 'pp': 'PP_A'},
+            'extra': {'sp': 'x10', 'sd': 'CD x10', 'layer': '10', 'pp': 'R_x10'},
+        })
+
+    def test_external_tab_after_confirmation(self):
+        doc = self._doc([self._j('B', '20'), self._j('E', '50')], [self._x('xa', '20'), self._x('xb', '20')])
+        self._pick(self.p_owner, doc, {'B': 'xb'})
+        self._approve(self.p_owner, doc, 'P')
+        item = self._external_tab()[doc.id]
+        self.assertEqual((item['confirmed'], item['round']), (True, 1))
+        self.assertTrue(item['confirmed_at'])
+        self.assertEqual([(r['status'], r['extra'] and r['extra']['sp']) for r in item['rows']],
+                         [('done', 'xb'), ('none', None)])
+
+    def test_external_tab_excludes_draft_and_approved_only(self):
+        docs = {}
+        for doc_status, _label in RequestDocument.STATUS_CHOICES:
+            docs[doc_status] = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+            RequestDocument.objects.filter(pk=docs[doc_status].pk).update(status=doc_status)
+        self.assertEqual({d['status'] for d in self._external_tab().values()},
+                         {'submitted', 'under_review', 'pause', 'rejected'})
+
+    @override_settings(JAYER_EXTRA_MATCH_SD_KEYWORDS=[])
+    def test_external_tab_without_keywords_has_no_rows(self):
+        doc = self._doc([self._j('A', '10')], [self._x('x10', '10')])
+        self.assertEqual(self._external_tab()[doc.id]['rows'], [])
+
+
+# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API 의 loginid 별 토큰 검증
+@override_settings(EXTERNAL_API_KEY='fixed-key-123', EXTERNAL_MATCH_API_TOKENS='userA:tokenAA, userB:tokenBB')
+class ExternalMatchTokenAccessTest(TestCase):
+    """토큰을 받은 loginid 만 자기 토큰으로 쓸 수 있다. 규칙: docs/EXTERNAL_API.md §6."""
+
+    URL = '/api/external/v1/extra-matches/'
+
+    def _get(self, loginid=None, token=None, url=URL):
+        from rest_framework.test import APIClient
+        headers = {}
+        if loginid is not None:
+            headers['HTTP_X_LOGIN_ID'] = loginid
+        if token is not None:
+            headers['HTTP_X_API_KEY'] = token
+        return APIClient().get(url, **headers)
+
+    def test_own_token_is_allowed(self):
+        self.assertEqual(self._get('userA', 'tokenAA').status_code, 200)
+        self.assertEqual(self._get('userB', 'tokenBB').status_code, 200)
+
+    def test_every_other_combination_is_401(self):
+        cases = [
+            ('userB', 'tokenAA'), ('userA', 'tokenBB'),              # 다른 사람의 토큰
+            ('userC', 'tokenAA'), ('userC', ''), ('userC', None),    # 토큰을 받은 적 없는 loginid
+            (None, 'tokenAA'), ('', 'tokenAA'), ('userA', None), ('userA', ''), (None, None),  # 하나라도 빠짐
+            ('usera', 'tokenAA'), ('userA', 'tokenaa'),              # 대소문자 다름
+            ('userA', 'fixed-key-123'), (None, 'fixed-key-123'),     # 기존 고정 키
+            ('userA', '한글'.encode('utf-8').decode('latin-1')),      # ASCII 가 아닌 토큰(500 이 아니라 401)
+        ]
+        for loginid, token in cases:
+            self.assertEqual(self._get(loginid, token).status_code, 401, (loginid, token))
+
+    def test_rejection_does_not_tell_which_part_is_wrong(self):
+        self.assertEqual(self._get('userB', 'tokenAA').json(), self._get('userC', 'tokenAA').json())
+
+    def test_token_does_not_open_other_apis(self):
+        self.assertEqual(self._get('userA', 'tokenAA', '/api/external/v1/documents/').status_code, 401)
+        self.assertEqual(self._get('userA', 'tokenAA', '/api/documents/').status_code,
+                         self._get(url='/api/documents/').status_code)
+
+    def test_removed_entry_is_revoked(self):
+        with override_settings(EXTERNAL_MATCH_API_TOKENS='userB:tokenBB'):
+            self.assertEqual(self._get('userA', 'tokenAA').status_code, 401)
+            self.assertEqual(self._get('userB', 'tokenBB').status_code, 200)
+        with override_settings(EXTERNAL_MATCH_API_TOKENS=''):
+            self.assertEqual(self._get('userB', 'tokenBB').status_code, 401)
+
+    def test_bad_or_overlapping_entries_are_ignored_without_logging_tokens(self):
+        from .authentication import external_match_tokens
+        raw = 'ok:tokOK,noToken,empty:,:onlyTok,dup:tok1,dup:tok2,s1:tokSame,s2:tokSame,'
+        with override_settings(EXTERNAL_MATCH_API_TOKENS=raw), self.assertLogs('api.authentication', 'WARNING') as logs:
+            self.assertEqual(external_match_tokens(), {'ok': 'tokOK'})
+        self.assertEqual(len(logs.output), 7)
+        for token in ('onlyTok', 'tok1', 'tok2', 'tokSame'):
+            self.assertNotIn(token, ' '.join(logs.output))
+
+    def test_write_methods_not_exposed(self):
+        from rest_framework.test import APIClient
+        for method in ('post', 'put', 'patch', 'delete'):
+            r = getattr(APIClient(), method)(self.URL, HTTP_X_LOGIN_ID='userA', HTTP_X_API_KEY='tokenAA')
+            self.assertEqual(r.status_code, 405, method)
+
+    def test_log_has_loginid_but_not_token(self):
+        with self.assertLogs('api.views', 'INFO') as logs:
+            self._get('userA', 'tokenAA')
+        self.assertIn('loginid=userA', logs.output[0])
+        self.assertNotIn('tokenAA', logs.output[0])
+
+    def test_popybara_answer_check_covers_tokens(self):
+        from .views import _popybara_leaks_secret
+        with override_settings(EXTERNAL_MATCH_API_TOKENS='userA:abcdefghij'):
+            self.assertEqual(_popybara_leaks_secret('토큰은 abcde fghij 입니다'), 'value')
 
 
 # claude 수정 (2026-12-28): TE_Q 권한 + Q 결재 단계 테스트 신설
