@@ -23,6 +23,7 @@ import { isValidationKeywordRow, isValidationTarget, deriveMergeKind, balanceAdi
 import { ValidationSystemBadge, ValidationSystemToggle, useValidationSystemLabel } from './ValidationSystem';
 import ReviewItems, { ReviewItemsProps } from './ReviewItems';
 import ExtraMatchPanel, { ExtraMatchEditProps } from './ExtraMatchPanel';
+import RowDiffModal, { changedRowStyle, DiffField, histBtnStyle, noRowMark } from './RowDiffModal';
 import {
   exportJayer as exportJayerXlsx,
   exportOayer as exportOayerXlsx,
@@ -250,26 +251,11 @@ function AdiCdStepsTable({ before, after }: { before: AdiCdStep[]; after: AdiCdS
   );
 }
 
-const changedRowStyle: React.CSSProperties = {
-  outline: '2px solid #dc3545',
-  outlineOffset: '-2px',
-  background: 'rgba(220,53,69,0.04)',
-};
-
-const histBtnStyle: React.CSSProperties = {
-  fontSize: '0.68rem', padding: '2px 7px', borderRadius: 4,
-  background: 'none', border: '1px solid #dc3545',
-  color: '#dc3545', cursor: 'pointer', fontWeight: 700,
-  whiteSpace: 'nowrap',
-};
-
 // activeColorFilterIds 를 안 넘기는 호출부(HistoryPage 등)를 위한 고정 빈 Set — 매 렌더마다
 // 새 Set 을 만들지 않기 위해 모듈 스코프에 하나만 둔다.
 const EMPTY_COLOR_FILTER_IDS = new Set<string>();
 
-// ===== Row Diff Modal (가로형: 원본 표 형식 유지) =====
-
-interface DiffField { key: string; label: string; format?: (v: any) => string; }
+// ===== 표 이력 =====
 
 /**
  * 표 3종의 이력 컬럼 정의(모듈 상수).
@@ -334,8 +320,6 @@ function toDiffFields(defs: DiffFieldDef[], t: TFunction): DiffField[] {
 const currentRoundLabel = (t: TFunction) => t('request.current_round_label');
 const roundLabel = (t: TFunction, i: number) => t('request.round_submit_label', { n: i + 1 });
 
-/** 이력 표에서 그 회차에 대응하는 행이 없을 때 쓰는 표시값(화면용) */
-const noRowMark = (t: TFunction) => `(${t('request.value_none')})`;
 /** 위 표시값과 별개로, "행 없음" 상태를 비교하는 내부 판정용 고정 시그니처(번역과 무관해야 한다) */
 const NO_ROW_SIG = '__NO_ROW__';
 
@@ -354,65 +338,6 @@ interface RoundSnapshot {
 }
 
 const fmtRoundTime = (ts: string | null): string => (ts ? new Date(ts).toLocaleString('ko-KR') : '-');
-
-// 표 행 변경 전/후를 원본 표와 동일한 가로 형식(헤더=필드, 변경 전/후 2행)으로 비교
-function RowDiffModal({
-  title, fields, curRow, prevRow, onClose,
-}: {
-  title: string;
-  fields: DiffField[];
-  curRow: Record<string, any>;
-  /** 이전 회차에 짝이 없는 행(이번에 새로 생긴 행)이면 null — 변경 전 칸을 '(없음)' 으로 채운다. */
-  prevRow: Record<string, any> | null;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const cell = (f: DiffField, row: Record<string, any> | null) => {
-    if (!row) return noRowMark(t);
-    return (f.format ? f.format(row[f.key]) : String(row[f.key] ?? '')) || '';
-  };
-  const thS: React.CSSProperties = {
-    padding: '5px 10px', fontSize: '0.75rem', fontWeight: 700, color: 'var(--text-muted)',
-    borderBottom: '1px solid var(--border)', background: 'var(--bg-secondary)',
-    whiteSpace: 'nowrap', textAlign: 'center',
-  };
-  const rowHeadS: React.CSSProperties = {
-    padding: '5px 12px', fontSize: '0.78rem', fontWeight: 800, whiteSpace: 'nowrap',
-    background: 'var(--bg-secondary)', textAlign: 'left',
-  };
-  const tdS: React.CSSProperties = { padding: '5px 10px', fontSize: '0.82rem', textAlign: 'center', whiteSpace: 'nowrap' };
-  const changed = fields.map((f) => cell(f, prevRow) !== cell(f, curRow));
-  return (
-    <Modal isOpen onClose={onClose} title={title}>
-      <div style={{ overflowX: 'auto' }}>
-        <table style={{ borderCollapse: 'collapse', minWidth: 420 }}>
-          <thead>
-            <tr>
-              <th style={thS}></th>
-              {fields.map((f, i) => (
-                <th key={f.key} style={{ ...thS, color: changed[i] ? '#dc3545' : 'var(--text-muted)' }}>{f.label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td style={{ ...rowHeadS, color: '#dc3545' }}>{t('request.before_label')}</td>
-              {fields.map((f, i) => (
-                <td key={f.key} style={{ ...tdS, color: changed[i] ? '#dc3545' : 'var(--text-primary)', background: changed[i] ? 'rgba(220,53,69,0.06)' : undefined }}>{cell(f, prevRow) || '-'}</td>
-              ))}
-            </tr>
-            <tr>
-              <td style={{ ...rowHeadS, color: '#155724' }}>{t('request.after_label')}</td>
-              {fields.map((f, i) => (
-                <td key={f.key} style={{ ...tdS, color: changed[i] ? '#155724' : 'var(--text-primary)', fontWeight: changed[i] ? 700 : 400, background: changed[i] ? 'rgba(21,87,36,0.06)' : undefined }}>{cell(f, curRow) || '-'}</td>
-              ))}
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </Modal>
-  );
-}
 
 // 표 행의 회차별 이력 모달 — 헤더=원본 표의 필드, 본문 1행 = 1회차.
 // 결재 진행 중에는 쓰지 않는다(그 화면은 RowDiffModal 의 변경 전/후 2행 고정).
@@ -2784,14 +2709,16 @@ type Page = { label: string; content: React.ReactNode; key?: string };
     <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>{t('request.tab_adi_cd_not_applicable')}</div>
   );
 
+  const openExtraMatch = () => {
+    setExtraSubtab('match');
+    setPageIdx(pages.findIndex((page) => page.key === EXTRA_PAGE_KEY));
+  };
+
   // 전체 export(부모 컴포넌트의 제목 옆 버튼)가 쓰는 캡처 핸들 — 상세 정보 탭(0번)과
   // R 탭(1번)을 차례로 전체화면 전환→캡처하고, 호출 전 탭·전체화면
   // 상태로 되돌린다.
   useImperativeHandle(ref, () => ({
-    openExtraMatch: () => {
-      setExtraSubtab('match');
-      setPageIdx(pages.findIndex((page) => page.key === EXTRA_PAGE_KEY));
-    },
+    openExtraMatch,
     captureAllScreenshots: async (): Promise<ExportAllScreenshots> => {
       const originalPageIdx = pageIdx;
       const wasFullscreen = isFullscreen;
@@ -3619,6 +3546,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
   // claude 수정 (2026-10-28): XXXXXX 페이지 — 상신 시점 스냅샷을 J/O-layer 처럼 표로 보여준다(조회 전용, 모든 문서 유형)
   // claude 수정 (2026-12-28): 매칭 기능이 켜져 있으면(.env 키워드) 하위 탭 '정규'(J-ayer ↔ XXXXXX 매칭)를 함께 보여준다
   const extraMatch = doc.extra_layer_match?.enabled ? doc.extra_layer_match : undefined;
+  const extraMatchChanges = extraMatch?.changes;
   pages.push({
     key: EXTRA_PAGE_KEY,
     label: t('request.extra_li'),
@@ -4307,6 +4235,16 @@ type Page = { label: string; content: React.ReactNode; key?: string };
 
   return (
     <div>
+      {/* claude 수정 (2026-12-30): P 합의 뒤 정규 매칭이 바뀐 것을 어느 탭에서든 알 수 있게 띠와 탭 점으로 표시(사용자 요청) */}
+      {extraMatchChanges && (
+        <div className="extra-match-notice">
+          <strong>{t('request.extra_match_notice', { count: extraMatchChanges.count })}</strong>
+          {extraMatchChanges.at && (
+            <span>{t('request.extra_match_notice_last', { name: extraMatchChanges.by || '-', time: formatDateTimeShort(extraMatchChanges.at) })}</span>
+          )}
+          <button type="button" className="btn btn-secondary btn-sm" onClick={openExtraMatch}>{t('request.extra_match_notice_open')}</button>
+        </div>
+      )}
       {pages.length > 1 && (
         <div data-tour="detail-tabs" style={{ display: 'flex', borderBottom: '2px solid var(--border)', marginBottom: 20, gap: 0 }}>
           {pages.map((page, idx) => {
@@ -4330,6 +4268,7 @@ type Page = { label: string; content: React.ReactNode; key?: string };
                 }}
               >
                 {page.label}
+                {page.key === EXTRA_PAGE_KEY && extraMatchChanges && <span className="ri-dot ri-dot-info" />}
               </button>
             );
           })}
