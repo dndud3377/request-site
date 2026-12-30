@@ -1,5 +1,5 @@
 /**
- * claude 수정 (2026-12-29): 상세 모달 XXXXXX '정규' 하위 탭 — 매칭 표 표시(선택 필요 행 먼저, J-ayer SP 순), P팀 선택(저장 전 상태), 조회 전용, 엑셀 시트.
+ * claude 수정 (2026-12-30): P 합의 뒤 변경 표시(상단 띠·탭 점·빨간 행·이력 확인) 추가. 상세 모달 XXXXXX '정규' 하위 탭 — 매칭 표 표시(선택 필요 행 먼저, J-ayer SP 순), P팀 선택(저장 전 상태), 조회 전용, 엑셀 시트.
  * 매칭 판정은 서버가 하므로(backend ExtraMatchTest) 여기서는 응답을 그대로 그리는지만 본다.
  */
 import React, { useState } from 'react';
@@ -9,7 +9,7 @@ import PagedDetailView from './PagedDetailView';
 import i18n from '../i18n';
 import { exportExtraLayer } from '../utils/detailExport';
 import { ExtraMatchDraft } from '../utils/extraMatch';
-import { ExtraLayerMatch, ExtraMatchRow, RequestDocument } from '../types';
+import { ExtraLayerMatch, ExtraMatchChanges, ExtraMatchExtraRow, ExtraMatchRow, RequestDocument } from '../types';
 
 beforeAll(async () => { await i18n.changeLanguage('ko'); });
 
@@ -56,6 +56,8 @@ const bodyRows = (): string[][] => Array.from(document.querySelectorAll('.extra-
   .map((tr) => Array.from(tr.querySelectorAll('td')).map((td) => td.textContent ?? ''));
 const tableSps = (): string[][] => Array.from(document.querySelectorAll('.extra-match-table'))
   .map((table) => Array.from(table.querySelectorAll('tbody tr td:nth-child(2)')).map((td) => td.textContent ?? ''));
+const tableSpsWithHistory = (): string[][] => Array.from(document.querySelectorAll('.extra-match-table'))
+  .map((table) => Array.from(table.querySelectorAll('tbody tr td:nth-child(3)')).map((td) => td.textContent ?? ''));
 const titles = () => Array.from(document.querySelectorAll('.extra-match-title')).map((h) => h.textContent);
 const selectOf = (key: string) =>
   screen.getByLabelText(i18n.t('request.extra_match_select_label', { sp: `SP_${key}` })) as HTMLSelectElement;
@@ -196,5 +198,84 @@ describe("XXXXXX export — '정규' 시트", () => {
     expect(ws?.getRow(3).values).toEqual([undefined, '20', 'SP_j2', 'j2 ADI CD', '-', '-', 'P 확인 필요']);
     expect(ws?.getRow(5).values).toEqual([undefined, '30', 'SP_j4', 'j4 ADI CD', '대상 없음', '-', '대상 없음']);
     expect((await run()).worksheets.map((s) => s.name)).toEqual(['XXXXXX']);
+  });
+
+  describe('P 합의 뒤 변경 표시', () => {
+    const jayer = (key: string, layer: string): ExtraMatchExtraRow => ({ key, layer, sp: `SP_${key}`, sd: `${key} ADI CD`, pp: 'PP' });
+    const [x1, x2, x3, x4] = MATCH.extras;
+    const CHANGES: ExtraMatchChanges = {
+      count: 4, by: '다니엘', at: '2026-12-29T14:20:00+09:00',
+      rows: { j1: { jayer: jayer('j1', '10'), extra: null }, j2: null, j4: { jayer: jayer('j4', '30'), extra: x4 } },
+      removed: [{ jayer: jayer('j3b', '25'), extra: x2 }],
+    };
+    const CHANGED: ExtraLayerMatch = { ...MATCH, confirmed: true, changes: CHANGES };
+    const redRows = () => Array.from(document.querySelectorAll<HTMLElement>('.extra-match-table tbody tr'))
+      .filter((tr) => tr.style.outline !== '').map((tr) => tr.querySelectorAll('td')[2].textContent);
+    const openHistory = (sp: string) => {
+      const tr = Array.from(document.querySelectorAll<HTMLElement>('.extra-match-table tbody tr')).find((el) => el.textContent?.includes(sp));
+      fireEvent.click(tr!.querySelector('button')!);
+      const modal = Array.from(document.querySelectorAll('.modal')).find((m) => m.textContent?.includes('정규 매칭 변경 이력'))!;
+      return Array.from(modal.querySelectorAll('tbody tr')).map((row) => Array.from(row.querySelectorAll('td')).map((td) => td.textContent));
+    };
+
+    it('바뀐 것이 없으면 띠·탭 점·이력 칸이 없다', () => {
+      render(<Harness match={{ ...MATCH, confirmed: true, changes: null }} />);
+      expect(document.querySelector('.extra-match-notice')).toBeNull();
+      expect(document.querySelector('.ri-dot-info')).toBeNull();
+      openMatch();
+      expect(document.querySelector('.extra-match-col-history')).toBeNull();
+    });
+
+    it("띠에 건수·바꾼 사람·때가 나오고, 버튼은 '정규' 탭을 연다", () => {
+      render(<Harness match={CHANGED} />);
+      const notice = document.querySelector('.extra-match-notice')!;
+      expect(notice.textContent).toContain('P 합의 후 정규 매칭 변경 4건');
+      expect(notice.textContent).toContain('다니엘');
+      expect(document.querySelectorAll('.ri-dot-info')).toHaveLength(1);
+      fireEvent.click(screen.getByRole('button', { name: '의뢰 상세' }));
+      expect(document.querySelector('.extra-match-notice')).not.toBeNull();
+      expect(document.querySelector('.extra-match-table')).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '변경 내용 보기' }));
+      expect(document.querySelector('.extra-match-table')).not.toBeNull();
+    });
+
+    it('바뀐 행은 SP 순 제자리에서 빨갛게 표시하고, 빠진 행도 제외됨으로 남긴다', () => {
+      render(<Harness match={CHANGED} />);
+      openMatch();
+      expect(tableSpsWithHistory()).toEqual([['SP_j2'], ['SP_j1', 'SP_j3', 'SP_j3b', 'SP_j4', 'SP_j5']]);
+      expect(redRows()).toEqual(['SP_j2', 'SP_j1', 'SP_j3b', 'SP_j4']);
+      expect(bodyRows()[3]).toEqual(['이력 확인', '25', 'SP_j3b', 'j3b ADI CD', '-', '-', '제외됨']);
+      expect(bodyRows()[2][0]).toBe('');
+      expect(document.querySelector('.extra-match-bar')?.textContent).toContain('/ 전체 5건 P 합의 후 변경 4건');
+    });
+
+    it('이력 확인은 변경 전(P 합의 당시)·변경 후(현재) 두 줄이다', () => {
+      render(<Harness match={CHANGED} />);
+      openMatch();
+      expect(openHistory('SP_j4')).toEqual([
+        ['변경 전', '30', 'SP_j4', 'j4 ADI CD', 'CD30', 'CONT'], ['변경 후', '30', 'SP_j4', 'j4 ADI CD', '대상 없음', '-'],
+      ]);
+      fireEvent.click(screen.getAllByRole('button', { name: /닫기|✕/ })[0]);
+      expect(openHistory('SP_j1')[0]).toEqual(['변경 전', '10', 'SP_j1', 'j1 ADI CD', '대상 없음', '-']);
+      expect(openHistory('SP_j3b')[1]).toEqual(['변경 후', '25', 'SP_j3b', 'j3b ADI CD', '제외됨', '-']);
+      expect(openHistory('SP_j2')).toEqual([
+        ['변경 전', '(없음)', '(없음)', '(없음)', '(없음)', '(없음)'], ['변경 후', '20', 'SP_j2', 'j2 ADI CD', 'P 확인 필요', '-'],
+      ]);
+    });
+
+    it('SP·SD 가 같고 PP 만 다른 XXXXXX 로 바뀌면 PP 까지 보여준다', () => {
+      const rows = [j('j2', '20', ['x2', 'x3'], 'x3', 'done')];
+      render(<Harness match={{ ...CHANGED, rows, changes: { ...CHANGES, count: 1, rows: { j2: { jayer: jayer('j2', '20'), extra: x2 } }, removed: [] } }} />);
+      openMatch();
+      expect(openHistory('SP_j2').map((row) => row[5])).toEqual([`GATE · ${x2.pp}`, `GATE · ${x3.pp}`]);
+    });
+
+    it('MASTER 수정 화면도 같은 표시이고, 빠진 행에는 드롭다운이 없다', () => {
+      render(<Harness match={{ ...CHANGED, changes: { ...CHANGES, rows: { j1: { jayer: jayer('j1', '10'), extra: x1 } } } }} canEdit />);
+      openMatch();
+      expect(redRows()).toEqual(['SP_j1', 'SP_j3b']);
+      expect(selectOf('j1').value).toBe('x1');
+      expect(screen.queryByLabelText(i18n.t('request.extra_match_select_label', { sp: 'SP_j3b' }))).toBeNull();
+    });
   });
 });

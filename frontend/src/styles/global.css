@@ -5740,6 +5740,23 @@ tr.row-auto-change-flash {
 .extra-match-col-extra-sd { width: 25%; }
 .extra-match-col-extra-pair { width: 40%; }
 .extra-match-col-status { width: 16%; }
+/* claude 수정 (2026-12-30): P 합의 뒤 변경 표시 — '이력 확인' 칸이 생길 때의 열 폭, 변경 건수, 상단 띠 */
+.extra-match-col-history { width: 9%; }
+.with-history .extra-match-col-layer { width: 7%; }
+.with-history .extra-match-col-jayer-sp { width: 11%; }
+.with-history .extra-match-col-jayer-sd { width: 21%; }
+.with-history .extra-match-col-extra-sp { width: 14%; }
+.with-history .extra-match-col-extra-sd { width: 25%; }
+.with-history .extra-match-col-extra-pair { width: 39%; }
+.with-history .extra-match-col-status { width: 13%; }
+.extra-match-count-changed { margin-left: 8px; color: var(--danger); }
+.extra-match-notice {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 12px; padding: 8px 14px;
+  border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-light);
+  font-size: 0.82rem; color: var(--text-secondary);
+}
+.extra-match-notice strong { color: var(--accent); }
+.extra-match-notice .btn { margin-left: auto; }
 .extra-match-table .extra-match-need-row td { background: var(--warning-light); }
 .form-control.extra-match-select { width: 100%; height: 32px; padding: 4px 8px; font-size: 0.8rem; }
 .form-control.extra-match-select.dirty { border-color: var(--accent); }
@@ -5790,6 +5807,8 @@ tr.row-auto-change-flash {
 }
 .ri-dot-open { background: var(--danger); }
 .ri-dot-done { background: var(--success); }
+/* claude 수정 (2026-12-30): XXXXXX 탭 — P 합의 뒤 정규 매칭 변경 있음 */
+.ri-dot-info { margin-left: 5px; vertical-align: middle; background: var(--accent); }
 
 .ri-notice {
   display: flex;

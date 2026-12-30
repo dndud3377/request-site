@@ -2941,9 +2941,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
         if not isinstance(picks, dict) or not picks or not all(isinstance(v, str) for v in picks.values()):
             return Response({'error': '저장할 매칭이 올바르지 않습니다.'}, status=status.HTTP_400_BAD_REQUEST)
 
+        # claude 수정 (2026-12-30): P 합의 뒤(MASTER) 바꾼 것이면 바꾼 사람·때를 남긴다(상세 모달 표시용)
+        before = extra_match.current_matches(document)
         error = extra_match.save_picks(document, picks)
         if error:
             return Response({'error': error}, status=status.HTTP_400_BAD_REQUEST)
+        extra_match.record_change(document, before, request.user)
 
         # 기능 배포 전에 P 단계가 끝난 문서는 확정 기록이 없다 — MASTER 가 남은 확인을 마치면 그때 확정한다.
         round_no = self._max_round(document)
@@ -4490,9 +4493,12 @@ class RequestDocumentViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         base_title = serializer.validated_data.get('title', serializer.instance.title)
+        # claude 수정 (2026-12-30): P 합의 뒤 J-ayer 수정(MASTER 결재 유지 수정·중단 중 수정)으로 정규 매칭이 바뀌면 기록한다
+        matches = extra_match.current_matches(serializer.instance)
         # claude 수정 (2026-12-01): 지금 제목을 넘겨 같은 기본 제목이면 기존 번호를 유지한다
         serializer.save(title=self._unique_title(
             base_title, exclude_id=serializer.instance.id, current_title=serializer.instance.title))
+        extra_match.record_change(serializer.instance, matches, self.request.user)
 
     @action(detail=False, methods=['get'])
     def stats(self, request):
@@ -5131,8 +5137,11 @@ class LayerFilterSetViewSet(viewsets.ModelViewSet):
         words_list = list(LayerFilterSet.objects.filter(table=table).values_list('words', flat=True))
         changes = self._collect_changes(table, words_list, lock=True)
         for doc, data, _count, _rows in changes:
+            # claude 수정 (2026-12-30): J 공유 필터로 P 합의 뒤 매칭이 빠져도 바꾼 사람·때를 남긴다
+            matches = extra_match.current_matches(doc)
             doc.additional_notes = json.dumps(data, ensure_ascii=False)
             doc.save(update_fields=['additional_notes'])
+            extra_match.record_change(doc, matches, self.request.user)
         return {'document_count': len(changes), 'row_count': sum(c for _d, _data, c, _r in changes)}
 
     @transaction.atomic
