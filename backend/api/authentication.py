@@ -20,8 +20,16 @@ INVALID_TOKEN_MESSAGE = '유효하지 않은 토큰입니다.'
 AUTH_ERROR_MESSAGE = '인증 오류가 발생했습니다.'
 # claude 수정 (2026-12-18): refresh 토큰의 type 값 — 로그인 확인(access)에는 받지 않는다
 REFRESH_TOKEN_TYPE = 'refresh'
-# claude 수정 (2026-12-30): '정규' 매칭 외부 API 거부 문구 — loginid·API Key 중 어느 쪽이 틀렸는지 알려 주지 않는다
-EXTERNAL_MATCH_AUTH_MESSAGE = '유효하지 않은 loginid 또는 API Key입니다.'
+# claude 수정 (2026-12-30): 외부 API 이름(EXTERNAL_API_KEY 에 적는 이름 = 주소의 마지막 단어). 외부 API 를 새로 만들면 여기에 더한다
+EXTERNAL_API_DOCUMENTS = 'documents'
+EXTERNAL_API_EXTRA_MATCHES = 'extra-matches'
+EXTERNAL_API_NAMES = (EXTERNAL_API_DOCUMENTS, EXTERNAL_API_EXTRA_MATCHES)
+# EXTERNAL_API_KEY 구분 글자 — 'API이름:key:loginid+loginid'
+EXTERNAL_KEY_FIELD_SEPARATOR = ':'
+EXTERNAL_KEY_LOGINID_SEPARATOR = '+'
+EXTERNAL_KEY_FIELD_COUNT = 3
+# 외부 API 거부 문구 — loginid·API Key 중 어느 쪽이 틀렸는지 알려 주지 않는다
+EXTERNAL_AUTH_MESSAGE = '유효하지 않은 loginid 또는 API Key입니다.'
 
 
 class CookieJWTAuthentication(BaseAuthentication):
@@ -110,66 +118,76 @@ class CookieJWTAuthentication(BaseAuthentication):
         return self.keyword
 
 
-# claude 수정 (2026-12-30): EXTERNAL_API_KEY 하나에 의뢰서 전체용 키와 '정규' 전용 loginid 별 키를 함께 적을 수 있게 해석
+# claude 수정 (2026-12-30): API 마다 키를 나누고 그 키를 쓸 수 있는 loginid 를 적는 방식 — 권한은 loginid 를 더하거나 빼서 준다
 @lru_cache(maxsize=1)
 def _parse_external_api_keys(raw):
-    """'기존키,loginid:key,loginid:key' 를 (의뢰서 전체용 키, {loginid: '정규' 전용 키}) 로 나눈다(설정값이 같으면 한 번만 해석한다).
+    """'API이름:key:loginid+loginid,…' 를 (loginid 없는 기존 키, {API 이름: (key, loginid 집합)}) 로 바꾼다(같은 값은 한 번만 해석한다).
 
-    - loginid 없는 키는 **맨 앞 1개만** 의뢰서 전체용으로 인정한다. 뒤에 있으면 loginid 를 빠뜨린 것으로 보고 무시한다
-      (실수로 의뢰서 전체가 열리지 않게 한다).
-    - loginid 나 키가 겹치면 누구 것인지 정할 수 없으므로 겹친 loginid 항목을 모두 무시한다. 의뢰서 전체용 키는 영향받지 않는다.
+    - loginid 없이 키만 적은 항목은 **맨 앞 1개만** 의뢰서 전체용 기존 키로 인정한다. 뒤에 있으면 무시한다
+      (잘못 적은 키로 의뢰서 전체가 열리지 않게 한다).
+    - 형식이 틀리거나 모르는 API 이름이면 무시한다. 같은 API 를 두 번 적거나 두 API 가 같은 키를 쓰면 겹친 항목을 모두 무시한다.
+      기존 키는 영향받지 않으며, 의뢰서 전체 API 만 기존 키와 같은 키를 쓸 수 있다(loginid 방식으로 옮기는 동안 함께 적기 위해).
     - 키 값은 로그에 남기지 않는다.
     """
-    full_key = ''
-    pairs = []
+    legacy_key = ''
+    entries = []
     for order, item in enumerate((i.strip() for i in raw.split(',')), start=1):
         if not item:
             continue
-        if order == 1 and ':' not in item:
-            full_key = item
+        if order == 1 and EXTERNAL_KEY_FIELD_SEPARATOR not in item:
+            legacy_key = item
             continue
-        loginid, _, key = (part.strip() for part in item.partition(':'))
-        if loginid and key:
-            pairs.append((loginid, key))
-        else:
-            logger.warning('[ExternalAPI] EXTERNAL_API_KEY %d번째 항목이 loginid:key 형식이 아니어서 무시합니다', order)
+        fields = [f.strip() for f in item.split(EXTERNAL_KEY_FIELD_SEPARATOR)]
+        loginids = frozenset(
+            i.strip() for i in fields[-1].split(EXTERNAL_KEY_LOGINID_SEPARATOR) if i.strip()
+        )
+        if len(fields) != EXTERNAL_KEY_FIELD_COUNT or fields[0] not in EXTERNAL_API_NAMES or not fields[1] or not loginids:
+            logger.warning(
+                '[ExternalAPI] EXTERNAL_API_KEY %d번째 항목이 API이름:key:loginid 형식이 아니거나 없는 API 이름이어서 무시합니다', order)
+            continue
+        entries.append((fields[0], fields[1], loginids))
 
-    loginid_counts = Counter(loginid for loginid, _ in pairs)
-    key_counts = Counter([full_key, *(key for _, key in pairs)])
-    match_keys = {}
-    for loginid, key in pairs:
-        if loginid_counts[loginid] > 1 or key_counts[key] > 1:
-            logger.warning('[ExternalAPI] EXTERNAL_API_KEY 의 loginid=%s 항목은 loginid 나 키가 겹쳐 무시합니다', loginid)
+    name_counts = Counter(name for name, _, _ in entries)
+    key_counts = Counter(key for _, key, _ in entries)
+    keys = {}
+    for name, key, loginids in entries:
+        same_as_legacy = key == legacy_key and name != EXTERNAL_API_DOCUMENTS
+        if name_counts[name] > 1 or key_counts[key] > 1 or same_as_legacy:
+            logger.warning('[ExternalAPI] EXTERNAL_API_KEY 의 %s 항목은 API 이름이나 키가 겹쳐 무시합니다', name)
         else:
-            match_keys[loginid] = key
-    return full_key, match_keys
+            keys[name] = (key, loginids)
+    return legacy_key, keys
 
 
 def external_api_keys():
-    """지금 설정된 (의뢰서 전체용 키, {loginid: '정규' 전용 키})."""
+    """지금 설정된 (loginid 없는 기존 키, {API 이름: (key, loginid 집합)})."""
     return _parse_external_api_keys(getattr(settings, 'EXTERNAL_API_KEY', '') or '')
 
 
-class ExternalApiKeyAuthentication(BaseAuthentication):
-    """외부 읽기 전용 API용 고정 키 인증.
+def _same_key(provided, expected):
+    """상수시간 비교. 헤더에 한글 등 ASCII 가 아닌 글자가 오면 str 비교는 예외가 나므로 bytes 로 비교한다."""
+    return bool(expected) and hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8'))
 
-    요청 헤더 `X-API-Key` 값을 settings.EXTERNAL_API_KEY 맨 앞의 의뢰서 전체용 키와 상수시간 비교(hmac.compare_digest)한다.
-    로그인 계정과 무관하므로 인증 성공 시 AnonymousUser 를 반환하고, 권한 판단은
-    이 인증 성공 여부만 보는 별도 permission 클래스(views.HasExternalApiKey)에 위임한다.
+
+class ExternalApiKeyAuthentication(BaseAuthentication):
+    """외부 읽기 전용 API 공통 인증 — 그 API 의 키(`X-API-Key`)와 그 키에 등록된 loginid(`X-Login-Id`)를 함께 검사한다.
+
+    API 마다 `api_name` 을 정한 하위 클래스를 쓴다. 로그인 계정과 무관하므로 인증 성공 시 AnonymousUser 를 반환하고
+    통과한 loginid 는 request.auth 에 담는다. 권한 판단은 이 인증 성공 여부만 보는 별도 permission 클래스
+    (views.HasExternalApiKey)에 위임한다.
     """
+    api_name = None
 
     def authenticate(self, request):
         provided = request.headers.get('X-API-Key', '')
-        expected, _ = external_api_keys()
+        loginid = request.headers.get('X-Login-Id', '')
+        if not provided and not loginid:
+            return None  # 인증 시도 안 함(permission 에서 401 처리)
 
-        if not provided:
-            return None  # 헤더 없음 → 인증 시도 안 함(permission 에서 403 처리)
-
-        # claude 수정 (2026-12-30): 키에 한글 등 ASCII 가 아닌 글자가 오면 str 비교가 예외를 내 500 이 나가던 것을 bytes 비교로 바꿔 401 로 응답
-        if not expected or not hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8')):
-            raise AuthenticationFailed('유효하지 않은 API Key입니다.')
-
-        return (AnonymousUser(), None)
+        key, loginids = external_api_keys()[1].get(self.api_name, ('', frozenset()))
+        if not _same_key(provided, key) or loginid not in loginids:
+            raise AuthenticationFailed(EXTERNAL_AUTH_MESSAGE)
+        return (AnonymousUser(), loginid)
 
     def authenticate_header(self, request):
         """401 응답에 실을 WWW-Authenticate 스킴.
@@ -181,28 +199,16 @@ class ExternalApiKeyAuthentication(BaseAuthentication):
         return 'X-API-Key'
 
 
-# claude 수정 (2026-12-30): '정규' 매칭 외부 API 용 loginid 별 키 — 키를 받은 loginid 만 쓸 수 있게 추가
-class ExternalMatchKeyAuthentication(BaseAuthentication):
-    """'정규' 매칭 외부 API 용 loginid + API Key 인증.
-
-    `X-Login-Id` 의 loginid 에 발급된 키와 `X-API-Key` 값이 같을 때만 통과한다 — 다른 사람의 키는 쓸 수 없다.
-    사이트 로그인 계정과 무관하므로 AnonymousUser 를 돌려주고, 통과한 loginid 는 request.auth 에 담는다.
-    """
+class ExternalDocumentsAuthentication(ExternalApiKeyAuthentication):
+    """의뢰서 전체 API 인증 — loginid 없이 부르던 기존 사용자가 끊기지 않게 기존 키도 받는다."""
+    api_name = EXTERNAL_API_DOCUMENTS
 
     def authenticate(self, request):
-        loginid = request.headers.get('X-Login-Id', '')
-        provided = request.headers.get('X-API-Key', '')
-        if not loginid and not provided:
-            return None  # 인증 시도 안 함(permission 에서 401 처리)
+        if _same_key(request.headers.get('X-API-Key', ''), external_api_keys()[0]):
+            return (AnonymousUser(), None)
+        return super().authenticate(request)
 
-        _, match_keys = external_api_keys()
-        expected = match_keys.get(loginid, '')
-        # 헤더에 ASCII 가 아닌 글자가 오면 str 비교는 예외가 나므로 bytes 로 비교한다
-        matched = hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8'))
-        if not expected or not matched:
-            raise AuthenticationFailed(EXTERNAL_MATCH_AUTH_MESSAGE)
-        return (AnonymousUser(), loginid)
 
-    def authenticate_header(self, request):
-        """인증 실패를 403 이 아니라 401 로 응답하게 한다(ExternalApiKeyAuthentication 과 같은 이유)."""
-        return 'X-API-Key'
+class ExternalExtraMatchesAuthentication(ExternalApiKeyAuthentication):
+    """'정규' 매칭 API 인증."""
+    api_name = EXTERNAL_API_EXTRA_MATCHES
