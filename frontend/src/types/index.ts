@@ -819,11 +819,27 @@ export interface ExtraMatchRow extends ExtraMatchExtraRow {
   changed: boolean;     // 고른 뒤 내용이 바뀌어 다시 확인해야 하는 행
 }
 
+// claude 수정 (2026-12-30): P 합의 뒤 바뀐 매칭 표시용 — backend extra_match._changes_after_confirm 형식 그대로
+/** P 합의 당시의 짝 (extra null = 대상 없음) */
+export interface ExtraMatchPair {
+  jayer: ExtraMatchExtraRow;
+  extra: ExtraMatchExtraRow | null;
+}
+
+export interface ExtraMatchChanges {
+  count: number;
+  by: string;                                    // 마지막으로 바꾼 사람
+  at: string | null;
+  rows: Record<string, ExtraMatchPair | null>;   // 바뀐 행 key → 당시 짝 (null = 당시에 없던 행)
+  removed: ExtraMatchPair[];                     // 매칭 대상에서 빠진 행(ST 'X' 등)
+}
+
 export interface ExtraLayerMatch {
   enabled: boolean;     // 키워드(.env)가 설정돼 있는지 — false 면 '정규' 탭이 없다
   keywords: string[];
   rows: ExtraMatchRow[];
   extras: ExtraMatchExtraRow[];
+  changes?: ExtraMatchChanges | null;   // P 합의 당시와 달라진 매칭. 없으면 null
   confirmed: boolean;   // P팀 최종 합의로 확정됐는지
   can_edit: boolean;
 }
