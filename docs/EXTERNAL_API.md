@@ -7,7 +7,7 @@
 - 백엔드: `backend/api/authentication.py` (`ExternalApiKeyAuthentication`), `backend/api/views.py` (`HasExternalApiKey`, `ExternalRequestDocumentViewSet`), `backend/api/serializers.py` (`ExternalRequestDocumentSerializer`)
 - 라우트 등록: `backend/api/urls.py`
 - 설정: `backend/config/settings/base.py`(`EXTERNAL_API_KEY`), `.env` / `.env.dev`
-- **'정규' 매칭만 필요한 외부 사용자**에게는 이 고정 키를 주지 않는다 — loginid 별 토큰으로 여는 전용 API 가 따로 있다(**§6**, 2026-12-30).
+- **'정규' 매칭만 필요한 외부 사용자**에게는 의뢰서 전체용 키를 주지 않는다 — 같은 `EXTERNAL_API_KEY` 에 `loginid:key` 로 적는 전용 API 가 따로 있다(**§6**, 2026-12-30).
 
 ---
 
@@ -18,8 +18,8 @@
 | 경로 | 대상 | 인증 수단 | 열리는 범위 |
 |---|---|---|---|
 | ① 사이트 로그인 | 브라우저 사용자 | SSO 로그인 후 발급되는 HttpOnly 쿠키 `approval_system_token` (`CookieJWTAuthentication`) | 내부 API 전체(역할별 권한은 각 API 가 판단) |
-| ② 외부 연동 | 다른 시스템 | `X-API-Key` (`ExternalApiKeyAuthentication`) | **`GET /api/external/v1/documents/`·`/{id}/` 두 개뿐** — 이 키로는 내부 API 가 열리지 않는다(403) |
-| ③ '정규' 매칭 전용 외부 연동 | 토큰을 받은 외부 사용자 | `X-Login-Id` + `X-API-Key`(그 loginid 의 토큰, `ExternalMatchTokenAuthentication`) | **`GET /api/external/v1/extra-matches/` 하나뿐** — ②의 주소와 내부 API 는 열리지 않고, ②의 키로 이 주소도 열리지 않는다 |
+| ② 외부 연동 | 다른 시스템 | `X-API-Key` = `EXTERNAL_API_KEY` 맨 앞의 키(`ExternalApiKeyAuthentication`) | **`GET /api/external/v1/documents/`·`/{id}/` 두 개뿐** — 이 키로는 내부 API 가 열리지 않는다(403) |
+| ③ '정규' 매칭 전용 외부 연동 | 키를 받은 외부 사용자 | `X-Login-Id` + `X-API-Key` = `EXTERNAL_API_KEY` 의 `loginid:key` 짝(`ExternalMatchKeyAuthentication`) | **`GET /api/external/v1/extra-matches/` 하나뿐** — ②의 주소와 내부 API 는 열리지 않고, ②의 키로 이 주소도 열리지 않는다 |
 
 로그인 없이 닿는 예외는 SSO 로그인 흐름 3개(`/api/auth/oidc/login/`·`callback/`·`logout/`)와,
 **컨테이너 안 루프백 접속에만** 답하는 `/api/health/`(Docker healthcheck 용 — nginx·공개 포트 경유는 403) 뿐이다.
@@ -30,8 +30,8 @@
 - Django admin(`/admin/`) 라우트 제거.
 
 **회귀 고정**: `backend/api/tests.py` 의 `PublicEndpointAllowlistTest` 가 등록된 **모든 URL** 을 순회해
-(무인증 / API Key 만 / '정규' 전용 토큰만) GET·POST 를 보내고, 위 허용 목록 밖에서 2xx·3xx 가 나오면 실패한다.
-허용 목록을 늘려야 하면 이 절과 테스트의 `ANON_ALLOWED`·`KEY_ALLOWED_PREFIX`·`MATCH_TOKEN_ALLOWED` 를 함께 고친다.
+(무인증 / 의뢰서 전체용 키만 / '정규' 전용 키만) GET·POST 를 보내고, 위 허용 목록 밖에서 2xx·3xx 가 나오면 실패한다.
+허용 목록을 늘려야 하면 이 절과 테스트의 `ANON_ALLOWED`·`KEY_ALLOWED_PREFIX`·`MATCH_KEY_ALLOWED` 를 함께 고친다.
 전후 실측과 개별 회귀 테스트는 `docs/E2E_TEST_AND_BUGS.md` §5-7.
 
 ---
@@ -46,8 +46,23 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 ```env
-EXTERNAL_API_KEY=<위에서 생성한 값>
+EXTERNAL_API_KEY=<의뢰서 전체용 키>,<A 의 loginid>:<A 의 키>,<B 의 loginid>:<B 의 키>
 ```
+
+**(2026-12-30) 한 항목에 여러 키를 적는다.** 적는 모양이 곧 볼 수 있는 범위다.
+
+| 적는 모양 | 여는 주소 | 보내는 헤더 |
+|---|---|---|
+| `키` — **맨 앞 1개만** | `/api/external/v1/documents/` 의뢰서 전체(§2) | `X-API-Key` |
+| `loginid:키` — 여러 개 가능 | `/api/external/v1/extra-matches/` '정규' 매칭만(§6) | `X-Login-Id` + `X-API-Key` |
+
+- 키 하나만 적은 종전 설정은 그대로 동작한다. 의뢰서 전체용 키가 필요 없으면 `loginid:키` 부터 적는다.
+- **키에 쉼표(`,`)·콜론(`:`)을 쓰지 않는다** — 항목 구분 글자라 키가 잘린다(`secrets.token_urlsafe` 로 만든 키에는 없다).
+- 맨 앞이 아닌데 loginid 가 없는 키는 loginid 를 빠뜨린 것으로 보고 **무시한다**(실수로 의뢰서 전체가 열리지 않게).
+- loginid 나 키가 겹치면 겹친 `loginid:키` 항목을 **모두** 무시한다. 맨 앞 키는 다른 항목이 잘못돼도 영향받지 않는다.
+- 무시한 항목은 첫 호출 때 `[ExternalAPI] EXTERNAL_API_KEY …` 경고 로그로 남는다(키 값은 남기지 않는다).
+- ⚠️ **배포 순서**: 2026-12-30 이전 코드는 이 값 전체를 키 하나로 읽는다. `loginid:키` 는 이 코드를 배포할 때 함께 추가하고,
+  이전 버전으로 되돌릴 때는 맨 앞 키만 남긴다. 그러지 않으면 의뢰서 전체용 키 사용자가 401 을 받는다.
 
 값을 넣거나 바꾼 뒤에는 backend 컨테이너 재시작이 필요하다(`load_dotenv()`가 프로세스 시작 시 1회만 로드).
 
@@ -75,7 +90,7 @@ EXTERNAL_API_KEY=<위에서 생성한 값>
 ### 요청 헤더
 
 ```
-X-API-Key: <EXTERNAL_API_KEY 값>
+X-API-Key: <EXTERNAL_API_KEY 맨 앞의 의뢰서 전체용 키>
 ```
 
 ### 응답 예시 (목록)
@@ -176,7 +191,7 @@ curl -H "X-API-Key: <키>" \
   - 상태: **전체 상태**(draft 포함) 노출. 내부 정책(`RequestDocumentViewSet.get_queryset()`)은 draft를 작성자 본인/그룹 멤버/MASTER로 제한하지만, 이 외부 엔드포인트는 그 제한을 적용하지 않는다(의도된 동작).
   - 필드: `additional_notes` 포함 **전체 필드** 노출. `requester_email` 등 개인 이메일 정보가 포함된다.
   - 단, 로그인 사용자 컨텍스트에 의존하는 권한 플래그(`can_edit`/`can_withdraw`/`pause_request` 등, 내부 `DocPermFieldsMixin`)는 외부 요청에 의미가 없으므로 제외했다.
-- **키 유출 시 영향**: 단일 고정 키이므로 유출되면 회수(재발급) 전까지 전체 이력(모든 상태 + 개인정보 포함)이 노출된다. **주기적 키 교체를 권장**한다.
+- **키 유출 시 영향**: 의뢰서 전체용 키는 하나를 함께 쓰므로 유출되면 회수(재발급) 전까지 전체 이력(모든 상태 + 개인정보 포함)이 노출된다. **주기적 키 교체를 권장**한다.
 - **HTTPS 필수**: 운영은 nginx가 443(HTTPS)만 개방하므로 키가 평문 네트워크로 노출되지 않는다. 개발(10011, HTTP)에서 테스트 시에는 키 노출에 유의.
 - **Rate limiting / 영속 접근 로깅은 현재 미구현**이다. 실제 운영 노출 전 과다 조회 방지(Throttle)·접근 로그 적재(DB/파일) 여부를 별도로 결정해야 한다.
 - **필터 조건 서버 콘솔 출력**: `/api/external/v1/documents/` 목록 조회 시마다 `product_name`/`p_approved`/`fields` 파라미터와 매칭 건수를 `print()`로 서버 콘솔에 남긴다(`docker logs`로 확인). **HTTP 응답 바디에는 포함되지 않으며**, DB에 영속 저장되지도 않는다(위 "영속 접근 로깅 미구현"과는 별개의 즉시성 디버그 출력).
@@ -198,43 +213,33 @@ curl -H "X-API-Key: <키>" \
 
 ---
 
-## 6. '정규' 매칭 전용 API — loginid 별 토큰 (2026-12-30)
+## 6. '정규' 매칭 전용 API — loginid 별 키 (2026-12-30)
 
-**의도(사용자)**: 토큰을 받은 외부 사용자만, 결재 현황에 있는 의뢰서의 XXXXXX '정규' 탭 정보를 **주기적으로 전부** 가져가게 한다.
-A 에게 준 토큰을 B 가 자기 loginid 로 쓰면 거부한다. 의뢰 상세·이메일·결재자 정보는 보내지 않는다.
+**의도(사용자)**: 키를 받은 외부 사용자만, 결재 현황에 있는 의뢰서의 XXXXXX '정규' 탭 정보를 **주기적으로 전부** 가져가게 한다.
+A 에게 준 키를 B 가 자기 loginid 로 쓰면 거부한다. 의뢰 상세·이메일·결재자 정보는 보내지 않는다.
 
-### 6.1 토큰 발급·회수
+### 6.1 키 발급·회수
 
-`.env`(운영) / `.env.dev`(개발)에 `loginid:토큰` 을 쉼표로 이어 **한 줄로** 적는다.
+`.env`(운영) / `.env.dev`(개발)의 `EXTERNAL_API_KEY` 에 `loginid:키` 를 덧붙인다(형식·주의사항은 §1). 사람마다 새 키를 만든다.
+맨 앞의 의뢰서 전체용 키는 건드리지 않는다.
 
-```bash
-# 사람마다 새로 만든다
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-```env
-EXTERNAL_MATCH_API_TOKENS=<A 의 loginid>:<A 의 토큰>,<B 의 loginid>:<B 의 토큰>
-```
-
-- 발급·교체·회수(그 항목 삭제) 모두 **backend 재시작 뒤** 반영된다. 비우면 아무도 쓸 수 없다.
-- 형식이 틀린 항목은 무시한다. **loginid 나 토큰이 겹치면 겹친 항목을 모두 무시한다** — 누구 것인지 정할 수 없기 때문이다.
-  첫 호출 때 `[ExternalAPI] EXTERNAL_MATCH_API_TOKENS …` 경고 로그가 남는다(토큰 값은 남기지 않는다).
+- 발급·교체·회수(그 항목 삭제) 모두 **backend 재시작 뒤** 반영된다.
 - loginid 는 대소문자까지 같아야 한다. 이 사이트에 등록된 계정인지는 확인하지 않는다(외부 사용자는 계정이 없을 수 있다).
 
 ### 6.2 호출
 
 ```bash
-curl -H "X-Login-Id: <loginid>" -H "X-API-Key: <토큰>" https://<서버주소>/api/external/v1/extra-matches/
+curl -H "X-Login-Id: <loginid>" -H "X-API-Key: <키>" https://<서버주소>/api/external/v1/extra-matches/
 ```
 
-| 보낸 loginid | 보낸 토큰 | 결과 |
+| 보낸 loginid | 보낸 키 | 결과 |
 |---|---|---|
-| A | A 의 토큰 | `200` |
-| B | A 의 토큰 | `401` |
-| 토큰을 받은 적 없는 loginid | 아무 값 | `401` |
+| A | A 의 키 | `200` |
+| B | A 의 키 | `401` |
+| 키를 받은 적 없는 loginid | 아무 값 | `401` |
 | 둘 중 하나라도 없음 | — | `401` |
 
-- 틀린 쪽이 loginid 인지 토큰인지는 응답에서 알려 주지 않는다. 쓰기 메서드는 `405`.
+- 틀린 쪽이 loginid 인지 키인지는 응답에서 알려 주지 않는다. 쓰기 메서드는 `405`.
 - 필터·페이지네이션은 없다. 대상 전체를 최근 작성 순으로 한 번에 돌려준다.
 
 ### 6.3 응답
@@ -274,16 +279,16 @@ curl -H "X-Login-Id: <loginid>" -H "X-API-Key: <토큰>" https://<서버주소>/
 
 ### 6.4 보안 주의
 
-- **막지 못하는 것**: B 가 A 의 토큰과 **A 의 loginid 를 함께** 보내면 통과한다. 서버는 실제로 누가 보냈는지 알 수 없다
-  (접속 IP 제한은 넣지 않기로 했다 — 2026-12-30 사용자 결정). 유출이 의심되면 그 사람의 토큰을 새로 바꾼다.
+- **막지 못하는 것**: B 가 A 의 키와 **A 의 loginid 를 함께** 보내면 통과한다. 서버는 실제로 누가 보냈는지 알 수 없다
+  (접속 IP 제한은 넣지 않기로 했다 — 2026-12-30 사용자 결정). 유출이 의심되면 그 사람의 키를 새로 바꾼다.
 - 조회할 때마다 `[ExternalAPI] extra-matches loginid=… -> N건` 로그가 남는다. loginid 는 요청에 적힌 값이다.
-- 토큰은 포피바라 답변의 비밀값 유출 검사 대상이다(`docs/REQUEST.md`).
+- 키는 포피바라 답변의 비밀값 유출 검사 대상이다(`docs/REQUEST.md`).
 
 ### 6.5 코드
 
 | 위치 | 역할 |
 |---|---|
-| `authentication.py` `external_match_tokens` / `ExternalMatchTokenAuthentication` | 설정 해석 / loginid·토큰 검증 |
-| `views.py` `HasExternalMatchToken`, `ExternalExtraMatchListView` | 권한 / 대상 의뢰서 조회 |
+| `authentication.py` `external_api_keys` / `ExternalMatchKeyAuthentication` | 설정 해석 / loginid·키 검증 |
+| `views.py` `HasExternalMatchKey`, `ExternalExtraMatchListView` | 권한 / 대상 의뢰서 조회 |
 | `extra_match.py` `external_tab_payload` | 응답 한 건 |
-| `tests.py` `ExternalMatchTokenAccessTest`, `ExtraMatchTest`(`test_external_tab_*`), `PublicEndpointAllowlistTest` | 인증 / 응답 내용 / 다른 API 가 열리지 않는지 |
+| `tests.py` `ExternalMatchKeyAccessTest`, `ExtraMatchTest`(`test_external_tab_*`), `PublicEndpointAllowlistTest` | 인증 / 응답 내용 / 다른 API 가 열리지 않는지 |
