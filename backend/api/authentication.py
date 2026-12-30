@@ -2,6 +2,8 @@
 Cookie 기반 JWT 인증 클래스
 """
 import hmac
+from collections import Counter
+from functools import lru_cache
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
@@ -18,6 +20,8 @@ INVALID_TOKEN_MESSAGE = '유효하지 않은 토큰입니다.'
 AUTH_ERROR_MESSAGE = '인증 오류가 발생했습니다.'
 # claude 수정 (2026-12-18): refresh 토큰의 type 값 — 로그인 확인(access)에는 받지 않는다
 REFRESH_TOKEN_TYPE = 'refresh'
+# claude 수정 (2026-12-30): '정규' 매칭 외부 API 거부 문구 — loginid·토큰 중 어느 쪽이 틀렸는지 알려 주지 않는다
+EXTERNAL_MATCH_AUTH_MESSAGE = '유효하지 않은 loginid 또는 토큰입니다.'
 
 
 class CookieJWTAuthentication(BaseAuthentication):
@@ -133,4 +137,63 @@ class ExternalApiKeyAuthentication(BaseAuthentication):
         (`rest_framework.views.exception_handler`). 잘못된 키는 "권한 없음"이 아니라
         "인증 실패"이므로 401 이 맞다.
         """
+        return 'X-API-Key'
+
+
+# claude 수정 (2026-12-30): '정규' 매칭 외부 API 용 loginid 별 토큰 — 토큰을 받은 loginid 만 쓸 수 있게 추가
+@lru_cache(maxsize=1)
+def _parse_external_match_tokens(raw):
+    """'loginid:토큰,loginid:토큰' 을 {loginid: 토큰} 으로 바꾼다(설정값이 같으면 한 번만 해석한다).
+
+    형식이 틀린 항목은 무시한다. loginid 나 토큰이 겹치면 누구 것인지 정할 수 없으므로 겹친 항목을 **모두** 무시한다.
+    토큰 값은 로그에 남기지 않는다.
+    """
+    pairs = []
+    for order, item in enumerate((i.strip() for i in raw.split(',')), start=1):
+        if not item:
+            continue
+        loginid, _, token = (part.strip() for part in item.partition(':'))
+        if loginid and token:
+            pairs.append((loginid, token))
+        else:
+            logger.warning('[ExternalAPI] EXTERNAL_MATCH_API_TOKENS %d번째 항목의 형식이 잘못돼 무시합니다', order)
+
+    loginid_counts = Counter(loginid for loginid, _ in pairs)
+    token_counts = Counter(token for _, token in pairs)
+    tokens = {}
+    for loginid, token in pairs:
+        if loginid_counts[loginid] > 1 or token_counts[token] > 1:
+            logger.warning('[ExternalAPI] EXTERNAL_MATCH_API_TOKENS 의 loginid=%s 항목은 loginid 나 토큰이 겹쳐 무시합니다', loginid)
+        else:
+            tokens[loginid] = token
+    return tokens
+
+
+def external_match_tokens():
+    """지금 설정된 '정규' 매칭 외부 API 의 {loginid: 토큰}."""
+    return _parse_external_match_tokens(getattr(settings, 'EXTERNAL_MATCH_API_TOKENS', '') or '')
+
+
+class ExternalMatchTokenAuthentication(BaseAuthentication):
+    """'정규' 매칭 외부 API 용 loginid + 토큰 인증.
+
+    `X-Login-Id` 의 loginid 에 발급된 토큰과 `X-API-Key` 값이 같을 때만 통과한다 — 다른 사람의 토큰은 쓸 수 없다.
+    사이트 로그인 계정과 무관하므로 AnonymousUser 를 돌려주고, 통과한 loginid 는 request.auth 에 담는다.
+    """
+
+    def authenticate(self, request):
+        loginid = request.headers.get('X-Login-Id', '')
+        provided = request.headers.get('X-API-Key', '')
+        if not loginid and not provided:
+            return None  # 인증 시도 안 함(permission 에서 401 처리)
+
+        expected = external_match_tokens().get(loginid, '')
+        # 헤더에 ASCII 가 아닌 글자가 오면 str 비교는 예외가 나므로 bytes 로 비교한다
+        matched = hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8'))
+        if not expected or not matched:
+            raise AuthenticationFailed(EXTERNAL_MATCH_AUTH_MESSAGE)
+        return (AnonymousUser(), loginid)
+
+    def authenticate_header(self, request):
+        """인증 실패를 403 이 아니라 401 로 응답하게 한다(ExternalApiKeyAuthentication 과 같은 이유)."""
         return 'X-API-Key'
