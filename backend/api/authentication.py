@@ -125,7 +125,8 @@ class ExternalApiKeyAuthentication(BaseAuthentication):
         if not provided:
             return None  # 헤더 없음 → 인증 시도 안 함(permission 에서 403 처리)
 
-        if not expected or not hmac.compare_digest(provided, expected):
+        # claude 수정 (2026-12-30): 키에 한글 등 ASCII 가 아닌 글자가 오면 str 비교가 예외를 내 500 이 나가던 것을 bytes 비교로 바꿔 401 로 응답
+        if not expected or not hmac.compare_digest(provided.encode('utf-8'), expected.encode('utf-8')):
             raise AuthenticationFailed('유효하지 않은 API Key입니다.')
 
         return (AnonymousUser(), None)
