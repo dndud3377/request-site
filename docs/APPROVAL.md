@@ -3574,7 +3574,7 @@ MAP 삭제 그룹 분리, 빈 키 미판정, 기존 반려 문서 재상신 비�
 
 ### 확정·재상신
 - P 단계가 끝나는 순간의 결과를 확정해 외부 API `extra_layer_match` 로 내보낸다(`docs/EXTERNAL_API.md` §2). 확정 뒤에는 키워드를 바꿔도 결과가 그대로다.
-- '정규' 탭의 행 전부를 확정 전 것까지 보내는 전용 외부 API 가 따로 있다(2026-12-30, loginid 별 키, 결재 완료·임시저장 제외) — `docs/EXTERNAL_API.md` §6.
+- '정규' 탭의 행 전부를 확정 전 것까지 보내는 전용 외부 API 가 따로 있다(2026-12-30, API 별 키 + 등록된 loginid, 결재 완료·임시저장 제외) — `docs/EXTERNAL_API.md` §6.
 - 새 회차를 상신하면(`layer_drift.reset_document_drift`) 확정은 지우고 P팀이 고른 값은 남긴다. **그 Layer 의 행 구성(SP·SD·Layer·PP)이
   달라진 Layer 만** 다시 확인한다('내용 변경' 표시, Update 날짜는 보지 않는다).
 - 확정 뒤 J-ayer 행이 'X' 가 되면 그 짝만 빠지고 P 합의는 유지된다(남은 행을 새로 자동 매칭하지 않는다).
