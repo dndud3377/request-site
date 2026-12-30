@@ -19007,6 +19007,91 @@ class ExtraMatchTest(TestCase):
         self._pick(self.master, doc, {'B': 'xa'})
         self.assertTrue(self._external(doc)['confirmed'])
 
+    # ----- P 합의 뒤 변경 표시 (2026-12-30) -----
+
+    def _changes(self, doc):
+        """{J SP: P 합의 당시 XXXXXX SP('' = 대상 없음, None = 당시에 없던 행)}, 빠진 {J SP: 당시 XXXXXX SP}, 바꾼 사람"""
+        match = self._match(doc)
+        changes = match['changes']
+        if changes is None:
+            return None
+        self.assertEqual(changes['count'], len(changes['rows']) + len(changes['removed']))
+
+        def extra_sp(pair):
+            return None if pair is None else (pair['extra'] or {'sp': ''})['sp']
+        sps = {r['key']: r['sp'] for r in match['rows']}
+        return ({sps[key]: extra_sp(p) for key, p in changes['rows'].items()},
+                {p['jayer']['sp']: extra_sp(p) for p in changes['removed']}, changes['by'])
+
+    def _confirmed_doc(self):
+        """A 는 자동, D1·D2 는 P팀이 고른 뒤 P 합의까지 끝난 문서."""
+        rows = [self._j('A', '10'), self._j('D1', '40'), self._j('D2', '40')]
+        doc = self._doc(rows, [self._x('x10', '10'), self._x('xa', '40'), self._x('xb', '40')])
+        self._pick(self.p_owner, doc, {'D1': 'xa', 'D2': 'xb'})
+        self.assertIsNone(self._match(doc)['changes'])
+        self._approve(self.p_owner, doc, 'P')
+        self.assertIsNone(self._changes(doc))
+        return doc, rows
+
+    def _patch_rows(self, user, doc, rows):
+        self.client.force_authenticate(user=user)
+        r = self.client.patch(f'/api/documents/{doc.id}/', {
+            'additional_notes': json.dumps({'detail': {}, 'jayerRows': rows})}, format='json')
+        self.assertEqual(r.status_code, 200, r.content)
+
+    def test_changes_compare_with_p_agreed_value(self):
+        """여러 번 고쳐도 P 합의 당시 값과 비교하고, 원래 값으로 되돌리면 표시가 사라진다."""
+        doc, _rows = self._confirmed_doc()
+        self._pick(self.master, doc, {'D1': 'xb', 'D2': 'xa'})
+        self._pick(self.master, doc, {'D1': '', 'A': ''})
+        self.assertEqual(self._changes(doc), ({'A': 'x10', 'D1': 'xa', 'D2': 'xb'}, {}, 'em_m'))
+        self.assertIsNotNone(self._match(doc)['changes']['at'])
+        self.assertEqual({i['jayer']['sp'] for i in self._external(doc)['items']}, {'D2'})
+        self._pick(self.master, doc, {'A': 'x10', 'D1': 'xb', 'D2': 'xa'})
+        self._pick(self.master, doc, {'D1': 'xa', 'D2': 'xb'})
+        self.assertIsNone(self._changes(doc))
+
+    def test_changes_by_jayer_edit(self):
+        """MASTER 결재 유지 수정·작성자의 중단 중 수정으로 J-ayer 가 바뀐 것도 잡고, 매칭과 무관한 수정은 표시하지 않는다."""
+        for user, status in ((self.master, 'under_review'), (self.author, 'pause')):
+            with self.subTest(status=status):
+                doc, rows = self._confirmed_doc()
+                RequestDocument.objects.filter(pk=doc.pk).update(status=status)
+                rows[0]['item_id'] = 'NEW'
+                self._patch_rows(user, doc, rows)
+                self.assertIsNone(self._changes(doc))
+                rows[0]['st'] = 'X'
+                rows[1]['sd'] = 'D1 NEW ADI CD'
+                self._patch_rows(user, doc, rows)
+                self.assertEqual(self._changes(doc), ({'D1': 'xa'}, {'A': 'x10'}, user.username))
+                rows[0]['st'] = 'O'
+                rows[1]['sd'] = 'D1 adi cd'
+                self._patch_rows(user, doc, rows)
+                self.assertIsNone(self._changes(doc))
+
+    def test_changes_by_new_jayer_row(self):
+        """P 합의 뒤 새로 생긴 J-ayer 행은 당시 값이 없는 변경이다. 같은 Layer 의 XXXXXX 가 없으면 매칭과 무관하다."""
+        doc, rows = self._confirmed_doc()
+        self._patch_rows(self.master, doc, rows + [self._j('N1', '10'), self._j('N2', '99')])
+        self.assertEqual(self._changes(doc), ({'N1': None}, {}, 'em_m'))
+
+    def test_changes_by_shared_filter(self):
+        doc, _rows = self._confirmed_doc()
+        self.client.force_authenticate(user=self.j_user)
+        r = self.client.post('/api/layer-filter-sets/', {'table': 'J', 'label': 'f', 'words': {'pp': ['PP_A']}}, format='json')
+        self.assertEqual(r.status_code, 201, r.content)
+        self.assertEqual(self._changes(doc), ({}, {'A': 'x10'}, 'em_j'))
+
+    def test_changes_keep_approvals_and_reset_on_new_round(self):
+        doc, rows = self._confirmed_doc()
+        self._approve(self.master, doc, 'J')
+        self._pick(self.master, doc, {'A': ''})
+        self.assertEqual({s.agent: s.action for s in doc.approval_steps.filter(agent__in=('P', 'J'))},
+                         {'P': 'approved', 'J': 'approved'})
+        self.assertIsNotNone(self._changes(doc))
+        self._new_round(doc, rows, [self._x('x10', '10'), self._x('xa', '40'), self._x('xb', '40')])
+        self.assertIsNone(self._changes(doc))
+
     # ----- 재상신 -----
 
     def _new_round(self, doc, j_rows, x_rows):
