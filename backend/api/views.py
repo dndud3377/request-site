@@ -23,6 +23,7 @@ from PIL import Image, UnidentifiedImageError
 from rest_framework import viewsets, status, filters, mixins
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.response import Response
+from rest_framework.views import APIView  # claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API
 from rest_framework.permissions import AllowAny, BasePermission, SAFE_METHODS
 from rest_framework.exceptions import ValidationError, NotAuthenticated, PermissionDenied
 from django.conf import settings
@@ -56,7 +57,7 @@ from . import withdraw_snapshots
 from . import layer_drift
 from . import applied_map_option  # claude 수정 (2026-12-07): 공정 탭 '적용된 Map Option' 기록(_advance_to_parallel)
 from . import extra_match  # claude 수정 (2026-12-28): XXXXXX '정규' 매칭(approve_step·update_extra_match)
-from .authentication import ExternalApiKeyAuthentication
+from .authentication import ExternalApiKeyAuthentication, ExternalMatchTokenAuthentication, external_match_tokens
 from .serializers import (
     RequestDocumentSerializer, RequestDocumentListSerializer, ExternalRequestDocumentSerializer,
     DocumentReviewItemSerializer,
@@ -153,6 +154,14 @@ class HasExternalApiKey(BasePermission):
 
     def has_permission(self, request, view):
         return isinstance(request.successful_authenticator, ExternalApiKeyAuthentication)
+
+
+# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API — loginid 별 토큰 검증을 통과한 요청만 허용
+class HasExternalMatchToken(BasePermission):
+    """ExternalMatchTokenAuthentication 이 loginid·토큰 검증에 성공했을 때만 허용."""
+
+    def has_permission(self, request, view):
+        return isinstance(request.successful_authenticator, ExternalMatchTokenAuthentication)
 
 
 class GuideWritePermission(BasePermission):
@@ -4900,6 +4909,24 @@ class ExternalRequestDocumentViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(serializer.data)
 
 
+# claude 수정 (2026-12-30): '정규' 매칭만 외부로 보내는 API 추가 — 토큰을 받은 loginid 만, 의뢰 상세·이메일 없이 조회한다
+class ExternalExtraMatchListView(APIView):
+    """GET /api/external/v1/extra-matches/ — 결재 현황에 있는 의뢰서의 '정규' 탭 정보 전체(읽기 전용).
+
+    임시저장과 결재 완료 문서는 보내지 않는다(사용자 결정). 응답 형식은 docs/EXTERNAL_API.md §6.
+    """
+    authentication_classes = [ExternalMatchTokenAuthentication]
+    permission_classes = [HasExternalMatchToken]
+
+    EXCLUDED_STATUSES = ('draft', 'approved')
+
+    def get(self, request):
+        documents = RequestDocument.objects.exclude(status__in=self.EXCLUDED_STATUSES).order_by('-created_at')
+        data = [extra_match.external_tab_payload(d) for d in documents]
+        logging.getLogger(__name__).info('[ExternalAPI] extra-matches loginid=%s -> %d건', request.auth, len(data))
+        return Response(data)
+
+
 # claude 수정 (2026-11-23): VOC @멘션 — 본문·답글 HTML 의 멘션 표식을 서버가 직접 읽어 태그 대상을 확정한다.
 # 표식은 프론트 Tiptap Mention 확장이 만드는 <span data-type="mention" data-id="team:TE_R | user:<loginid>">.
 VOC_MENTION_TEAM_PREFIX = 'team:'
@@ -5659,6 +5686,8 @@ def _popybara_secret_values():
     """대조할 비밀값 목록(영문·숫자만 남긴 소문자, POPYBARA_SECRET_MIN_LENGTH 미만·빈 값 제외)."""
     raw = [getattr(settings, name, '') for name in POPYBARA_SECRET_SETTING_NAMES]
     raw.append(settings.DATABASES.get('default', {}).get('PASSWORD', ''))
+    # claude 수정 (2026-12-30): '정규' 매칭 외부 API 의 loginid 별 토큰도 비밀값으로 대조한다
+    raw.extend(external_match_tokens().values())
     raw.extend(os.environ.get(name, '') for name in POPYBARA_SECRET_ENV_NAMES)
     values = {_popybara_compact(str(v or '')) for v in raw}
     return [v for v in values if len(v) >= POPYBARA_SECRET_MIN_LENGTH]
