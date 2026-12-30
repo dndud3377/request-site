@@ -141,7 +141,7 @@ X-API-Key: <EXTERNAL_API_KEY 값>
 | 상황 | 상태 코드 |
 |---|---|
 | `X-API-Key` 헤더 없음 | `401 Unauthorized` |
-| `X-API-Key` 값이 서버 설정과 불일치 | `401 Unauthorized` |
+| `X-API-Key` 값이 서버 설정과 불일치 | `401 Unauthorized` (한글 등 ASCII 가 아닌 글자가 든 키도 같다 — 2026-12-30 이전에는 `500`) |
 | `EXTERNAL_API_KEY` 서버에 미설정(빈 값) | 어떤 키를 보내도 `401` |
 | 쓰기 메서드(POST 등) 호출 | `405 Method Not Allowed` |
 | `p_approved` 값이 `true`/`false`가 아님 | `400 Bad Request` |
