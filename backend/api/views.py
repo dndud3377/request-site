@@ -57,7 +57,7 @@ from . import withdraw_snapshots
 from . import layer_drift
 from . import applied_map_option  # claude 수정 (2026-12-07): 공정 탭 '적용된 Map Option' 기록(_advance_to_parallel)
 from . import extra_match  # claude 수정 (2026-12-28): XXXXXX '정규' 매칭(approve_step·update_extra_match)
-from .authentication import ExternalApiKeyAuthentication, ExternalMatchTokenAuthentication, external_match_tokens
+from .authentication import ExternalApiKeyAuthentication, ExternalMatchKeyAuthentication, external_api_keys
 from .serializers import (
     RequestDocumentSerializer, RequestDocumentListSerializer, ExternalRequestDocumentSerializer,
     DocumentReviewItemSerializer,
@@ -156,12 +156,12 @@ class HasExternalApiKey(BasePermission):
         return isinstance(request.successful_authenticator, ExternalApiKeyAuthentication)
 
 
-# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API — loginid 별 토큰 검증을 통과한 요청만 허용
-class HasExternalMatchToken(BasePermission):
-    """ExternalMatchTokenAuthentication 이 loginid·토큰 검증에 성공했을 때만 허용."""
+# claude 수정 (2026-12-30): '정규' 매칭 전용 외부 API — loginid 별 키 검증을 통과한 요청만 허용
+class HasExternalMatchKey(BasePermission):
+    """ExternalMatchKeyAuthentication 이 loginid·API Key 검증에 성공했을 때만 허용."""
 
     def has_permission(self, request, view):
-        return isinstance(request.successful_authenticator, ExternalMatchTokenAuthentication)
+        return isinstance(request.successful_authenticator, ExternalMatchKeyAuthentication)
 
 
 class GuideWritePermission(BasePermission):
@@ -4909,14 +4909,14 @@ class ExternalRequestDocumentViewSet(viewsets.ReadOnlyModelViewSet):
         return Response(serializer.data)
 
 
-# claude 수정 (2026-12-30): '정규' 매칭만 외부로 보내는 API 추가 — 토큰을 받은 loginid 만, 의뢰 상세·이메일 없이 조회한다
+# claude 수정 (2026-12-30): '정규' 매칭만 외부로 보내는 API 추가 — 키를 받은 loginid 만, 의뢰 상세·이메일 없이 조회한다
 class ExternalExtraMatchListView(APIView):
     """GET /api/external/v1/extra-matches/ — 결재 현황에 있는 의뢰서의 '정규' 탭 정보 전체(읽기 전용).
 
     임시저장과 결재 완료 문서는 보내지 않는다(사용자 결정). 응답 형식은 docs/EXTERNAL_API.md §6.
     """
-    authentication_classes = [ExternalMatchTokenAuthentication]
-    permission_classes = [HasExternalMatchToken]
+    authentication_classes = [ExternalMatchKeyAuthentication]
+    permission_classes = [HasExternalMatchKey]
 
     EXCLUDED_STATUSES = ('draft', 'approved')
 
@@ -5605,10 +5605,10 @@ POPYBARA_CODE_LEAK_PATTERNS = [re.compile(p) for p in (
     r'(?<![A-Za-z0-9_])[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+(?![A-Za-z0-9_])',       # 파스칼케이스 클래스 이름(RequestDocumentViewSet)
 )]
 # claude 수정 (2026-12-13): X 답변 비밀 유출 검사 — 실제 비밀값 대조·비밀 형식·SQL(보조 안전망, X_PROJECT_DIR 분리가 근본 대책)
-# 대조할 비밀값: settings 이름 / 코드가 os.environ 에서 바로 읽는 환경변수 이름. DB 비밀번호는 DATABASES 에서 따로 읽는다.
+# 대조할 비밀값: settings 이름 / 코드가 os.environ 에서 바로 읽는 환경변수 이름. DB 비밀번호는 DATABASES, 외부 API 키는 external_api_keys() 에서 따로 읽는다.
 POPYBARA_SECRET_SETTING_NAMES = (
     'SECRET_KEY', 'EMAIL_HOST_PASSWORD', 'EXTERNAL_DB_PASSWORD', 'LLM_API_KEY', 'X_API_KEY', 'DXHUB_API_KEY',
-    'OIDC_RP_CLIENT_SECRET', 'SERVICE_JWT_SECRET_KEY', 'EXTERNAL_API_KEY',
+    'OIDC_RP_CLIENT_SECRET', 'SERVICE_JWT_SECRET_KEY',
 )
 POPYBARA_SECRET_ENV_NAMES = ('MYSQL_ROOT_PASSWORD', 'DCQ_PASSWORD', 'RTDB_PASSWORD', 'BDQ_PASSWORD')
 # 영문·숫자만 남긴 길이가 이보다 짧은 비밀값은 일반 글자와 우연히 겹칠 수 있어 대조하지 않는다.
@@ -5686,8 +5686,9 @@ def _popybara_secret_values():
     """대조할 비밀값 목록(영문·숫자만 남긴 소문자, POPYBARA_SECRET_MIN_LENGTH 미만·빈 값 제외)."""
     raw = [getattr(settings, name, '') for name in POPYBARA_SECRET_SETTING_NAMES]
     raw.append(settings.DATABASES.get('default', {}).get('PASSWORD', ''))
-    # claude 수정 (2026-12-30): '정규' 매칭 외부 API 의 loginid 별 토큰도 비밀값으로 대조한다
-    raw.extend(external_match_tokens().values())
+    # claude 수정 (2026-12-30): EXTERNAL_API_KEY 에 키가 여러 개 들어가므로 문장 전체가 아니라 키마다 대조한다
+    full_key, match_keys = external_api_keys()
+    raw.extend([full_key, *match_keys.values()])
     raw.extend(os.environ.get(name, '') for name in POPYBARA_SECRET_ENV_NAMES)
     values = {_popybara_compact(str(v or '')) for v in raw}
     return [v for v in values if len(v) >= POPYBARA_SECRET_MIN_LENGTH]
