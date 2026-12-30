@@ -282,9 +282,9 @@ if AUTH_MODE == 'dev':
 # ============================================
 # 외부 조회용 API Key (읽기 전용 /api/external/ 접근)
 # ============================================
-# claude 수정 (2026-12-30): API 마다 키 하나와 쓸 수 있는 loginid 목록을 적는다 — 형식 'API이름:key:loginid+loginid,API이름:key:loginid'
-#  - API 이름은 주소의 마지막 단어(documents, extra-matches). 권한은 그 API 의 loginid 목록에 더하거나 빼서 준다
-#  - 종전처럼 키만 적은 것(맨 앞 1개)은 loginid 없이 의뢰서 전체(/api/external/v1/documents/)를 여는 키로 계속 인정한다
+# claude 수정 (2026-12-30): 사람마다 키 하나와 쓸 수 있는 API 를 적는다 — 형식 'loginid:key:API이름+API이름,loginid:key:API이름'
+#  - 키가 곧 신원이다(호출할 때 loginid 를 따로 보내지 않는다). API 이름은 주소의 마지막 단어(documents, extra-matches)
+#  - 종전처럼 키만 적은 것(맨 앞 1개)은 의뢰서 전체(/api/external/v1/documents/)를 여는 키로 계속 인정한다
 # 해석·검증은 api/authentication.py 가 한다(잘못되거나 겹치는 항목은 경고 로그 후 무시). 변경 후 backend 재시작 필요. 상세는 docs/EXTERNAL_API.md.
 EXTERNAL_API_KEY = os.environ.get('EXTERNAL_API_KEY', '')
 
