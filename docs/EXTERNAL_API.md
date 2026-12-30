@@ -7,17 +7,19 @@
 - 백엔드: `backend/api/authentication.py` (`ExternalApiKeyAuthentication`), `backend/api/views.py` (`HasExternalApiKey`, `ExternalRequestDocumentViewSet`), `backend/api/serializers.py` (`ExternalRequestDocumentSerializer`)
 - 라우트 등록: `backend/api/urls.py`
 - 설정: `backend/config/settings/base.py`(`EXTERNAL_API_KEY`), `.env` / `.env.dev`
+- **'정규' 매칭만 필요한 외부 사용자**에게는 이 고정 키를 주지 않는다 — loginid 별 토큰으로 여는 전용 API 가 따로 있다(**§6**, 2026-12-30).
 
 ---
 
 ## 0. 접근 경로 원칙 (2026-10-23, 보안 점검 조치)
 
-이 사이트의 데이터는 **아래 두 경로로만** 나간다. 그 밖의 요청은 401/403/404/405 다.
+이 사이트의 데이터는 **아래 경로로만** 나간다(③은 2026-12-30 추가). 그 밖의 요청은 401/403/404/405 다.
 
 | 경로 | 대상 | 인증 수단 | 열리는 범위 |
 |---|---|---|---|
 | ① 사이트 로그인 | 브라우저 사용자 | SSO 로그인 후 발급되는 HttpOnly 쿠키 `approval_system_token` (`CookieJWTAuthentication`) | 내부 API 전체(역할별 권한은 각 API 가 판단) |
 | ② 외부 연동 | 다른 시스템 | `X-API-Key` (`ExternalApiKeyAuthentication`) | **`GET /api/external/v1/documents/`·`/{id}/` 두 개뿐** — 이 키로는 내부 API 가 열리지 않는다(403) |
+| ③ '정규' 매칭 전용 외부 연동 | 토큰을 받은 외부 사용자 | `X-Login-Id` + `X-API-Key`(그 loginid 의 토큰, `ExternalMatchTokenAuthentication`) | **`GET /api/external/v1/extra-matches/` 하나뿐** — ②의 주소와 내부 API 는 열리지 않고, ②의 키로 이 주소도 열리지 않는다 |
 
 로그인 없이 닿는 예외는 SSO 로그인 흐름 3개(`/api/auth/oidc/login/`·`callback/`·`logout/`)와,
 **컨테이너 안 루프백 접속에만** 답하는 `/api/health/`(Docker healthcheck 용 — nginx·공개 포트 경유는 403) 뿐이다.
@@ -28,8 +30,8 @@
 - Django admin(`/admin/`) 라우트 제거.
 
 **회귀 고정**: `backend/api/tests.py` 의 `PublicEndpointAllowlistTest` 가 등록된 **모든 URL** 을 순회해
-(무인증 / API Key 만) GET·POST 를 보내고, 위 허용 목록 밖에서 2xx·3xx 가 나오면 실패한다.
-허용 목록을 늘려야 하면 이 절과 테스트의 `ANON_ALLOWED`·`KEY_ALLOWED_PREFIX` 를 함께 고친다.
+(무인증 / API Key 만 / '정규' 전용 토큰만) GET·POST 를 보내고, 위 허용 목록 밖에서 2xx·3xx 가 나오면 실패한다.
+허용 목록을 늘려야 하면 이 절과 테스트의 `ANON_ALLOWED`·`KEY_ALLOWED_PREFIX`·`MATCH_TOKEN_ALLOWED` 를 함께 고친다.
 전후 실측과 개별 회귀 테스트는 `docs/E2E_TEST_AND_BUGS.md` §5-7.
 
 ---
@@ -193,3 +195,95 @@ curl -H "X-API-Key: <키>" \
 | `backend/api/urls.py` | `external_router` → `/api/external/v1/documents/` |
 | `backend/config/settings/base.py` | `EXTERNAL_API_KEY` 로드 |
 | `backend/api/tests.py` | `ExternalApiKeyAccessTest`, `PublicEndpointAllowlistTest`(§0 접근 경로 원칙), `AccessChannelPolicyTest` |
+
+---
+
+## 6. '정규' 매칭 전용 API — loginid 별 토큰 (2026-12-30)
+
+**의도(사용자)**: 토큰을 받은 외부 사용자만, 결재 현황에 있는 의뢰서의 XXXXXX '정규' 탭 정보를 **주기적으로 전부** 가져가게 한다.
+A 에게 준 토큰을 B 가 자기 loginid 로 쓰면 거부한다. 의뢰 상세·이메일·결재자 정보는 보내지 않는다.
+
+### 6.1 토큰 발급·회수
+
+`.env`(운영) / `.env.dev`(개발)에 `loginid:토큰` 을 쉼표로 이어 **한 줄로** 적는다.
+
+```bash
+# 사람마다 새로 만든다
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+```env
+EXTERNAL_MATCH_API_TOKENS=<A 의 loginid>:<A 의 토큰>,<B 의 loginid>:<B 의 토큰>
+```
+
+- 발급·교체·회수(그 항목 삭제) 모두 **backend 재시작 뒤** 반영된다. 비우면 아무도 쓸 수 없다.
+- 형식이 틀린 항목은 무시한다. **loginid 나 토큰이 겹치면 겹친 항목을 모두 무시한다** — 누구 것인지 정할 수 없기 때문이다.
+  첫 호출 때 `[ExternalAPI] EXTERNAL_MATCH_API_TOKENS …` 경고 로그가 남는다(토큰 값은 남기지 않는다).
+- loginid 는 대소문자까지 같아야 한다. 이 사이트에 등록된 계정인지는 확인하지 않는다(외부 사용자는 계정이 없을 수 있다).
+
+### 6.2 호출
+
+```bash
+curl -H "X-Login-Id: <loginid>" -H "X-API-Key: <토큰>" https://<서버주소>/api/external/v1/extra-matches/
+```
+
+| 보낸 loginid | 보낸 토큰 | 결과 |
+|---|---|---|
+| A | A 의 토큰 | `200` |
+| B | A 의 토큰 | `401` |
+| 토큰을 받은 적 없는 loginid | 아무 값 | `401` |
+| 둘 중 하나라도 없음 | — | `401` |
+
+- 틀린 쪽이 loginid 인지 토큰인지는 응답에서 알려 주지 않는다. 쓰기 메서드는 `405`.
+- 필터·페이지네이션은 없다. 대상 전체를 최근 작성 순으로 한 번에 돌려준다.
+
+### 6.3 응답
+
+```json
+[
+  {
+    "id": 123, "title": "의뢰서 제목", "product_name": "PROD-A", "status": "under_review",
+    "confirmed": true, "confirmed_at": "2026-12-28T01:00:00+00:00", "round": 1,
+    "rows": [
+      {
+        "layer": "20", "status": "auto",
+        "jayer": { "sp": "SP020", "sd": "GATE ADI CD", "layer": "20", "pp": "PP_GATE" },
+        "extra": { "sp": "CD0021", "sd": "GATE CD EDGE", "layer": "20", "pp": "CD_GATE_E" }
+      },
+      {
+        "layer": "50", "status": "none",
+        "jayer": { "sp": "SP050", "sd": "M ADI", "layer": "50", "pp": "PP_M" },
+        "extra": null
+      }
+    ]
+  }
+]
+```
+
+| 필드 | 뜻 |
+|---|---|
+| 의뢰서 `status` | `submitted` / `under_review` 검토중 / `pause` 중단 / `rejected` 반려 |
+| `confirmed` | P팀 최종 합의로 확정됐는지(§2 `extra_layer_match.confirmed` 와 같은 기준). `false` 면 값이 바뀔 수 있고 `confirmed_at`·`round` 는 `null` 이다 |
+| `rows[].status` | `auto` 자동 / `done` P 확정 / `need` P 확인 필요 / `none` 대상 없음 |
+| `rows[].jayer` / `rows[].extra` | J-ayer 행 / 짝지은 XXXXXX 행. 짝이 없으면(`need`·`none`) `extra` 는 `null` |
+
+- **대상 의뢰서**: 결재 현황에 있는 것 중 임시저장을 뺀 전부. **결재가 완료되면(이력 조회로 넘어가면) 목록에서 사라진다**(사용자 결정).
+  철회·삭제된 의뢰서도 사라지므로, 받는 쪽에서는 목록에서 없어진 이유를 이 API 로 구분할 수 없다.
+- **대상 행**: 화면 '정규' 탭의 행 전부(Layer 순). 다만 P 합의 뒤 대상에서 빠져 화면에 `제외됨` 으로 남는 행은 현재 매칭이 아니므로 보내지 않는다.
+- `JAYER_EXTRA_MATCH_SD_KEYWORDS` 가 비어 있으면 이미 확정된 의뢰서를 빼고 `rows` 가 `[]` 이다.
+
+### 6.4 보안 주의
+
+- **막지 못하는 것**: B 가 A 의 토큰과 **A 의 loginid 를 함께** 보내면 통과한다. 서버는 실제로 누가 보냈는지 알 수 없다
+  (접속 IP 제한은 넣지 않기로 했다 — 2026-12-30 사용자 결정). 유출이 의심되면 그 사람의 토큰을 새로 바꾼다.
+- 조회할 때마다 `[ExternalAPI] extra-matches loginid=… -> N건` 로그가 남는다. loginid 는 요청에 적힌 값이다.
+- 토큰은 포피바라 답변의 비밀값 유출 검사 대상이다(`docs/REQUEST.md`).
+
+### 6.5 코드
+
+| 위치 | 역할 |
+|---|---|
+| `authentication.py` `external_match_tokens` / `ExternalMatchTokenAuthentication` | 설정 해석 / loginid·토큰 검증 |
+| `views.py` `HasExternalMatchToken`, `ExternalExtraMatchListView` | 권한 / 대상 의뢰서 조회 |
+| `extra_match.py` `external_tab_payload` | 응답 한 건 |
+| `tests.py` `ExternalMatchTokenAccessTest`, `ExtraMatchTest`(`test_external_tab_*`), `PublicEndpointAllowlistTest` | 인증 / 응답 내용 / 다른 API 가 열리지 않는지 |
