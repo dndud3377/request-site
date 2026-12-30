@@ -498,6 +498,12 @@ class ExternalApiKeyAccessTest(TestCase):
         res = self.client.get('/api/external/v1/documents/', HTTP_X_API_KEY='wrong-key')
         self.assertEqual(res.status_code, 401)
 
+    # claude 수정 (2026-12-30): 한글 등 ASCII 가 아닌 키가 500 을 내던 버그 회귀 방지
+    def test_non_ascii_key_returns_401(self):
+        key = '한글키'.encode('utf-8').decode('latin-1')  # WSGI 가 헤더를 넘겨주는 형태
+        res = self.client.get('/api/external/v1/documents/', HTTP_X_API_KEY=key)
+        self.assertEqual(res.status_code, 401)
+
     def test_correct_key_lists_all_statuses_including_draft(self):
         res = self.client.get('/api/external/v1/documents/', HTTP_X_API_KEY='test-external-key-123')
         self.assertEqual(res.status_code, 200)
